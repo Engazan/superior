@@ -989,9 +989,9 @@ export default function App(): React.JSX.Element {
             {rightSidebarOpen && (
               <div
                 onPointerDown={startRightResize}
-                className="group flex w-1.5 shrink-0 cursor-col-resize items-stretch"
+                className="group relative z-10 -mr-1 flex w-1 shrink-0 cursor-col-resize items-stretch"
               >
-                <span className="w-full bg-edge transition group-hover:bg-accent" />
+                <span className="w-full bg-transparent transition group-hover:bg-accent/70" />
               </div>
             )}
             {/* The width wrapper stays mounted for the close animation. The panel

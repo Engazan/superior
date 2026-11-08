@@ -43,7 +43,7 @@ interface Props {
 const COUNTS = Array.from({ length: Math.min(MAX_GRID, 8) }, (_, i) => i + 1)
 
 /** Section label shared by the launcher's groups (Field's label role). */
-const LABEL = 'mb-1.5 block text-xs font-medium text-fg2'
+const LABEL = 'superior-section-label mb-1.5 block'
 
 /** Tiny tile diagram mirroring the real grid arrangement for a terminal count. */
 function CountDiagram({ n }: { n: number }): React.JSX.Element {
@@ -297,12 +297,12 @@ export function AgentLauncher({
 
   return (
     <div className="flex h-full items-center justify-center p-6">
-      <div className="flex max-h-full w-full max-w-md flex-col overflow-y-auto rounded-xl bg-bar/40 p-6">
+      <div className="flex max-h-full w-full max-w-md flex-col overflow-y-auto rounded-[14px] border border-edge bg-panel p-6 shadow-[0_16px_48px_rgb(0_0_0/0.14)]">
         {workingDir && (
           <div className="mb-5">
             <div className={LABEL}>{t('launcher.workingFolder')}</div>
             <div
-              className="truncate rounded-md border border-edge bg-panel px-3 py-1.5 font-mono text-xs text-fgdim"
+              className="truncate rounded-md border border-edge bg-bar px-3 py-1.5 font-mono text-xs text-fgdim"
               title={workingDir}
             >
               {workingDir}

@@ -35,7 +35,7 @@ interface Props {
 
 /** Trailing icon buttons share one size/shape so hover and focus rings line up. */
 const ROW_ACTION =
-  'flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition hover:bg-hover hover:text-fg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50'
+  'flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition hover:bg-hover hover:text-fg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50'
 
 /**
  * One workspace row under its project. The row itself is the select/drag
@@ -96,9 +96,9 @@ export function WorkspaceRow({
           onMenu({ x: e.clientX, y: e.clientY })
         }}
         style={attention ? ({ '--attn': attentionColor } as CSSProperties) : undefined}
-        className={`group relative flex min-h-7 cursor-pointer items-center gap-2 rounded-md py-1 pl-4 pr-1 transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/50 ${
+        className={`group relative flex min-h-[30px] cursor-pointer items-center gap-2 rounded-[7px] py-1.5 pl-[22px] pr-1 transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/50 ${
           dragging ? 'opacity-60 ring-1 ring-accentBorder ' : ''
-        }${active ? 'bg-accentBg text-fg' : 'text-fg2 hover:bg-hover/70'}`}
+        }${active ? 'superior-ws-active text-fg' : 'text-fg2 hover:bg-hover/70'}`}
       >
         <span className={`flex h-4 w-3.5 shrink-0 items-center justify-center ${twoLines ? 'self-start' : ''}`}>
           {attention ? (
@@ -152,7 +152,7 @@ export function WorkspaceRow({
               <span className="flex min-w-0 items-center gap-2">
                 {folder.kind === 'remote' && <RemoteBadge title={folderTitle(folder)} />}
                 {ws.branch && (
-                  <span title={t('sidebar.worktreeBadge')} className="min-w-0 truncate text-[11px] leading-4 text-fgmuted">
+                  <span title={t('sidebar.worktreeBadge')} className="font-mono-ui min-w-0 truncate text-[11px] leading-4 text-fgmuted">
                     {ws.branch}
                   </span>
                 )}

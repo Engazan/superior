@@ -388,7 +388,7 @@ export function TerminalPanel({
         <div
           ref={containerRef}
           aria-hidden={!surfaceActive}
-          className={`absolute inset-0 py-1 pl-1 ${
+          className={`absolute inset-0 p-[3px] ${
             !surfaceActive ? 'invisible pointer-events-none' : ''
           }`}
         >
@@ -407,13 +407,16 @@ export function TerminalPanel({
             />
           ) : (
             // First-run empty state: a real path forward, not just a sentence.
-            <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
-              <div className="grid h-12 w-12 place-items-center rounded-2xl bg-accentBg text-2xl text-accent ring-1 ring-inset ring-accentBorder">
-                +
+            <div className="flex h-full flex-col items-center justify-center gap-5 px-6 text-center">
+              <div className="relative grid h-14 w-14 place-items-center rounded-[14px] border border-edge bg-panel text-accent shadow-[0_8px_24px_rgb(0_0_0/0.12)]">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+                  <path d="M12 11v5M9.5 13.5h5" />
+                </svg>
               </div>
               <div>
-                <h2 className="text-lg font-semibold text-fg">{t('terminal.noWorkspaceTitle')}</h2>
-                <p className="mt-1 max-w-md text-sm text-fgmuted">
+                <h2 className="text-xl font-semibold tracking-[-0.02em] text-fg">{t('terminal.noWorkspaceTitle')}</h2>
+                <p className="mx-auto mt-1.5 max-w-md text-sm leading-6 text-fgdim">
                   {t('terminal.noWorkspaceDescription')}
                 </p>
               </div>
@@ -428,7 +431,7 @@ export function TerminalPanel({
                   {t('terminal.connectSsh')}
                 </Button>
               </div>
-              <p className="text-xs text-fgmuted">
+              <p className="rounded-md border border-edge bg-panel px-2.5 py-1 text-[11px] text-fgmuted">
                 {shortcutTitle(t('keyboard.openPalette'), 'openPalette')}
               </p>
             </div>

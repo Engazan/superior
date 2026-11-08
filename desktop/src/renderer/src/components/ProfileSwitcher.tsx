@@ -69,7 +69,7 @@ export function ProfileSwitcher({ profiles, activeProfileId, onSelect, onManage 
         aria-label={active ? `${t('profile.switch')}: ${active.name}` : t('profile.switch')}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="superior-profile-switch flex h-8 max-w-full items-center gap-2 rounded-lg border border-edge bg-bar px-2.5 text-fgdim transition hover:bg-hover hover:text-fg aria-expanded:bg-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
+        className="superior-profile-switch flex h-7 max-w-full items-center gap-2 rounded-md border border-edge bg-panel px-2.5 shadow-xs text-fgdim transition hover:bg-hover hover:text-fg aria-expanded:bg-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
       >
         <span
           className="h-2 w-2 shrink-0 rounded-full bg-fgmuted"

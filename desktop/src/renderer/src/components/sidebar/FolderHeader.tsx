@@ -21,7 +21,7 @@ interface Props {
 }
 
 const HEADER_ACTION =
-  'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-fgdim transition hover:bg-hover hover:text-fg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50'
+  'flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-fgdim transition hover:bg-hover hover:text-fg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50'
 
 /**
  * Project header row — click to collapse / expand; the grip drags to reorder.
@@ -69,23 +69,23 @@ export function FolderHeader({
         onMenu({ x: e.clientX, y: e.clientY })
       }}
       title={folderTitle(folder)}
-      className="group relative flex min-h-7 cursor-pointer items-center gap-2 rounded-md px-2 text-fg transition hover:bg-hover/70 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/50"
+      className="group relative flex min-h-[30px] cursor-pointer items-center gap-2 rounded-[7px] px-2 text-fg transition hover:bg-hover/70 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/50"
     >
-      <span style={folder.color ? { color: folder.color } : undefined} className="flex w-3.5 shrink-0 justify-center text-fgdim">
-        <FolderGlyph folder={folder} size={14} />
+      <span style={folder.color ? { color: folder.color } : undefined} className={`flex w-4 shrink-0 justify-center ${active ? 'text-accent' : 'text-fgdim'}`}>
+        <FolderGlyph folder={folder} size={15} />
       </span>
-      <span className={`min-w-0 flex-1 truncate text-[13px] font-semibold tracking-[-0.01em] ${active ? 'text-fg' : 'text-fg2'}`}>
+      <span className={`min-w-0 flex-1 truncate text-[13.5px] font-semibold tracking-[-0.01em] ${active ? 'text-fg' : 'text-fg2'}`}>
         {folderLabel(folder)}
       </span>
       {(!open || workspaceCount > 1) && (
-        <span className="mr-1 shrink-0 px-1 text-[11px] font-medium tabular-nums text-fgdim transition group-hover:opacity-0 group-focus-within:opacity-0">
+        <span className="mr-1 shrink-0 rounded-full bg-hover px-1.5 text-[10.5px] font-semibold leading-4 tabular-nums text-fgdim transition group-hover:opacity-0 group-focus-within:opacity-0">
           {workspaceCount}
         </span>
       )}
       {!open && runningCount > 0 && <RunningBadge count={runningCount} title={t('sidebar.runningTerminals')} />}
       {/* Drag handle — the drag itself runs on window listeners
           (see beginFolderDrag), the list live-reorders under the pointer. */}
-      <span className="absolute right-1 flex items-center gap-px rounded-full bg-panel opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100">
+      <span className="absolute right-1 flex items-center gap-px rounded-md bg-bar opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100">
         <span
           aria-hidden
           title={t('sidebar.reorderFolder')}

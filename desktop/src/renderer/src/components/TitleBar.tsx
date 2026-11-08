@@ -13,7 +13,7 @@ const isMac = window.api.platform === 'darwin'
 
 /** Every titlebar icon button shares one 32px height, width, radius and focus ring. */
 const TB_BTN =
-  'app-no-drag grid h-8 w-9 shrink-0 place-items-center rounded-full p-0 transition hover:bg-hover hover:text-fg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent'
+  'app-no-drag grid h-7 w-8 shrink-0 place-items-center rounded-md p-0 transition hover:bg-hover hover:text-fg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent'
 
 interface Props {
   workspaceMode: WorkspaceMode
@@ -60,6 +60,24 @@ interface Props {
   onManageProfiles: () => void
   /** Hex tint of the active profile; tints the strip when set. */
   tintColor?: string | null
+}
+
+/** Tiny 12px glyphs that make the mode switcher scannable at a glance. */
+function ModeGlyph({ mode }: { mode: WorkspaceMode }): React.JSX.Element {
+  const common = {
+    className: 'block h-3 w-3 shrink-0',
+    viewBox: '0 0 16 16',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.6,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true
+  }
+  if (mode === 'terminals') return <svg {...common}><path d="m3 4.5 3.5 3.5L3 11.5M8.5 12H13" /></svg>
+  if (mode === 'code') return <svg {...common}><path d="M5.5 4 2 8l3.5 4M10.5 4 14 8l-3.5 4" /></svg>
+  if (mode === 'chat') return <svg {...common}><path d="M2.5 4.5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v4.5a2 2 0 0 1-2 2H7l-3 2.5v-2.5h0a2 2 0 0 1-1.5-2Z" /></svg>
+  return <svg {...common}><circle cx="8" cy="8" r="5.5" /><path d="M2.5 8h11M8 2.5c1.6 1.6 2.3 3.5 2.3 5.5S9.6 11.9 8 13.5C6.4 11.9 5.7 10 5.7 8S6.4 4.1 8 2.5Z" /></svg>
 }
 
 /**
@@ -109,7 +127,7 @@ export function TitleBar({
   const onMaximize = isMac ? undefined : () => window.api.windowToggleMaximize()
   return (
     <header
-      className="superior-titlebar app-drag relative z-40 flex h-11 shrink-0 items-center bg-panel/80 transition-colors duration-200"
+      className="superior-titlebar app-drag relative z-40 flex h-11 shrink-0 items-center bg-bar transition-colors duration-200"
       style={tint}
     >
       {/* LEFT — sidebar toggle + git status. */}
@@ -122,13 +140,13 @@ export function TitleBar({
             <SidebarToggle onClick={onToggle} expanded={!sidebarCollapsed} />
             {showGit && (
               <>
-                <span className="mx-2 h-4 w-px shrink-0 bg-edge" aria-hidden />
+                <span className="mx-1.5 h-4 w-px shrink-0 bg-edge" aria-hidden />
                 {gitLoading && !gitStatus ? (
                   <span role="status" className="flex h-full items-center px-1 text-xs text-fgmuted">
                     {t('titlebar.gitLoading')}
                   </span>
                 ) : gitStatus?.isRepository ? (
-                  <div className="flex h-full min-w-0 max-w-72 items-center gap-1.5 text-xs font-medium text-fgdim">
+                  <div className="flex h-full min-w-0 max-w-80 items-center gap-1.5 text-xs font-medium text-fgdim">
                     {branchSwitchable && gitDir ? (
                       <BranchSwitcher
                         gitDir={gitDir}
@@ -136,7 +154,7 @@ export function TitleBar({
                         onSwitched={onBranchSwitched}
                       />
                     ) : (
-                      <span className="flex h-8 min-w-0 items-center gap-1.5 px-2">
+                      <span className="font-mono-ui flex h-7 min-w-0 items-center gap-1.5 rounded-md border border-edge bg-panel px-2">
                         <BranchIcon className="block h-3.5 w-3.5 shrink-0" />
                         <span className="truncate" title={gitStatus.branch ?? 'HEAD'}>
                           {gitStatus.branch ?? 'HEAD'}
@@ -144,10 +162,10 @@ export function TitleBar({
                       </span>
                     )}
                     {!!gitStatus.additions && (
-                      <span className="shrink-0 text-status">+{gitStatus.additions}</span>
+                      <span className="font-mono-ui shrink-0 text-status">+{gitStatus.additions}</span>
                     )}
                     {!!gitStatus.deletions && (
-                      <span className="shrink-0 text-danger">−{gitStatus.deletions}</span>
+                      <span className="font-mono-ui shrink-0 text-danger">−{gitStatus.deletions}</span>
                     )}
                   </div>
                 ) : (
@@ -156,7 +174,7 @@ export function TitleBar({
                     onClick={onInitGit}
                     disabled={gitLoading || !!gitStatus?.error}
                     title={gitStatus?.error ?? t('titlebar.initGitTitle')}
-                    className="flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-fgdim transition hover:bg-hover hover:text-fg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent"
+                    className="flex h-7 items-center gap-1.5 rounded-md border border-dashed border-edge px-2.5 text-xs font-medium text-fgdim transition hover:bg-hover hover:text-fg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent"
                   >
                     <BranchIcon className="block h-3.5 w-3.5 shrink-0" />
                     <span>
@@ -178,11 +196,12 @@ export function TitleBar({
       >
         {showToggle && workspaceModes.length > 1 && (
           <div role="group" aria-label={t('code.switchMode')} title={shortcutTitle(t('code.switchMode'), 'toggleWorkspaceMode')}
-            className="superior-mode-switch app-no-drag mx-2 flex shrink-0 rounded-lg border border-edge bg-bar p-0.5">
+            className="superior-mode-switch app-no-drag mx-2 flex shrink-0 gap-0.5 rounded-[9px] bg-hover/70 p-[3px]">
             {workspaceModes.map((mode) => (
               <button key={mode} type="button" aria-pressed={workspaceMode === mode} disabled={!workspaceModeEnabled}
                 onClick={() => onWorkspaceModeChange(mode)}
-                className={`h-[26px] rounded-md px-3 text-xs font-medium transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40 ${workspaceMode === mode ? 'bg-hover text-fg shadow-sm' : 'text-fgmuted hover:text-fg'}`}>
+                className={`flex h-[24px] items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40 ${workspaceMode === mode ? 'text-fg' : 'text-fgmuted hover:text-fg'}`}>
+                <ModeGlyph mode={mode} />
                 {mode === 'terminals' ? 'CLI' : mode === 'code' ? 'Code' : mode === 'chat' ? 'Chat' : 'Browser'}
               </button>
             ))}

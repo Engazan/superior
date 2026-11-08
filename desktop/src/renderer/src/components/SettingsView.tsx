@@ -558,7 +558,7 @@ export function SettingsView({
   }
 
   return (
-    <div className="settings-layout flex min-h-0 min-w-0 flex-1 gap-2">
+    <div className="settings-layout flex min-h-0 min-w-0 flex-1">
       <div className="settings-mobile-nav superior-settings-panel items-center gap-3 bg-bar p-2">
         <Button variant="ghost" onClick={onBack}><ChevronIcon direction="left" />{t('settings.back')}</Button>
         <Select aria-label={t('sidebar.settings')} value={section} onChange={(event) => setSection(event.target.value as SettingsSection)}>
@@ -568,7 +568,7 @@ export function SettingsView({
         </Select>
       </div>
       {/* Settings sidebar */}
-      <aside className="settings-navigation superior-settings-panel flex w-52 shrink-0 flex-col overflow-hidden bg-bar">
+      <aside className="settings-navigation superior-settings-panel flex w-56 shrink-0 flex-col overflow-hidden bg-bar">
         <div className="border-b border-edge px-2 py-2">
           <button
             type="button"
@@ -586,7 +586,7 @@ export function SettingsView({
         >
           {groups.map((group) => (
             <div key={group.label} className="mb-4 last:mb-0">
-              <div className="px-2 pb-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-fgmuted">
+              <div className="superior-section-label px-2 pb-1.5">
                 {group.label}
               </div>
               <ul className="space-y-0.5">
@@ -599,16 +599,13 @@ export function SettingsView({
                         data-settings-nav
                         onClick={() => setSection(item.id)}
                         aria-current={section === item.id ? 'page' : undefined}
-                        className={`relative flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm font-medium transition ${
+                        className={`relative flex min-h-[30px] w-full items-center justify-between gap-2.5 rounded-[7px] px-2 text-left text-[13px] font-medium transition ${
                           section === item.id
-                            ? 'bg-accentBg text-fg'
+                            ? 'superior-ws-active text-fg'
                             : 'text-fgdim hover:bg-hover hover:text-fg'
                         } focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent`}
                       >
-                        {section === item.id && (
-                          <span className="absolute left-0 top-1/2 h-4 w-0.5 -translate-y-1/2 rounded-full bg-accent" />
-                        )}
-                        <Icon size={17} className="shrink-0" />
+                        <Icon size={16} className={`shrink-0 ${section === item.id ? 'text-accent' : ''}`} />
                         <span className="min-w-0 flex-1">{item.label}</span>
                         {item.badge != null && item.badge > 0 && (
                           <span className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-statusBg px-1.5 text-[10px] font-bold text-status ring-1 ring-inset ring-statusBorder">
@@ -626,7 +623,7 @@ export function SettingsView({
       </aside>
 
       {/* Settings content */}
-      <div ref={contentRef} className="settings-content superior-settings-panel min-h-0 min-w-0 flex-1 overflow-y-auto bg-panel">
+      <div ref={contentRef} className="settings-content superior-settings-panel min-h-0 min-w-0 flex-1 overflow-y-auto bg-bar">
         <div className="settings-content-inner mx-auto w-full max-w-4xl">
           {section === 'terminal' && <TerminalSettingsSection />}
           {section === 'appearance' && <AppearanceSection onOpenOnboarding={onOpenOnboarding} />}

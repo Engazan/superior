@@ -116,7 +116,7 @@ export function Modal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-150 flex items-center justify-center bg-black/55 p-6 backdrop-blur-xs"
+      className="fixed inset-0 z-150 flex items-center justify-center bg-black/45 p-6 backdrop-blur-[2px]"
       onMouseDown={(e) => {
         if (dismissable && e.target === e.currentTarget) onClose()
       }}
@@ -128,11 +128,11 @@ export function Modal({
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={description ? descId : undefined}
-        className={`solid-surface flex max-h-full w-full flex-col overflow-hidden rounded-xl border border-edge bg-panel shadow-2xl ${SIZE[size]}`}
+        className={`solid-surface flex max-h-full w-full flex-col overflow-hidden rounded-[14px] border border-edge bg-panel shadow-[0_24px_64px_rgb(0_0_0/0.35)] ${SIZE[size]}`}
       >
         <div className="flex items-start justify-between gap-4 border-b border-edge px-5 py-4">
           <div className="min-w-0">
-            <h3 id={titleId} className="text-base font-semibold leading-6 text-fg">
+            <h3 id={titleId} className="text-[15px] font-semibold leading-6 tracking-[-0.01em] text-fg">
               {title}
             </h3>
             {description && (

@@ -24,58 +24,64 @@
   }
 }
 
-/* Semantic color tokens. Swapped by the .light / .dark class on <html>. */
+/* Semantic color tokens. Swapped by the .light / .dark class on <html>.
+   Graphite neutrals with a single warm accent: chrome recedes, content and
+   status colors carry the signal. */
 :root,
 .dark {
-  --c-bar: #0f131a;
-  --c-panel: #171c25;
-  --c-edge: #2d3542;
-  --c-hover: #232b37;
-  --c-fg: #f3f6fb;
-  --c-fg2: #d7dde7;
-  --c-fgdim: #aab4c2;
-  --c-fgmuted: #758195;
-  --c-accent: #f08a72;
-  --c-accent-bg: #3a2524;
-  --c-accent-border: #74443c;
-  --c-accent-solid: #df7158;
-  --c-accent-solid-hover: #ca604a;
-  --c-status: #69c39a;
-  --c-status-bg: #16362b;
-  --c-status-border: #2e6b53;
-  --c-danger: #ff8b87;
-  --c-danger-solid: #d55755;
-  --c-danger-bg: #3d2025;
-  --c-danger-border: #743c42;
-  --c-warn: #e7bd69;
-  --c-warn-bg: #382e1b;
-  --c-warn-border: #6c572b;
+  --c-bar: #131416;
+  --c-panel: #1a1b1e;
+  --c-edge: #2a2c31;
+  --c-hover: #24262b;
+  --c-fg: #ececef;
+  --c-fg2: #c9cbd1;
+  --c-fgdim: #9a9da6;
+  --c-fgmuted: #6c707a;
+  --c-accent: #f2926f;
+  --c-accent-bg: #2e2220;
+  --c-accent-border: #5f3b31;
+  --c-accent-solid: #e0704f;
+  --c-accent-solid-hover: #c95f40;
+  --c-status: #5fcf98;
+  --c-status-bg: #15301f;
+  --c-status-border: #2a5e43;
+  --c-danger: #ff8a80;
+  --c-danger-solid: #d9534f;
+  --c-danger-bg: #361d1f;
+  --c-danger-border: #6b3638;
+  --c-warn: #f0c060;
+  --c-warn-bg: #33291a;
+  --c-warn-border: #66522a;
+  --c-focus: color-mix(in srgb, var(--c-accent) 55%, transparent);
+  --shell-radius: 10px;
+  color-scheme: dark;
 }
 
 .light {
-  --c-bar: #edf1f7;
+  --c-bar: #f4f4f6;
   --c-panel: #ffffff;
-  --c-edge: #d8dee8;
-  --c-hover: #e8edf5;
-  --c-fg: #202633;
-  --c-fg2: #465064;
-  --c-fgdim: #687386;
-  --c-fgmuted: #929bab;
-  --c-accent: #bd5845;
-  --c-accent-bg: #f9e5e0;
-  --c-accent-border: #e7b2a7;
-  --c-accent-solid: #c85e49;
-  --c-accent-solid-hover: #ae4e3c;
-  --c-status: #2f7658;
-  --c-status-bg: #e3f2e9;
-  --c-status-border: #a5ceb6;
-  --c-danger: #a33d42;
-  --c-danger-solid: #bd4c52;
-  --c-danger-bg: #f9e5e6;
-  --c-danger-border: #e5b0b3;
-  --c-warn: #8b641f;
-  --c-warn-bg: #fff3d4;
-  --c-warn-border: #dfc681;
+  --c-edge: #e1e2e7;
+  --c-hover: #ebecf0;
+  --c-fg: #18191d;
+  --c-fg2: #3d4049;
+  --c-fgdim: #646874;
+  --c-fgmuted: #969aa5;
+  --c-accent: #c4532f;
+  --c-accent-bg: #fbe9e2;
+  --c-accent-border: #efc0ae;
+  --c-accent-solid: #d15d37;
+  --c-accent-solid-hover: #b84d2b;
+  --c-status: #23845a;
+  --c-status-bg: #e2f4ea;
+  --c-status-border: #a9d7bd;
+  --c-danger: #b23a3f;
+  --c-danger-solid: #c94449;
+  --c-danger-bg: #fbe7e7;
+  --c-danger-border: #ecb5b7;
+  --c-warn: #8f6512;
+  --c-warn-bg: #fff4d6;
+  --c-warn-border: #e7cd84;
+  color-scheme: light;
 }
 
 /* Keep the semantic Tailwind palette coupled to the same runtime CSS tokens
@@ -251,14 +257,46 @@ body,
 
 body {
   font-family:
-    -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    'Inter Variable', Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto,
+    Helvetica, Arial, sans-serif;
+  font-feature-settings: 'cv11', 'ss01';
   background: var(--c-bar);
   color: var(--c-fg);
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
-/* Keep the shared shell transparent so gaps around the floating titlebar,
-   sidebar and panels reveal the theme's single body background. */
+::selection {
+  background: color-mix(in srgb, var(--c-accent) 32%, transparent);
+}
+
+/* Thin, quiet scrollbars for every chrome list (xterm draws its own). */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--c-fgmuted) 45%, transparent) transparent;
+}
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--c-fgmuted) 40%, transparent) padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--c-fgmuted) 70%, transparent) padding-box;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/*
+ * App shell — one continuous window surface. The titlebar, sidebar, main
+ * stage and right panel sit edge to edge and are separated by hairlines
+ * instead of floating as rounded islands, so the content gets every pixel.
+ */
 .superior-app {
   position: relative;
   isolation: isolate;
@@ -266,119 +304,159 @@ body {
 }
 
 .superior-titlebar {
-  margin: 8px 8px 0;
-  border: 1px solid color-mix(in srgb, var(--c-edge) 76%, white 24%);
-  border-bottom: 0;
-  border-radius: 17px 17px 12px 12px;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, white 34%, transparent);
+  border-bottom: 1px solid var(--c-edge);
 }
 
-.light .superior-mode-switch > button[aria-pressed='true'] {
-  background: #fff;
-  font-weight: 600;
+.superior-mode-switch > button[aria-pressed='true'] {
+  background: var(--c-panel);
+  color: var(--c-fg);
   box-shadow:
-    0 1px 2px rgb(32 38 51 / 8%),
-    inset 0 0 0 1px rgb(32 38 51 / 6%);
-}
-
-.light .superior-mode-switch > button[aria-pressed='false'] {
-  color: var(--c-fgdim);
+    0 1px 2px rgb(0 0 0 / 12%),
+    inset 0 0 0 1px color-mix(in srgb, var(--c-edge) 80%, transparent);
 }
 
 .superior-workspace {
-  gap: 8px;
-  padding: 8px 0 8px 8px;
+  gap: 0;
+  padding: 0;
 }
 
-.superior-workspace--right-open,
-.superior-workspace--settings {
-  padding-right: 8px;
+.superior-settings-panel.settings-navigation {
+  border-right: 1px solid var(--c-edge);
 }
-
-.superior-settings-panel {
-  border: 1px solid color-mix(in srgb, var(--c-edge) 82%, white 18%);
-  border-radius: 16px;
-  box-shadow:
-    0 12px 34px color-mix(in srgb, #080b10 8%, transparent),
-    inset 0 1px 0 color-mix(in srgb, white 30%, transparent);
+.superior-settings-panel.settings-mobile-nav {
+  border-bottom: 1px solid var(--c-edge);
 }
 
 .settings-island {
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--c-edge) 88%, white 12%);
-  border-radius: 12px;
-  background: var(--c-bar);
-  box-shadow:
-    0 6px 18px color-mix(in srgb, #080b10 5%, transparent),
-    inset 0 1px 0 color-mix(in srgb, white 24%, transparent);
+  border: 1px solid var(--c-edge);
+  border-radius: var(--shell-radius);
+  background: var(--c-panel);
 }
 
 .superior-right-panel {
-  border: 1px solid color-mix(in srgb, var(--c-edge) 82%, white 18%);
-  border-radius: 16px;
-  box-shadow:
-    0 12px 34px color-mix(in srgb, #080b10 10%, transparent),
-    inset 0 1px 0 color-mix(in srgb, white 34%, transparent);
+  border-left: 1px solid var(--c-edge);
 }
 
 .superior-sidebar {
-  background-color: var(--c-panel);
-  border-radius: 16px;
+  background-color: var(--c-bar);
+  border-right: 1px solid var(--c-edge);
 }
 
 .superior-main {
   overflow: hidden;
-  border-radius: 16px;
-  background-color: transparent;
+  background-color: var(--c-bar);
 }
 
 .superior-terminal-cell {
-  padding: 4px;
+  padding: 3px;
 }
 
 .superior-terminal-cell--flush-right {
-  padding-right: 0;
+  padding-right: 3px;
 }
 
 .superior-terminal-surface {
   border: 1px solid var(--c-edge);
-  border-radius: 13px;
+  border-radius: var(--shell-radius);
   background-clip: padding-box;
-  box-shadow: 0 8px 22px color-mix(in srgb, #080b10 12%, transparent);
 }
 
-/* Dark chrome uses surface contrast and a single muted edge for separation.
-   White bevels make nested panels look illuminated, especially in settings.
-   Keep the same matte treatment when System or Glass resolves to dark; the
-   translucent fills and gradient backdrop remain controlled by their themes. */
-.dark :is(
-  .superior-titlebar,
-  .superior-settings-panel,
-  .settings-island,
-  .superior-right-panel,
-  .superior-terminal-surface
-) {
-  border-color: var(--c-edge);
-  box-shadow: none;
+/* The focused pane is marked by a slim accent rail on its topbar rather than
+   a full ring, so busy grids stay calm. */
+.superior-pane-bar {
+  position: relative;
+}
+.superior-pane-bar[data-active='true']::before {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 0;
+  height: 2px;
+  border-radius: 0 0 2px 2px;
+  background: var(--c-accent);
 }
 
-.dark .superior-titlebar {
-  border-bottom: 1px solid var(--c-edge);
+/* Sidebar navigation rows: one shape for nav items, projects and workspaces. */
+.superior-nav-item {
+  display: flex;
+  min-height: 30px;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  border-radius: 7px;
+  padding: 0 8px;
+  color: var(--c-fg2);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  transition: background-color 120ms, color 120ms;
+}
+.superior-nav-item:hover {
+  background: var(--c-hover);
+  color: var(--c-fg);
+}
+.superior-nav-item:focus-visible {
+  outline: 2px solid var(--c-focus);
+  outline-offset: -2px;
 }
 
-.dark .settings-island {
-  border-color: color-mix(in srgb, var(--c-edge) 70%, var(--c-bar));
+.superior-section-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--c-fgmuted);
 }
 
-@media (max-width: 760px) {
-  .superior-workspace {
-    gap: 5px;
-    padding: 5px 0 5px 5px;
-  }
+/* Active workspace: lifted surface plus a short accent rail on the left. */
+.superior-ws-active {
+  background: var(--c-panel);
+  box-shadow: inset 0 0 0 1px var(--c-edge);
+}
+.light .superior-ws-active {
+  box-shadow:
+    0 1px 2px rgb(24 25 29 / 6%),
+    inset 0 0 0 1px var(--c-edge);
+}
+.superior-ws-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--c-accent);
+}
 
-  .superior-titlebar {
-    margin: 5px 5px 0;
-  }
+/* Usage meters in the status bar. */
+.superior-meter {
+  position: relative;
+  width: 44px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--c-fgmuted) 25%, transparent);
+}
+.superior-meter > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+}
+
+.font-mono-ui {
+  font-family: 'JetBrains Mono', 'SF Mono', Menlo, Monaco, Consolas, monospace;
+  font-size: 0.92em;
+  letter-spacing: -0.01em;
+}
+
+/* Translucent themes keep the hairline layout but let the backdrop glow
+   through the chrome; edges stay visible against the gradient. */
+.gradient .superior-main,
+.transparent .superior-main {
+  background-color: transparent;
 }
 
 .startup-splash {

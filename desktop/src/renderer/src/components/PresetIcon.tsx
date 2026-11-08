@@ -1,4 +1,8 @@
+import { builtinIcon } from '@shared/icons'
 import type { PresetIconType } from '../types'
+
+// The Codex mark is solid black; invert it on dark chrome so it stays visible.
+const CODEX_ICON = builtinIcon('codex')?.dataUrl
 
 interface Props {
   iconType?: PresetIconType
@@ -12,7 +16,8 @@ interface Props {
  */
 export function PresetIcon({ iconType, icon, className }: Props): React.JSX.Element {
   if (iconType === 'image' && icon) {
-    return <img src={icon} alt="" className={`object-contain ${className ?? 'h-4 w-4'}`} />
+    const tone = icon === CODEX_ICON ? 'superior-usage-codex-icon ' : ''
+    return <img src={icon} alt="" className={`${tone}object-contain ${className ?? 'h-4 w-4'}`} />
   }
   return (
     <span aria-hidden className={`inline-flex items-center justify-center leading-none ${className ?? ''}`}>

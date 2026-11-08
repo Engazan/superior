@@ -519,21 +519,71 @@ export const Sidebar = memo(function Sidebar({
 
   return (
     <aside
-      className="superior-sidebar flex w-64 shrink-0 select-none flex-col overflow-hidden bg-bar transition-[width] duration-200 ease-out"
+      className="superior-sidebar flex w-[260px] shrink-0 select-none flex-col overflow-hidden bg-bar transition-[width] duration-200 ease-out"
     >
       {overlays}
-      <div className="px-3 pb-1 pt-2.5">
-        <button
-          type="button"
-          onClick={onOpenMobileAccess}
-          className="mb-2 flex w-full items-center gap-2.5 rounded-md px-2 py-2.5 text-sm font-medium text-fgdim transition hover:bg-hover hover:text-fg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50"
-        >
-          <span className="shrink-0 text-fgmuted"><PhoneIcon size={18} /></span>
+      <div className="space-y-0.5 px-2 pb-1 pt-2">
+        <div className="relative mb-1.5">
+          <SearchIcon
+            size={14}
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-fgmuted"
+          />
+          <input
+            value={workspaceQuery}
+            onChange={(event) => setWorkspaceQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && workspaceQuery) {
+                event.stopPropagation()
+                setWorkspaceQuery('')
+              }
+            }}
+            placeholder={t('sidebar.searchWorkspaces')}
+            aria-label={t('sidebar.searchWorkspaces')}
+            className="h-8 w-full rounded-[7px] border border-transparent bg-hover/80 pl-8 pr-8 text-[13px] text-fg placeholder:text-fgmuted transition focus:border-edge focus:bg-panel focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/40"
+          />
+          {workspaceQuery && (
+            <IconButton
+              type="button"
+              size="sm"
+              onClick={() => setWorkspaceQuery('')}
+              label={t('sidebar.clearSearch')}
+              className="absolute right-1 top-1/2 -translate-y-1/2"
+            >
+              <CloseIcon size={12} />
+            </IconButton>
+          )}
+        </div>
+        <button type="button" onClick={onOpenMobileAccess} className="superior-nav-item">
+          <span className="flex w-4 shrink-0 justify-center text-fgmuted"><PhoneIcon size={15} /></span>
           <span className="min-w-0 truncate">{t('sidebar.mobileAccess')}</span>
-          <span className="ml-auto shrink-0 rounded-full bg-accentSolid px-2 py-0.5 text-[11px] font-semibold leading-4 text-white">{t('sidebar.newBadge')}</span>
+          <span className="ml-auto shrink-0 rounded-[5px] bg-accentBg px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-accent ring-1 ring-inset ring-accentBorder">{t('sidebar.newBadge')}</span>
         </button>
-        <div className="flex h-7 items-center gap-0.5 pl-2">
-          <span className="flex-1 text-xs font-semibold text-fgmuted">
+        {workspaceToolsVisible && (
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => setFavoritesOnly((value) => !value)}
+              aria-pressed={favoritesOnly}
+              className={`superior-nav-item !w-auto flex-1 ${favoritesOnly ? '!bg-accentBg !text-accent' : ''}`}
+            >
+              <span className={`flex w-4 shrink-0 justify-center ${favoritesOnly ? 'text-accent' : 'text-fgmuted'}`}>
+                <StarIcon size={14} className={favoritesOnly ? 'fill-current' : ''} />
+              </span>
+              <span className="min-w-0 truncate">{t('sidebar.filterFavorites')}</span>
+            </button>
+            {filterActive && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="h-[30px] shrink-0 rounded-[7px] px-2 text-[11px] font-medium text-fgmuted transition hover:bg-hover hover:text-fg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50"
+              >
+                {t('sidebar.showAll')}
+              </button>
+            )}
+          </div>
+        )}
+        <div className="flex h-8 items-center gap-0.5 pl-2 pt-2">
+          <span className="superior-section-label flex-1">
             {t('palette.sectionWorkspaces')}
           </span>
           <IconButton
@@ -551,62 +601,9 @@ export const Sidebar = memo(function Sidebar({
             <PlusIcon size={15} />
           </IconButton>
         </div>
-        {workspaceToolsVisible && (
-          <div className="mt-2 space-y-1.5">
-            <div className="relative">
-              <SearchIcon
-                size={13}
-                className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-fgmuted"
-              />
-              <input
-                value={workspaceQuery}
-                onChange={(event) => setWorkspaceQuery(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape' && workspaceQuery) {
-                    event.stopPropagation()
-                    setWorkspaceQuery('')
-                  }
-                }}
-                placeholder={t('sidebar.searchWorkspaces')}
-                aria-label={t('sidebar.searchWorkspaces')}
-                className="h-8 w-full rounded-md border border-edge bg-panel pl-8 pr-8 text-xs text-fg shadow-xs placeholder:text-fgmuted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50"
-              />
-              {workspaceQuery && (
-                <IconButton
-                  type="button"
-                  size="sm"
-                  onClick={() => setWorkspaceQuery('')}
-                  label={t('sidebar.clearSearch')}
-                  className="absolute right-1 top-1/2 -translate-y-1/2"
-                >
-                  <CloseIcon size={12} />
-                </IconButton>
-              )}
-            </div>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setFavoritesOnly((value) => !value)}
-                aria-pressed={favoritesOnly}
-                className={`flex h-6 min-w-0 flex-1 items-center justify-center gap-1 rounded-full px-2 text-[11px] font-medium transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50 ${favoritesOnly ? 'bg-accentBg text-accent' : 'text-fgmuted hover:bg-hover hover:text-fg'}`}
-              >
-                <StarIcon size={12} className={favoritesOnly ? 'fill-current' : ''} />
-                {t('sidebar.filterFavorites')}
-              </button>
-              <button
-                type="button"
-                onClick={clearFilters}
-                disabled={!filterActive}
-                className="flex h-6 items-center rounded-full px-2 text-[11px] font-medium text-fgmuted transition hover:bg-hover hover:text-fg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-fgmuted"
-              >
-                {t('sidebar.showAll')}
-              </button>
-            </div>
-          </div>
-        )}
       </div>
 
-      <nav ref={navRef} aria-label={t('palette.sectionWorkspaces')} className="min-h-0 flex-1 overflow-y-auto px-1 py-2">
+      <nav ref={navRef} aria-label={t('palette.sectionWorkspaces')} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 pt-0.5">
         {folders.length === 0 ? (
           <div className="px-2 pt-2">
             <EmptyState
@@ -624,7 +621,7 @@ export const Sidebar = memo(function Sidebar({
           <div className="space-y-2.5">
             {workspaceToolsVisible && !filterActive && recentWorkspaces.length > 0 && (
               <div className="border-b border-edge pb-2">
-                <div className="flex h-7 items-center px-2 text-xs font-semibold text-fgmuted">
+                <div className="superior-section-label flex h-7 items-center px-2">
                   {t('sidebar.recentlyVisited')}
                 </div>
                 <div className="space-y-px">
@@ -738,15 +735,15 @@ export const Sidebar = memo(function Sidebar({
         )}
       </nav>
       <SidebarUpdate update={update} />
-      <div className="shrink-0 border-t border-edge p-2">
+      <div className="flex shrink-0 items-center gap-1 border-t border-edge px-2 py-1.5">
         <button
           type="button"
           onClick={onOpenSettings}
           title={shortcutTitle(t('sidebar.settings'), 'openSettings')}
-          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-fgdim transition hover:bg-hover hover:text-fg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50"
+          className="superior-nav-item text-fgdim"
         >
-          <span className="flex h-5 w-5 items-center justify-center">
-            <GearIcon size={17} />
+          <span className="flex w-4 shrink-0 justify-center">
+            <GearIcon size={15} />
           </span>
           {t('sidebar.settings')}
         </button>

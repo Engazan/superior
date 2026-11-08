@@ -49,7 +49,7 @@ export function SegmentedControl<T extends string>({
     <div
       role="radiogroup"
       aria-label={ariaLabel}
-      className={`${fill ? 'flex' : 'inline-flex'} ${wrap ? 'flex-wrap justify-end gap-y-1' : ''} rounded-lg border border-edge bg-bar p-1`}
+      className={`${fill ? 'flex' : 'inline-flex'} ${wrap ? 'flex-wrap justify-end gap-y-1' : ''} rounded-lg border border-edge bg-bar p-0.5`}
     >
       {options.map((opt) => {
         const active = value === opt.value
@@ -64,7 +64,7 @@ export function SegmentedControl<T extends string>({
             onKeyDown={onKeyDown}
             onClick={() => onChange(opt.value)}
             className={`${fill ? 'flex-1' : ''} rounded-md font-medium transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50 ${pad} ${
-              active ? 'bg-edge text-fg shadow-xs' : 'text-fgdim hover:text-fg'
+              active ? 'bg-panel text-fg shadow-[0_1px_2px_rgb(0_0_0/0.12),inset_0_0_0_1px_var(--c-edge)]' : 'text-fgdim hover:text-fg'
             }`}
           >
             {opt.label}

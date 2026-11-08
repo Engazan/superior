@@ -566,7 +566,7 @@ export const TerminalView = memo(function TerminalView({
       >
         {/* Active-cell highlight, drawn above the terminal content so it stays visible. */}
         {highlight && (
-          <div className="pointer-events-none absolute inset-0 z-10 rounded-[inherit] ring-2 ring-inset ring-accent" />
+          <div className="pointer-events-none absolute inset-0 z-10 rounded-[inherit] ring-1 ring-inset ring-accentBorder" />
         )}
         {/* Always-visible topbar; the terminal sits below it, never behind it. */}
         {showBar && (
@@ -583,12 +583,13 @@ export const TerminalView = memo(function TerminalView({
                 ? `${t('terminal.focusHint')}: ${formatChord(`ctrl+${shortcutNumber}`)}`
                 : undefined
             }
-            className={`flex shrink-0 cursor-grab touch-none items-center gap-1.5 border-b border-edge px-3 py-1.5 text-xs ${
+            data-active={highlight || undefined}
+            className={`superior-pane-bar group/bar flex h-8 shrink-0 cursor-grab touch-none items-center gap-1.5 border-b border-edge pl-2.5 pr-1.5 text-xs ${
               active ? 'bg-bar text-fg' : 'bg-bar/80 text-fgdim'
             }`}
           >
             {/* Identity zone — status, icon, name, nickname. Truncates first. */}
-            <span aria-hidden="true" className="shrink-0 select-none text-fgdim">⠿</span>
+            <span aria-hidden="true" className="-ml-1 w-2 shrink-0 select-none text-[10px] leading-none text-fgmuted opacity-0 transition group-hover/bar:opacity-100">⋮⋮</span>
             <div className="group flex min-w-0 flex-1 items-center gap-1.5">
               <CellStatusDot session={session} />
               <PresetIcon
@@ -596,7 +597,7 @@ export const TerminalView = memo(function TerminalView({
                 icon={session.icon}
                 className="h-4 w-4 text-sm"
               />
-              <span className="shrink truncate">{session.label}</span>
+              <span className="shrink truncate font-medium">{session.label}</span>
               {editingNick ? (
                 <>
                   <span className="shrink-0 text-fgmuted">·</span>

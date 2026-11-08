@@ -102,11 +102,11 @@ export function Menu({ items, anchor, onClose }: Props): React.JSX.Element {
       ref={ref}
       role="menu"
       style={pos ? { top: pos.top, left: pos.left } : { top: 0, left: 0, visibility: 'hidden' }}
-      className="solid-surface fixed z-160 min-w-40 overflow-hidden rounded-lg border border-edge bg-panel py-1 shadow-xl"
+      className="solid-surface fixed z-160 min-w-44 overflow-hidden rounded-[10px] border border-edge bg-panel p-1 shadow-[0_12px_32px_rgb(0_0_0/0.28)]"
     >
       {items.map((item, i) =>
         item === 'separator' ? (
-          <div key={`sep-${i}`} className="my-1 border-t border-edge" role="separator" />
+          <div key={`sep-${i}`} className="-mx-1 my-1 border-t border-edge" role="separator" />
         ) : (
           <button
             key={item.id}
@@ -116,7 +116,7 @@ export function Menu({ items, anchor, onClose }: Props): React.JSX.Element {
               onClose()
               item.onSelect()
             }}
-            className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-40 ${
+            className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] transition focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-40 ${
               item.tone === 'danger'
                 ? 'text-danger hover:bg-dangerBg focus-visible:bg-dangerBg'
                 : 'text-fg hover:bg-hover focus-visible:bg-hover'

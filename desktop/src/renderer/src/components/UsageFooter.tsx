@@ -224,7 +224,7 @@ export function UsageFooter({ onManage }: { onManage: () => void }): React.JSX.E
   const hoveredProfile = visible.find((profile) => profile.id === hover?.id)
   const hoveredReading = hoveredProfile ? readings[hoveredProfile.id] : undefined
   return (
-    <footer className="relative z-40 flex h-8 shrink-0 items-center gap-2 border-t border-edge bg-panel px-3 text-[11px] text-fgmuted">
+    <footer className="relative z-40 flex h-7 shrink-0 items-center gap-2 border-t border-edge bg-bar px-2 text-[11px] text-fgmuted">
       {notice && <UsageResetNotice key={notice.id} message={notice.message} onClose={dismissNotice.current} />}
       <IconButton
         type="button"
@@ -243,7 +243,7 @@ export function UsageFooter({ onManage }: { onManage: () => void }): React.JSX.E
             ? [windows.find((limit) => limit.id === 'five_hour'), tightestWindow(windows.filter((limit) => limit.id !== 'five_hour'))]
             : [tightestWindow(windows)]).filter((limit): limit is UsageWindow => !!limit)
           return (
-            <div key={profile.id} className="flex shrink-0 items-center gap-3 before:h-4 before:w-px before:bg-edge first:before:hidden">
+            <div key={profile.id} className="flex shrink-0 items-center gap-2 before:h-3.5 before:w-px before:bg-edge first:before:hidden">
             <button type="button" aria-haspopup="dialog" aria-expanded={open}
               draggable={visible.length > 1}
               title={t('footer.reorder')}
@@ -285,13 +285,19 @@ export function UsageFooter({ onManage }: { onManage: () => void }): React.JSX.E
               onMouseEnter={(event) => showHover(profile.id, event.currentTarget)} onMouseLeave={hideHover}
               onFocus={(event) => showHover(profile.id, event.currentTarget)} onBlur={hideHover}
               aria-describedby={!open && hover?.id === profile.id ? 'usage-profile-tooltip' : undefined}
-              className="flex shrink-0 cursor-grab select-none items-center gap-1.5 rounded px-1 py-0.5 active:cursor-grabbing hover:bg-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50">
+              className="flex h-6 shrink-0 cursor-grab select-none items-center gap-1.5 rounded-md px-1.5 active:cursor-grabbing hover:bg-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50">
               <img draggable={false} src={builtinIcon(profile.provider)?.dataUrl} alt="" className={`h-3.5 w-3.5 object-contain ${profile.provider === 'codex' ? 'superior-usage-codex-icon' : ''}`} />
-              <span className="font-medium text-fg">{profile.name}</span>
+              <span className="font-medium text-fg2">{profile.name}</span>
               {limits.length > 0 && reading?.status === 'ready' ? limits.map((limit) => (
                 <span key={limit.id} className="ml-1 flex items-center gap-1.5">
                   <span className="text-fgmuted">{limit.label}</span>
-                  <span className="min-w-[3rem] rounded bg-hover px-1.5 py-0.5 text-center font-semibold tabular-nums"
+                  <span className="superior-meter" aria-hidden>
+                    <span style={{
+                      width: `${Math.max(2, remaining ? 100 - limit.usedPercent : limit.usedPercent)}%`,
+                      backgroundColor: color(limit.usedPercent)
+                    }} />
+                  </span>
+                  <span className="min-w-[2.5rem] font-semibold tabular-nums"
                     style={{ color: color(limit.usedPercent) }}>{percent(limit)}</span>
                 </span>
               )) : <span className="text-fgdim">{status(reading)}</span>}
@@ -301,7 +307,7 @@ export function UsageFooter({ onManage }: { onManage: () => void }): React.JSX.E
         })}
       </div>
       <button type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}
-        className="flex h-6 shrink-0 items-center gap-1 rounded-full px-2 transition hover:bg-hover hover:text-fg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50">
+        className="flex h-6 shrink-0 items-center gap-1 rounded-md px-2 transition hover:bg-hover hover:text-fg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50">
         {t('footer.options')}
         <ChevronIcon size={11} direction="up" />
       </button>

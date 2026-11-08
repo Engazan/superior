@@ -154,8 +154,10 @@ export function RightPanel({
   )
 
   const tabClass = (active: boolean): string =>
-    `flex h-9 min-w-0 flex-1 items-center justify-center gap-1.5 truncate px-2 text-xs font-medium transition border-b-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/50 ${
-      active ? 'border-accent text-fg' : 'border-transparent text-fgmuted hover:text-fg'
+    `flex h-7 min-w-0 flex-1 items-center justify-center gap-1.5 truncate rounded-md px-2 text-xs font-medium transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/50 ${
+      active
+        ? 'bg-panel text-fg shadow-[0_1px_2px_rgb(0_0_0/0.12),inset_0_0_0_1px_var(--c-edge)]'
+        : 'text-fgmuted hover:bg-hover hover:text-fg'
     }`
 
   // One Tab stop + arrow/Home/End keys, per the tabs pattern.
@@ -193,12 +195,12 @@ export function RightPanel({
       className="superior-right-panel flex shrink-0 flex-col overflow-hidden bg-bar"
       aria-label={t('rightPanel.tabListLabel')}
     >
-      <div role="tablist" aria-label={t('rightPanel.tabListLabel')} className="flex shrink-0 border-b border-edge bg-panel/75 p-1">
+      <div role="tablist" aria-label={t('rightPanel.tabListLabel')} className="flex h-11 shrink-0 items-center gap-0.5 border-b border-edge bg-bar px-1.5">
         <button className={tabClass(tab === 'files')} {...tabA11y('files')}>
-          <FolderIcon size={17} className="shrink-0" />
+          <FolderIcon size={15} className="shrink-0" />
         </button>
         <button className={tabClass(tab === 'changes')} {...tabA11y('changes')}>
-          <BranchIcon size={17} className="shrink-0" />
+          <BranchIcon size={15} className="shrink-0" />
           {totals && (totals.additions > 0 || totals.deletions > 0) && (
             <span className="font-mono text-[10px] tabular-nums">
               {totals.additions > 0 && <span className="text-status">+{totals.additions}</span>}
@@ -208,10 +210,10 @@ export function RightPanel({
           )}
         </button>
         <button className={tabClass(tab === 'history')} {...tabA11y('history')}>
-          <HistoryIcon size={17} className="shrink-0" />
+          <HistoryIcon size={15} className="shrink-0" />
         </button>
         <button className={tabClass(tab === 'tasks')} {...tabA11y('tasks')}>
-          <TasksIcon size={17} className="shrink-0" />
+          <TasksIcon size={15} className="shrink-0" />
           {pendingTasks > 0 && (
             <span className="font-mono text-[10px] tabular-nums text-accent">{pendingTasks}</span>
           )}
