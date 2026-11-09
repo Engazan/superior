@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Superior App Store screenshots</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#100f17;--card:#1d1b28;--text:#f1eef8;--muted:#a7a1b8;--border:#333044;--accent:#bca3ff;--on-accent:#21135c;--green:#53b786;--amber:#e5a23b;--danger:#ff999c}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:440px;height:956px;overflow:hidden;background:#0b0a12}
+body{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif;-webkit-font-smoothing:antialiased;color:var(--text)}
+.canvas{position:relative;width:440px;height:956px;overflow:hidden;
+  background:radial-gradient(120% 60% at 0% 0%,#2a9fe055,transparent 60%),radial-gradient(90% 55% at 100% 8%,#ec2a8655,transparent 60%),radial-gradient(80% 50% at 50% 100%,#4b2ad680,transparent 70%),linear-gradient(170deg,#1a1240 0%,#120d2b 45%,#0b0a12 100%)}
+.head{position:absolute;top:46px;left:0;right:0;text-align:center;padding:0 30px}
+.eyebrow{display:inline-block;font:700 11px/1 Manrope;letter-spacing:2.2px;text-transform:uppercase;color:#d9ccff;padding:8px 14px;border:1px solid #ffffff2a;border-radius:999px;background:#ffffff0d}
+h1{font:800 38px/1.08 Manrope;letter-spacing:-1.4px;margin-top:18px;color:#fff}
+h1 .g{background:linear-gradient(110deg,#5cc3ff,#a98bff 40%,#ff6fb5 75%,#ffab5c);-webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-weight:500;font-size:15.5px;line-height:1.45;color:#c9c2dc;margin-top:12px}
+/* phone */
+.phone{position:absolute;left:50%;top:238px;width:326px;height:700px;transform:translateX(-50%);border-radius:58px;padding:11px;background:linear-gradient(145deg,#4a4560,#1c1a26 40%,#2c2939);box-shadow:0 0 0 1.5px #5c5675,0 40px 90px #000c,0 0 120px #6d42cc55}
+.screen{position:relative;width:304px;height:678px;border-radius:48px;overflow:hidden;background:var(--bg)}
+.ui{position:absolute;left:0;top:0;width:402px;height:897px;transform:scale(.7562);transform-origin:0 0;background:var(--bg);font-size:15px;line-height:22px}
+.island{position:absolute;top:11px;left:50%;transform:translateX(-50%);width:124px;height:36px;border-radius:20px;background:#000;z-index:5}
+.status{height:54px;display:flex;align-items:center;justify-content:space-between;padding:6px 34px 0 46px;font-weight:600;font-size:17px}
+.status .r{display:flex;gap:6px;align-items:center}
+.nav{display:flex;align-items:center;justify-content:space-between;padding:6px 16px;height:44px}
+.nav .t{font-weight:600;font-size:17px}
+.back{color:var(--accent);font-size:17px;display:flex;align-items:center;gap:2px}
+.large{font-size:34px;font-weight:700;letter-spacing:.3px;padding:2px 16px 8px}
+.content{padding:8px 16px;display:flex;flex-direction:column;gap:12px}
+.sec{font-size:13px;font-weight:600;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);margin:8px 0 0 8px}
+.tile{display:flex;align-items:center;gap:16px;padding:14px;border-radius:20px;border:1px solid var(--border);background:var(--card)}
+.ib{width:46px;height:46px;border-radius:14px;background:var(--bg);display:flex;align-items:center;justify-content:center;flex:none}
+.ib svg{width:22px;height:22px}
+.grow{flex:1;min-width:0}
+.ttl{font-size:17px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.m{color:var(--muted)}
+.s13{font-size:13px}.s12{font-size:12px}
+.row{display:flex;align-items:center;gap:8px}
+.dot{width:8px;height:8px;border-radius:8px;flex:none}
+.chev{color:var(--muted);font-size:20px;line-height:1}
+.stats{display:flex;gap:10px}
+.stat{flex:1;padding:14px;border-radius:16px;border:1px solid var(--border);background:var(--card)}
+.stat b{display:block;font-size:24px;font-weight:700;line-height:30px}
+.bar{flex:1;height:6px;border-radius:6px;background:var(--bg);overflow:hidden}
+.bar i{display:block;height:100%}
+.tabbar{position:absolute;left:14px;right:14px;bottom:26px;height:64px;border-radius:32px;background:#26233499;backdrop-filter:blur(20px);border:1px solid #ffffff14;display:flex;justify-content:space-around;align-items:center;padding:0 8px;box-shadow:0 8px 30px #0008}
+.tabbar div{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:10px;font-weight:600;color:var(--muted);padding:6px 14px;border-radius:24px}
+.tabbar div.on{color:var(--accent);background:#ffffff10}
+.tabbar svg{width:24px;height:24px}
+.home-ind{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);width:140px;height:5px;border-radius:3px;background:#fff}
+/* terminal */
+.seg{display:flex;padding:3px;border-radius:14px;background:#000}
+.seg span{padding:6px 16px;border-radius:11px;display:flex}
+.seg span.on{background:var(--card);box-shadow:0 1px 3px #0003}
+.seg svg{width:18px;height:18px}
+.term{background:#0b0a10;margin:4px 0;padding:10px 12px;font:12.4px/17.5px Menlo,monospace;color:#e6e1f0;height:592px;overflow:hidden;white-space:pre}
+.c-g{color:#6fd6a0}.c-p{color:#bca3ff}.c-o{color:#ffab70}.c-m{color:#8a8499}.c-b{color:#8ab4ff}.c-r{color:#ff8f94}.c-y{color:#e7bd69}
+.keys{display:flex;gap:6px;padding:8px 12px 4px}
+.key{padding:7px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);font-size:14px;font-weight:600}
+.key.on{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.prompt{margin:8px 12px;display:flex;gap:8px;align-items:center}
+.inp{flex:1;padding:11px 16px;border-radius:22px;border:1px solid var(--border);background:var(--card);color:var(--muted);font-size:16px}
+.send{width:42px;height:42px;border-radius:21px;background:var(--accent);display:flex;align-items:center;justify-content:center}
+/* chat */
+.msgs{padding:12px 16px;display:flex;flex-direction:column;gap:14px}
+.u{align-self:flex-end;max-width:82%;padding:10px 14px;border-radius:20px;border-bottom-right-radius:6px;background:var(--accent);color:var(--on-accent);font-size:16px;line-height:23px}
+.a{font-size:16px;line-height:23px}
+.code{font:13px/19px Menlo,monospace;background:var(--card);padding:1px 5px;border-radius:5px}
+.tool{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
+.tool svg{width:15px;height:15px}
+.appr{border:1px solid #e5a23b66;background:#2a2216;border-radius:20px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.btns{display:flex;gap:10px}
+.btn{flex:1;text-align:center;padding:11px;border-radius:14px;font-weight:600;font-size:15px}
+.btn.p{background:var(--accent);color:var(--on-accent)}
+.btn.s{border:1px solid var(--border);background:var(--card)}
+pre.blk{font:12.5px/18px Menlo,monospace;background:var(--card);padding:10px 12px;border-radius:12px;white-space:pre;overflow:hidden}
+/* projects */
+.chips{display:flex;gap:8px;padding:4px 16px 4px;overflow:hidden}
+.chip{display:flex;align-items:center;gap:8px;padding:9px 16px;border-radius:999px;border:1px solid var(--border);background:var(--card);font-weight:600;white-space:nowrap}
+.chip.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.chip.d{border-style:dashed;font-weight:400;color:var(--muted);background:transparent}
+.card{padding:14px;border-radius:20px;border:1px solid var(--border);background:var(--card);display:flex;flex-direction:column;gap:10px}
+.ws{border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:8px}
+.sess{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:var(--bg)}
+.link{color:var(--accent);font-size:15px;font-weight:600}
+/* pair */
+.qrwrap{margin:8px 16px;border-radius:28px;overflow:hidden;height:420px;position:relative;background:radial-gradient(circle at 50% 45%,#2a2540,#0d0c13)}
+.vf{position:absolute;left:50%;top:50%;width:250px;height:250px;transform:translate(-50%,-50%)}
+.vf i{position:absolute;width:56px;height:56px;border:5px solid #fff;border-radius:6px}
+.lap{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:200px;height:200px;background:#fff;border-radius:14px;padding:12px}
+.steps{display:flex;flex-direction:column;gap:12px}
+.num{width:30px;height:30px;border-radius:15px;background:var(--accent);color:var(--on-accent);font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
+.solid{display:flex;align-items:center;justify-content:center;gap:10px;padding:15px 28px;border-radius:18px;background:var(--accent);color:var(--on-accent);font-weight:600;font-size:17px}
+.lock{display:flex;align-items:center;gap:10px;justify-content:center;font-size:13px;color:var(--muted)}
+
+/* iPad 13" (2064x2752 @3x = 688x917) */
+body.ipad,body.ipad .canvas{width:688px;height:917px}
+html:has(body.ipad){width:688px;height:917px}
+.ipad .head{top:40px;padding:0 60px}
+.ipad h1{font-size:44px;letter-spacing:-1.8px}
+.ipad .sub{font-size:17px;max-width:560px;margin:12px auto 0}
+.ipad .phone{top:262px;width:572px;height:820px;border-radius:40px;padding:12px;box-shadow:0 0 0 1.5px #5c5675,0 40px 90px #000c,0 0 140px #6d42cc55}
+.ipad .screen{width:548px;height:788px;border-radius:29px}
+.ipad .ui{width:820px;height:1180px;transform:scale(.6683)}
+.ipad .status{height:32px;padding:4px 28px 0;font-size:15px}
+.ipad .tabbar{top:38px;bottom:auto;left:50%;right:auto;transform:translateX(-50%);height:46px;border-radius:23px;padding:4px;gap:2px;justify-content:center}
+.ipad .tabbar div{flex-direction:row;font-size:15px;padding:8px 18px;border-radius:19px}
+.ipad .tabbar svg{display:none}
+.ipad .tabbar div.on{background:#ffffff1c}
+.ipad .content{padding:8px 28px}
+.ipad .large{padding:2px 28px 8px}
+.ipad .nav{padding:6px 24px}
+.ipad .chips{padding:4px 28px}
+.ipad .term{height:900px;font-size:15px;line-height:21px;padding:14px 20px}
+.ipad .keys{padding:10px 20px 4px}
+.ipad .prompt{margin:8px 20px}
+.ipad .msgs{padding:16px 120px;gap:16px}
+.ipad .qrwrap{margin:8px 28px;height:470px}
+.ipad .pairbody{max-width:620px;margin:0 auto;width:100%}
+</style>
+</head>
+<body>
+<div class="canvas" id="c"></div>
+<script>
+const P = new URLSearchParams(location.search);
+const ipad = P.get('d') === 'ipad';
+if (ipad) document.body.classList.add('ipad');
+const I = {
+  desk:'<svg viewBox="0 0 24 24" fill="none" stroke="#f1eef8" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M9 20h6M12 16v4"/></svg>',
+  term:'<svg viewBox="0 0 24 24" fill="none" stroke="#f1eef8" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3M12.5 15h4"/></svg>',
+  termM:'<svg viewBox="0 0 24 24" fill="none" stroke="#a7a1b8" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3M12.5 15h4"/></svg>',
+  termT:'<svg viewBox="0 0 24 24" fill="none" stroke="#f1eef8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3M12.5 15h4"/></svg>',
+  chatM:'<svg viewBox="0 0 24 24" fill="none" stroke="#a7a1b8" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h11a2 2 0 012 2v6a2 2 0 01-2 2H9l-4 3v-3H4a2 2 0 01-2-2V7a2 2 0 012-2z"/><path d="M19 9h1a2 2 0 012 2v5a2 2 0 01-2 2h-1v2l-3-2"/></svg>',
+  chatT:'<svg viewBox="0 0 24 24" fill="none" stroke="#f1eef8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h11a2 2 0 012 2v6a2 2 0 01-2 2H9l-4 3v-3H4a2 2 0 01-2-2V7a2 2 0 012-2z"/><path d="M19 9h1a2 2 0 012 2v5a2 2 0 01-2 2h-1v2l-3-2"/></svg>',
+  qr:'<svg viewBox="0 0 24 24" fill="none" stroke="#f1eef8" stroke-width="1.7" stroke-linecap="round"><path d="M3 8V5a2 2 0 012-2h3M16 3h3a2 2 0 012 2v3M21 16v3a2 2 0 01-2 2h-3M8 21H5a2 2 0 01-2-2v-3"/><rect x="7" y="7" width="4" height="4"/><rect x="13" y="13" width="4" height="4"/><path d="M13 7h4v3M7 13v4h3"/></svg>',
+  plus:'<svg viewBox="0 0 24 24" fill="none" stroke="#f1eef8" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  ast:'<svg viewBox="0 0 24 24" fill="none" stroke="#f1eef8" stroke-width="2" stroke-linecap="round"><path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/></svg>',
+  spark:'<svg viewBox="0 0 24 24" fill="#f1eef8"><path d="M10 2l1.8 5.2L17 9l-5.2 1.8L10 16l-1.8-5.2L3 9l5.2-1.8zM18 13l.9 2.6 2.6.9-2.6.9L18 20l-.9-2.6-2.6-.9 2.6-.9z"/></svg>',
+  house:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3.2l9 7.6V21h-6.5v-6h-5v6H3V10.8z"/></svg>',
+  grid:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>',
+  gridF:'<svg viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg>',
+  houseO:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 3.2l9 7.6V21h-6.5v-6h-5v6H3V10.8z"/></svg>',
+  pie:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5V12h8.5"/></svg>',
+  pieF:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M11 3.1A9 9 0 1020.9 13H11z"/><path d="M13 2.1V11h8.9A9 9 0 0013 2.1z"/></svg>',
+  gear:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5l1.6 2.6 3-.7.7 3 2.6 1.6-1.4 2.9 1.4 2.9-2.6 1.6-.7 3-3-.7L12 21.5l-1.6-2.6-3 .7-.7-3-2.6-1.6L5.5 12 4.1 9.1l2.6-1.6.7-3 3 .7z"/></svg>',
+  wrench:'<svg viewBox="0 0 24 24" fill="none" stroke="#a7a1b8" stroke-width="1.8" stroke-linecap="round"><path d="M4 20l7-7M14.5 3.5a4.5 4.5 0 00-3.8 6.9L4 17l3 3 6.6-6.7a4.5 4.5 0 006.9-3.8l-2.7 2.7-3.2-.8-.8-3.2z"/></svg>',
+  doc:'<svg viewBox="0 0 24 24" fill="none" stroke="#a7a1b8" stroke-width="1.8" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg>',
+  pencil:'<svg viewBox="0 0 24 24" fill="none" stroke="#a7a1b8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
+  hand:'<svg viewBox="0 0 24 24" fill="none" stroke="#e5a23b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V5.5a1.5 1.5 0 013 0V11M11 10V4a1.5 1.5 0 013 0v7M14 10.5V5.5a1.5 1.5 0 013 0V14a7 7 0 01-7 7h-.5a6 6 0 01-4.9-2.6L3 14.6a1.5 1.5 0 012.4-1.8L8 15"/></svg>',
+  up:'<svg viewBox="0 0 24 24" fill="none" stroke="#21135c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
+  stop:'<svg viewBox="0 0 24 24" fill="none" stroke="#ff999c" stroke-width="1.8"><path d="M8.3 3h7.4L21 8.3v7.4L15.7 21H8.3L3 15.7V8.3z"/><path d="M9 9l6 6M15 9l-6 6" stroke-linecap="round"/></svg>',
+  refresh:'<svg viewBox="0 0 24 24" fill="none" stroke="#bca3ff" stroke-width="2" stroke-linecap="round"><path d="M20 12a8 8 0 11-2.3-5.7M20 4v5h-5"/></svg>',
+  lock:'<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="#a7a1b8" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>',
+};
+const statusBar = (ipad ? '' : '<div class="island"></div>') + `<div class="status"><span>9:41${ipad ? '&nbsp;&nbsp;Mon 9 Nov' : ''}</span><span class="r">
+<svg width="19" height="12" viewBox="0 0 19 12" fill="#fff"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg>
+<svg width="17" height="12" viewBox="0 0 17 12" fill="#fff"><path d="M8.5 2.2c2.4 0 4.6.9 6.2 2.5l1.2-1.2A10.4 10.4 0 008.5.5 10.4 10.4 0 001.1 3.5l1.2 1.2a8.7 8.7 0 016.2-2.5zm0 3.4c1.5 0 2.8.6 3.8 1.5l1.2-1.2a7 7 0 00-10 0l1.2 1.2c1-.9 2.3-1.5 3.8-1.5zm0 3.4c.6 0 1.1.2 1.5.6L8.5 11 7 9.6c.4-.4.9-.6 1.5-.6z"/></svg>
+<svg width="27" height="13" viewBox="0 0 27 13"><rect x=".5" y=".5" width="23" height="12" rx="3.5" fill="none" stroke="#fff" opacity=".4"/><rect x="2" y="2" width="20" height="9" rx="2" fill="#fff"/><path d="M25 4.5v4c.8-.3 1.3-1.1 1.3-2s-.5-1.7-1.3-2z" fill="#fff" opacity=".4"/></svg></span></div>`;
+const tabs = on => `<div class="tabbar">${[['Home',I.houseO,I.house],['Projects',I.grid,I.gridF],['Usage',I.pie,I.pieF],['Settings',I.gear,I.gear]].map(([l,a,b],i)=>`<div class="${i===on?'on':''}">${i===on?b:a}${l}</div>`).join('')}</div>`;
+const bar = (used) => { const c = used>=95?'var(--danger)':used>=80?'var(--amber)':'var(--green)'; return `<div class="bar"><i style="width:${100-used}%;background:${c}"></i></div>`; };
+const pct = used => { const c = used>=95?'var(--danger)':used>=80?'var(--amber)':'var(--green)'; return `<span style="color:${c}">${100-used}%</span>`; };
+
+const screens = [
+// 1 HOME
+{ eb:'Superior IDE', h:'Your coding agents,<br><span class="g">in your pocket</span>', sub:'Check on Claude Code and Codex running on your desktop — from anywhere.',
+ui:`${statusBar}<div style="height:${ipad?64:44}px"></div><div class="large">Welcome back</div>
+<div class="content">
+<div class="stats"><div class="stat"><b>7</b><span class="m s13">Terminals</span></div><div class="stat"><b>3</b><span class="m s13">Working</span></div><div class="stat"><b>2</b><span class="m s13">Waiting</span></div></div>
+<div class="sec">Desktops</div>
+<div class="tile"><div class="ib">${I.desk}</div><div class="grow"><div class="ttl">MacBook Pro</div><div class="row m"><span class="dot" style="background:var(--green)"></span>Connected · v0.38.0</div><div class="m">4 projects · 9 workspaces</div></div></div>
+<div class="sec">Resume</div>
+${[['claude · auth refactor','superior · feat/oauth','~/Development/superior','Working','#bca3ff'],['codex · api tests','relay · main','~/Development/relay','Waiting','#6fd6a0'],['claude · landing page','website · redesign','~/Sites/website','Idle','#ffaa70']].map(([n,w,p,s,c])=>`<div class="tile"><div class="ib">${I.term}</div><div class="grow"><div class="ttl">${n}</div><div class="row"><span class="dot" style="background:${c}"></span><span class="m">${w}</span></div><div class="m s12">${p}</div></div><span class="m s13">${s}</span><span class="chev">›</span></div>`).join('')}
+${ipad?`<div class="sec">Quick actions</div><div class="stats"><div class="tile grow"><div class="ib">${I.qr}</div><b style="font-weight:600">Pair desktop</b></div><div class="tile grow"><div class="ib">${I.plus}</div><b style="font-weight:600">Add project</b></div></div>`:''}<div class="sec">Account usage</div>
+<div class="tile" style="flex-direction:column;align-items:stretch;gap:16px">
+<div class="row" style="gap:14px"><div class="ib">${I.ast}</div><div class="grow" style="display:flex;flex-direction:column;gap:6px"><b style="font-weight:600">Claude Max</b><div class="row" style="gap:14px"><div class="row grow"><span class="m s13">5h</span>${bar(38)}<span class="s13">${pct(38)}</span></div><div class="row grow"><span class="m s13">7d</span>${bar(61)}<span class="s13">${pct(61)}</span></div></div></div></div>${ipad?`<div class="row" style="gap:14px"><div class="ib">${I.spark}</div><div class="grow" style="display:flex;flex-direction:column;gap:6px"><b style="font-weight:600">Codex Pro</b><div class="row" style="gap:14px"><div class="row grow"><span class="m s13">5h</span>${bar(22)}<span class="s13">${pct(22)}</span></div><div class="row grow"><span class="m s13">7d</span>${bar(47)}<span class="s13">${pct(47)}</span></div></div></div></div>`:''}
+</div></div>${tabs(0)}<div class="home-ind"></div>`},
+// 2 TERMINAL
+{ eb:'Live terminals', h:'Jump into<br><span class="g">any terminal</span>', sub:'Stream real output, type prompts and send control keys — with full ANSI color.',
+ui:`${statusBar}<div class="nav"><span class="back"><span style="font-size:26px;line-height:1">‹</span>Home</span><span class="t">claude · auth refactor</span><span style="width:22px;height:22px">${I.stop}</span></div>
+<div class="row" style="padding:4px 16px"><div class="row grow"><span class="dot" style="background:var(--green)"></span><span class="m s13">Connected</span></div><div class="seg"><span class="on">${I.termT}</span><span>${I.chatM}</span></div><div class="grow" style="display:flex;justify-content:flex-end"><span style="width:18px;height:18px;display:flex">${I.refresh}</span></div></div>
+<div class="term">${ipad?`<span class="c-m">~/Development/superior</span> <span class="c-b">feat/oauth</span> <span class="c-y">✚2</span>
+<span class="c-g">❯</span> git log --oneline -3
+<span class="c-y">a41c9e2</span> feat(auth): add session store
+<span class="c-y">7d02b18</span> chore: bump relay protocol
+<span class="c-y">e5f6a10</span> fix(mobile): reconnect backoff
+<span class="c-g">❯</span> claude
+
+`:''}<span class="c-p">✻</span> <b>Welcome to Claude Code</b>
+<span class="c-m">  cwd: ~/Development/superior</span>
+
+<span class="c-m">&gt;</span> add OAuth refresh tokens to the
+  session store and cover with tests
+
+<span class="c-p">⏺</span> I'll start by reading the session
+  store and the existing auth flow.
+
+<span class="c-p">⏺</span> <b>Read</b>(src/auth/session.ts)
+  <span class="c-m">⎿  Read 184 lines</span>
+
+<span class="c-p">⏺</span> <b>Update</b>(src/auth/session.ts)
+  <span class="c-m">⎿  Updated with 24 additions</span>
+     <span class="c-m">41</span> <span class="c-g">+  refreshToken?: string;</span>
+     <span class="c-m">42</span> <span class="c-g">+  expiresAt: number;</span>
+     <span class="c-m">58</span> <span class="c-g">+  async refresh(id: string) {</span>
+     <span class="c-m">59</span> <span class="c-r">-  return null;</span>
+
+<span class="c-p">⏺</span> <b>Bash</b>(npm test -- session)
+  <span class="c-m">⎿</span>  <span class="c-g">✓</span> stores refresh token <span class="c-m">(4ms)</span>
+     <span class="c-g">✓</span> rotates on expiry <span class="c-m">(9ms)</span>
+     <span class="c-g">✓</span> rejects revoked token <span class="c-m">(3ms)</span>
+     <span class="c-g">Tests  12 passed</span> <span class="c-m">(12)</span>
+
+<span class="c-o">✶ Writing migration… </span><span class="c-m">(42s · ↓ 3.1k tokens)</span>
+
+<span class="c-m">╭──────────────────────────────────────╮</span>
+<span class="c-m">│</span> &gt; <span style="background:#e6e1f0;color:#0b0a10"> </span>                                  <span class="c-m">│</span>
+<span class="c-m">╰──────────────────────────────────────╯</span>
+<span class="c-m">  ⏵⏵ accept edits on</span></div>
+<div class="keys"><span class="key">Ctrl</span><span class="key">Esc</span><span class="key">Tab</span><span class="key">↑</span><span class="key">↓</span><span class="key">←</span><span class="key">→</span><span class="key">⏎</span></div>
+<div class="prompt"><div class="inp">Prompt</div><div class="send">${I.up}</div></div><div class="home-ind"></div>`},
+// 3 CHAT
+{ eb:'Native chat', h:'Chat, review<br><span class="g">and approve</span>', sub:'Talk to Codex and Claude natively. Approve commands or answer questions on the go.',
+ui:`${statusBar}<div class="nav"><span class="back"><span style="font-size:26px;line-height:1">‹</span>Home</span><span class="t">codex · api tests</span><span style="width:22px;height:22px">${I.stop}</span></div>
+<div class="row" style="padding:4px 16px"><div class="row grow"><span class="dot" style="background:var(--amber)"></span><span class="m s13">Connected</span></div><div class="seg"><span>${I.termM}</span><span class="on">${I.chatT}</span></div><div class="grow" style="display:flex;justify-content:flex-end"><span style="width:18px;height:18px;display:flex">${I.refresh}</span></div></div>
+<div class="msgs">
+${ipad?`<div class="u">Run the relay test suite</div><div class="tool">${I.wrench}<b style="font-weight:600">Bash</b> npm test</div><div class="a">48 of 49 tests pass. <span class="code">rate-limit.test.ts</span> failed once out of three runs.</div>`:''}<div class="u">Why is the rate-limit test flaky on CI?</div>
+<div class="tool">${I.doc}<b style="font-weight:600">Read</b> tests/rate-limit.test.ts</div>
+<div class="tool">${I.wrench}<b style="font-weight:600">Grep</b> "Date.now" src/relay</div>
+<div class="a">The test depends on wall-clock time. <span class="code">bucket.refill()</span> reads <span class="code">Date.now()</span>, so a slow runner crosses the window boundary.</div>
+<div class="a"><b>Fix:</b> inject a clock and use fake timers:</div>
+<pre class="blk"><span class="c-p">const</span> clock = <span class="c-b">fakeClock</span>(<span class="c-o">0</span>);
+<span class="c-p">const</span> limiter = <span class="c-b">createLimiter</span>({ clock });
+clock.<span class="c-b">advance</span>(<span class="c-o">60_000</span>);</pre>
+<div class="tool">${I.pencil}<b style="font-weight:600">Edit</b> src/relay/limiter.ts</div>
+<div class="appr"><div class="row" style="gap:10px"><span style="width:20px;height:20px;display:flex">${I.hand}</span><b style="font-weight:600">Run command?</b></div>
+<pre class="blk" style="background:#100f17">npm test -- rate-limit --repeat 50</pre>
+<div class="btns"><div class="btn s">Decline</div><div class="btn p">Approve once</div></div></div>
+</div>
+<div class="prompt" style="position:absolute;left:0;right:0;bottom:22px"><div class="inp">Message the agent…</div><div class="send">${I.up}</div></div><div class="home-ind"></div>`},
+// 4 USAGE
+{ eb:'Account usage', h:'Never hit a limit<br><span class="g">by surprise</span>', sub:'See Claude and Codex usage windows, reset times and credits at a glance.',
+ui:`${statusBar}<div style="height:${ipad?64:44}px"></div><div class="large">Usage</div>
+<div class="content">
+${[[I.ast,'Personal','Claude · Max 20x',[['Current session',38,'Today 14:00'],['Weekly · all models',61,'Mon 09:00'],['Weekly · Opus',84,'Mon 09:00']]],[I.spark,'Work','Codex · Pro',[['5 hour limit',22,'Today 12:30'],['Weekly limit',47,'Thu 18:00']]],...(ipad?[[I.ast,'Team','Claude · Team',[['Current session',96,'Today 11:15'],['Weekly · all models',70,'Wed 08:00']]]]:[])].map(([ic,n,p,ws])=>`<div class="card" style="gap:16px"><div class="row" style="gap:14px"><div class="ib">${ic}</div><div class="grow"><div class="ttl">${n}</div><div class="m s13">${p}</div></div></div>
+${ws.map(([l,u,r])=>`<div style="display:flex;flex-direction:column;gap:8px"><div class="row" style="align-items:baseline"><b class="grow" style="font-weight:600">${l}</b><span style="font-size:17px;font-weight:700">${pct(u)} <span class="m s13" style="font-weight:400">remaining</span></span></div><div class="row">${bar(u).replace('class="bar"','class="bar" style="height:8px"')}</div><span class="m s13">Resets: ${r}</span></div>`).join('')}</div>`).join('')}
+<span class="m s13" style="text-align:center">Updated 9:41</span>
+</div>${tabs(2)}<div class="home-ind"></div>`},
+// 5 PROJECTS
+{ eb:'Projects & worktrees', h:'Every project.<br><span class="g">Every worktree.</span>', sub:'Create workspaces and Git worktrees, open terminals from presets, stop what you don’t need.',
+ui:`${statusBar}<div style="height:${ipad?64:44}px"></div><div class="large">Projects</div>
+<div class="chips"><span class="chip on"><span class="dot" style="background:#21135c"></span>Work</span><span class="chip"><span class="dot" style="background:#6fd6a0"></span>Personal</span><span class="chip d">+ New profile</span></div>
+<div class="content">
+<div class="card"><div class="row" style="gap:10px"><span class="dot" style="background:#bca3ff;width:12px;height:12px"></span><div class="grow"><div class="ttl">superior</div><div class="m s12">~/Development/superior</div></div><span class="m" style="letter-spacing:2px">···</span></div>
+<div class="ws"><div class="row"><div class="grow"><b style="font-weight:600">main</b><div class="m s13">main</div></div><span class="link">+ Terminal</span></div>
+<div class="sess"><span class="dot" style="background:var(--muted)"></span><div class="grow">shell</div><span class="m s13">Idle</span><span class="chev">›</span></div></div>
+<div class="ws"><div class="row"><div class="grow"><b style="font-weight:600">⑂ oauth</b><div class="m s13">feat/oauth</div></div><span class="link">+ Terminal</span></div>
+<div class="sess"><span class="dot" style="background:var(--green)"></span><div class="grow">claude · auth refactor<div class="m s12">Agents</div></div><span class="m s13">Working</span><span class="chev">›</span></div>
+<div class="sess"><span class="dot" style="background:var(--green)"></span><div class="grow">codex · review<div class="m s12">Agents</div></div><span class="m s13">Working</span><span class="chev">›</span></div></div>
+<div class="ws"><div class="row"><div class="grow"><b style="font-weight:600">⑂ mobile-chat</b><div class="m s13">feat/mobile-chat</div></div><span class="link">+ Terminal</span></div>
+<div class="sess"><span class="dot" style="background:var(--amber)"></span><div class="grow">claude · chat cards</div><span class="m s13">Waiting</span><span class="chev">›</span></div></div>
+<div class="row" style="gap:18px;padding-top:4px"><span class="link">+ New workspace</span><span class="link">+ New worktree</span></div></div>
+<div class="card"><div class="row" style="gap:10px"><span class="dot" style="background:#6fd6a0;width:12px;height:12px"></span><div class="grow"><div class="ttl">relay</div><div class="m s12">~/Development/relay</div></div><span class="m" style="letter-spacing:2px">···</span></div></div>
+</div>${tabs(1)}<div class="home-ind"></div>`},
+// 6 PAIR
+{ eb:'Private by design', h:'Scan once.<br><span class="g">Encrypted always.</span>', sub:'Pair with a QR code. Everything is end-to-end encrypted — the relay never sees your code.',
+ui:`${statusBar}<div class="nav"><span class="back"><span style="font-size:26px;line-height:1">‹</span>Back</span><span class="t">Pair with desktop</span><span style="width:40px"></span></div>
+<div class="qrwrap"><div class="lap" id="qr"></div><div class="vf"><i style="left:0;top:0;border-right:0;border-bottom:0"></i><i style="right:0;top:0;border-left:0;border-bottom:0"></i><i style="left:0;bottom:0;border-right:0;border-top:0"></i><i style="right:0;bottom:0;border-left:0;border-top:0"></i></div></div>
+<div class="content"><div class="pairbody" style="display:flex;flex-direction:column;gap:12px">
+<div class="m" style="text-align:center;padding:0 12px">Scan the QR code from Superior on your desktop, or paste the pairing code instead.</div>
+<div class="sec">How it works</div>
+<div class="card steps">
+${[['Open Superior on your desktop','Go to Settings → Mobile access and show the pairing QR code.'],['Scan the code','Point the camera at the QR code on your screen.'],['You’re connected','Everything is end-to-end encrypted.']].map(([a,b],i)=>`<div class="row" style="gap:14px;align-items:flex-start"><span class="num">${i+1}</span><div><b style="font-weight:600">${a}</b><div class="m s13" style="line-height:18px">${b}</div></div></div>`).join('')}
+</div>
+<div class="lock">${I.lock}AES-256-GCM · keys never leave your devices</div>
+</div></div><div class="home-ind"></div>`},
+];
+
+const n = Number(P.get('s') || 1);
+const s = screens[n-1];
+document.getElementById('c').innerHTML = `<div class="head"><span class="eyebrow">${s.eb}</span><h1>${s.h}</h1><p class="sub">${s.sub}</p></div><div class="phone"><div class="screen"><div class="ui">${s.ui}</div></div></div>`;
+const qr = document.getElementById('qr');
+if (qr) { // deterministic decorative QR pattern
+  let seed = 7; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+  const N = 25, cell = 176 / N; let svg = `<svg width="176" height="176" viewBox="0 0 176 176">`;
+  const finder = (x, y) => (x < 7 && y < 7) || (x >= N-7 && y < 7) || (x < 7 && y >= N-7);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    if (finder(x, y)) continue;
+    if (rnd() > .52) svg += `<rect x="${x*cell}" y="${y*cell}" width="${cell+.3}" height="${cell+.3}" fill="#100f17"/>`;
+  }
+  for (const [fx, fy] of [[0,0],[N-7,0],[0,N-7]]) svg += `<rect x="${fx*cell+cell/2}" y="${fy*cell+cell/2}" width="${cell*6}" height="${cell*6}" fill="none" stroke="#100f17" stroke-width="${cell}"/><rect x="${(fx+2)*cell}" y="${(fy+2)*cell}" width="${cell*3}" height="${cell*3}" fill="#100f17"/>`;
+  qr.innerHTML = svg + '</svg>';
+}
+</script>
+</body>
+</html>
