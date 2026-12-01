@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-const mock = vi.hoisted(() => ({ request: vi.fn(), write: vi.fn(), event: undefined as undefined | ((message: Record<string, unknown>) => void), persisted: [] as unknown[], workspaces: [{ id: 'w', folderPath: '/repo' }] as { id: string; folderPath: string; branch?: string; worktreePath?: string }[], worktree: vi.fn() }))
-vi.mock('../lib/jsonStore', () => ({ userDataFile: (p: string) => p, readJsonFile: () => [], writeJsonFile: (_p: string, data: unknown[]) => { mock.persisted = JSON.parse(JSON.stringify(data)) } }))
+const mock = vi.hoisted(() => ({ request: vi.fn(), write: vi.fn(), event: undefined as undefined | ((message: Record<string, unknown>) => void), persisted: [] as unknown[], disk: [] as unknown[], workspaces: [{ id: 'w', folderPath: '/repo' }] as { id: string; folderPath: string; branch?: string; worktreePath?: string }[], worktree: vi.fn() }))
+vi.mock('../lib/jsonStore', () => ({ userDataFile: (p: string) => p, readJsonFile: () => structuredClone(mock.disk), writeJsonFile: (_p: string, data: unknown[]) => { mock.persisted = JSON.parse(JSON.stringify(data)) } }))
 vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] } }))
 vi.mock('./git-runner', () => ({ runGit: async () => 'a'.repeat(40) }))
 vi.mock('./workspace.service', () => ({ listWorkspaces: () => ({ folders: [{ path: '/repo' }], workspaces: mock.workspaces }), addWorktreeWorkspace: mock.worktree }))
@@ -11,7 +11,7 @@ vi.mock('./codex-rpc', () => ({ CodexRpc: class {
   write = mock.write
   close() {}
 } }))
-import { listNativeChats, nativeChatAction } from './native-chat.service'
+import { listNativeChats, nativeChatAction, readNativeChat } from './native-chat.service'
 
 beforeEach(() => {
     mock.request.mockImplementation(async (method: string) => method === 'thread/start' || method === 'thread/resume' || method === 'thread/fork'
@@ -86,5 +86,81 @@ describe('scoped worker orchestration', () => {
     const plain = (await nativeChatAction({ type: 'create', workspaceId: 'w' }))!
     await expect(nativeChatAction({ type: 'addWorker', id: plain.id, name: 'Docs', prompt: 'x' })).rejects.toThrow('only be added to a coordinator')
     await expect(nativeChatAction({ type: 'addWorker', id: coordinator.id, name: ' ', prompt: 'x' })).rejects.toThrow('Invalid worker task')
+  })
+})
+
+describe('shared chat', () => {
+  it('keeps session history separate, routes approvals and stop, and restores the shared transcript after restart', async () => {
+    let count = 0
+    mock.request.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'thread/start') return { thread: { id: `agent-${++count}`, turns: [] }, model: params.model ?? 'default-model' }
+      if (method === 'turn/start') return { turn: { id: 'turn' } }
+      return {}
+    })
+    const { id } = (await nativeChatAction({ type: 'create', workspaceId: 'w' }))!
+    await nativeChatAction({ type: 'send', id, text: 'Write the implementation', plan: false })
+    const first = mock.event!
+    const complete = (emit: typeof first, threadId: string, instruction: string, answer: string) => {
+      const notify = (method: string, params: Record<string, unknown>) => emit({ method, params: { threadId, turnId: 'turn', ...params } })
+      notify('item/completed', { item: { id: 'prompt', type: 'userMessage', content: [{ text: instruction }] } })
+      notify('item/completed', { item: { id: 'reply', type: 'agentMessage', text: answer } })
+      notify('turn/completed', { turn: { id: 'turn', status: 'completed' } })
+    }
+    complete(first, 'agent-1', 'Write the implementation', 'Implementation ready.')
+    const shared = (await nativeChatAction({ type: 'addAgent', id, name: 'Reviewer', model: 'review-model' }))!
+    const reviewer = shared.agents![1]
+    expect(shared.items.map(item => item.agentId)).toEqual([id, id])
+    expect(listNativeChats('w').map(chat => chat.id)).not.toContain(reviewer.id)
+    expect(() => readNativeChat(reviewer.id)).toThrow('shared chat')
+
+    const running = nativeChatAction({ type: 'send', id, agentId: reviewer.id, text: 'Review it', plan: true })
+    await expect(nativeChatAction({ type: 'send', id, agentId: id, text: 'Edit it', plan: false })).rejects.toThrow('Wait for this turn')
+    expect((await running)?.activeAgentId).toBe(reviewer.id)
+    expect(mock.request).toHaveBeenCalledWith('thread/start', expect.objectContaining({ model: 'review-model', cwd: '/repo' }))
+    const sent = mock.request.mock.lastCall![1]
+    expect(sent).toMatchObject({ threadId: 'agent-2' })
+    const instruction = sent.input[0].text
+    expect(instruction).toContain('Implementation ready.')
+    expect(instruction).toContain('Review it')
+
+    const second = mock.event!
+    second({ id: 33, method: 'item/commandExecution/requestApproval', params: { threadId: 'agent-2', command: 'npm test' } })
+    const waiting = readNativeChat(id)
+    expect(waiting.status).toBe('waiting')
+    await nativeChatAction({ type: 'answer', id, requestId: waiting.approvals[0].id, decision: 'decline' })
+    expect(mock.write).toHaveBeenCalledWith({ id: 33, result: { decision: 'decline' } })
+    await nativeChatAction({ type: 'stop', id })
+    expect(mock.request).toHaveBeenCalledWith('turn/interrupt', { threadId: 'agent-2', turnId: 'turn' })
+    complete(second, 'agent-2', instruction, 'Found one issue.')
+
+    const archived = (await nativeChatAction({ type: 'removeAgent', id, agentId: reviewer.id }))!
+    expect(archived.activeAgentId).toBe(id)
+    expect(archived.agents![1].removed).toBe(true)
+    await expect(nativeChatAction({ type: 'send', id, agentId: reviewer.id, text: 'Retry', plan: false })).rejects.toThrow('no longer available')
+
+    mock.disk = mock.persisted
+    vi.resetModules()
+    try {
+      const restarted = await import('./native-chat.service')
+      const chat = restarted.readNativeChat(id)
+      expect(chat.items.map(item => [item.agentId, item.text])).toEqual([
+        [id, 'Write the implementation'], [id, 'Implementation ready.'],
+        [reviewer.id, 'Review it'], [reviewer.id, 'Found one issue.'],
+      ])
+      expect(new Set(chat.items.map(item => item.id)).size).toBe(4)
+      expect(chat.approvals).toEqual([])
+      mock.request.mockImplementation(async (method: string) => {
+        if (method === 'thread/resume') return { thread: { id: 'agent-1', turns: [] }, model: 'default-model' }
+        if (method === 'turn/start') return { turn: { id: 'follow-up' } }
+        return {}
+      })
+      const resumed = await restarted.nativeChatAction({ type: 'send', id, text: 'Address the review', plan: false })
+      expect(mock.request).toHaveBeenCalledWith('thread/resume', expect.objectContaining({ threadId: 'agent-1' }))
+      expect(mock.request.mock.lastCall![1].input[0].text).toContain('Found one issue.')
+      expect(resumed?.items).toEqual(chat.items)
+      mock.event!({ method: 'turn/completed', params: { threadId: 'agent-1', turn: { id: 'follow-up', status: 'completed' } } })
+      await restarted.nativeChatAction({ type: 'delete', id })
+      expect(mock.persisted).not.toContainEqual(expect.objectContaining({ id: reviewer.id }))
+    } finally { mock.disk = [] }
   })
 })

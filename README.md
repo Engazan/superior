@@ -354,6 +354,14 @@ does not rewind files or create a new worktree. Conversations persist locally an
 resume on the next message after an app restart. Interrupted turns are never
 silently replayed. Drafts remain until the start request is acknowledged.
 
+In a regular chat, open **Agents** next to the composer to add another Codex
+agent. Give the agent a name and optionally specify a Codex model ID. Choose the
+recipient before sending a message. Each agent has its own resumable Codex
+session in the same workspace. The chat shows all replies in order and passes
+recent messages to an agent when it takes over. One agent works at a time.
+Removing an agent keeps its messages in the thread. History forks are available
+in single-agent chats.
+
 Native chats use workspace-write sandboxing and user-directed on-request
 approvals. Unsupported permission/tool requests fail explicitly. At most eight
 chat connections run simultaneously; idle connections can be released and later
@@ -363,7 +371,8 @@ existing terminal conversations. Requires a Codex CLI supporting the app-server
 thread/turn protocol; incompatible versions report their protocol error.
 
 The mobile workspace **Chat** action opens the same conversations, with persistent
-drafts, Plan mode, Stop, history forks and approval/question cards. Mobile shows
+drafts, agent selection, Plan mode, Stop, single-agent history forks and
+approval/question cards. Manage the agent list on desktop. Mobile shows
 bounded recent excerpts; full history remains on desktop. Approvals too large to
 display completely can only be answered on desktop. Mutations use durable request
 IDs so reconnecting checks their outcome without replaying the action.

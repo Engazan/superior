@@ -66,21 +66,35 @@ function Chat({ chat, act, busy }: { chat: MobileNativeChat; act: (action: ChatA
   const { t, colors, selected: host } = useApp();
   const fail = useError();
   const { prompt, setPrompt, draftReady } = useDraft(host?.id ?? '', `chat-${chat.id}`, fail);
-  const [plan, setPlan] = useState(chat.plan);
+  const [recipient, setRecipient] = useState('');
+  const [plans, setPlans] = useState<Record<string, boolean>>({});
   const working = chat.status === 'working' || chat.status === 'waiting';
+  const agents = chat.agents?.filter(agent => !agent.removed);
+  const target = agents?.find(agent => agent.id === (working ? chat.activeAgentId : recipient)) ?? agents?.find(agent => agent.id === chat.activeAgentId);
+  const planKey = target?.id ?? chat.id;
+  const plan = plans[planKey] ?? target?.plan ?? chat.plan;
   return <>
     <Label>{chat.title} · {chat.status}</Label>
     {chat.truncated && <Label muted>{t('nativeExcerpt')}</Label>}
-    {chat.items.map(item => <Card key={item.id}><Label muted>{item.kind} · {item.title}</Label><Markdown text={item.text} color={colors.text} />
-      {item.kind === 'assistant' && item.complete && !working && <TextLink title={t('nativeFork')} disabled={busy} onPress={() => void act({ type: 'fork', id: chat.id, turnId: item.turnId })} />}
+    {chat.items.map(item => <Card key={item.id}><Label muted>
+      {item.kind} · {chat.agents?.find(agent => agent.id === item.agentId)?.name ?? item.title}
+    </Label><Markdown text={item.text} color={colors.text} />
+      {!chat.agents && item.kind === 'assistant' && item.complete && !working && <TextLink title={t('nativeFork')} disabled={busy} onPress={() => void act({ type: 'fork', id: chat.id, turnId: item.turnId })} />}
     </Card>)}
     {chat.approvals.map(approval => <Approval key={approval.id} chatId={chat.id} approval={approval} act={act} busy={busy} />)}
     {chat.error && <Label>{chat.error}</Label>}
     {!!chat.workers?.length && <Card>{chat.workers.map(w => <Label key={w.id}>{w.title} · {w.status} · {w.summary}</Label>)}</Card>}
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}><Label>Plan mode</Label><Switch value={plan} disabled={busy || working} onValueChange={setPlan} /></View>
+    {target && <Card>
+      <Label muted>{t('messageAgent')} · {target.name}</Label>
+      {agents?.map(agent => <TextLink key={agent.id} title={agent.model ? `${agent.name} · ${agent.model}` : agent.name}
+        disabled={busy || working || target.id === agent.id} onPress={() => setRecipient(agent.id)} />)}
+    </Card>}
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}><Label>Plan mode</Label>
+      <Switch value={plan} disabled={busy || working} onValueChange={value => setPlans(previous => ({ ...previous, [planKey]: value }))} />
+    </View>
     <TextInput multiline accessibilityLabel={t('messageAgent')} value={prompt} onChangeText={setPrompt} maxLength={10000} editable={!busy && draftReady} style={{ color: colors.text, backgroundColor: colors.card, borderRadius: 12, padding: 12, minHeight: 90 }} />
     {working ? <SolidButton title={t('nativeStop')} disabled={busy} onPress={() => void act({ type: 'stop', id: chat.id })} />
-      : <SolidButton title={t('send')} disabled={busy || !draftReady || !prompt.trim()} onPress={() => void act({ type: 'send', id: chat.id, text: prompt, plan }).then(ok => { if (ok) setPrompt(''); })} />}
+      : <SolidButton title={t('send')} disabled={busy || !draftReady || !prompt.trim()} onPress={() => void act({ type: 'send', id: chat.id, text: prompt, plan, agentId: target?.id }).then(ok => { if (ok) setPrompt(''); })} />}
   </>;
 }
 function Approval({ chatId, approval, act, busy }: { chatId: string; approval: MobileNativeChat['approvals'][number]; act: (action: ChatAction) => Promise<boolean>; busy: boolean }) {

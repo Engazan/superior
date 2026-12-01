@@ -5,6 +5,14 @@ export interface ChatItem {
   title: string
   text: string
   complete: boolean
+  agentId?: string
+}
+export interface ChatAgent {
+  id: string
+  name: string
+  model?: string
+  plan?: boolean
+  removed?: boolean
 }
 export interface ChatApproval {
   id: string
@@ -39,13 +47,17 @@ export interface NativeChat {
   status: 'idle' | 'working' | 'waiting' | 'interrupted' | 'error'
   items: ChatItem[]
   approvals: ChatApproval[]
+  agents?: ChatAgent[]
+  activeAgentId?: string
   turnId?: string
   error?: string
   createdAt: number
 }
 export type ChatAction =
   | { type: 'create'; workspaceId: string; coordinator?: boolean }
-  | { type: 'send'; id: string; text: string; plan: boolean }
+  | { type: 'send'; id: string; text: string; plan: boolean; agentId?: string }
+  | { type: 'addAgent'; id: string; name: string; model?: string }
+  | { type: 'removeAgent'; id: string; agentId: string }
   | { type: 'stop'; id: string }
   | { type: 'message'; id: string; to: string; text: string }
   | { type: 'answer'; id: string; requestId: string; decision?: 'accept' | 'decline'; answers?: Record<string, string> }
