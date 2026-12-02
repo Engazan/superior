@@ -346,7 +346,10 @@ pull requests. GitLab merge requests are not supported by this panel.
 ## Native chat
 
 Choose **Chat** in the workspace switcher and start a Codex or Claude Code
-conversation. Use a current CLI installation. Codex connects through its local
+conversation. Choose a default CLI account or a custom account from **Settings →
+Agents**. You can also choose a different account for each agent you add to a
+shared thread. Each chat agent resumes from its saved account directory.
+Use a current CLI installation. Codex connects through its local
 app server. Claude Code runs through the Agent SDK with the local Claude
 executable and its available credentials. Both stream replies and tool activity,
 show approvals and questions, and support **Stop** and **Plan mode**.

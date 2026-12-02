@@ -1,13 +1,20 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-const mock = vi.hoisted(() => ({ claude: vi.fn(), request: vi.fn(), write: vi.fn(), event: undefined as undefined | ((message: Record<string, unknown>) => void), persisted: [] as unknown[], disk: [] as unknown[], workspaces: [{ id: 'w', folderPath: '/repo' }] as { id: string; folderPath: string; branch?: string; worktreePath?: string }[], worktree: vi.fn() }))
+const mock = vi.hoisted(() => ({ account: vi.fn(), codexDirectory: undefined as string | undefined, claude: vi.fn(), request: vi.fn(), write: vi.fn(), event: undefined as undefined | ((message: Record<string, unknown>) => void), persisted: [] as unknown[], disk: [] as unknown[], workspaces: [{ id: 'w', folderPath: '/repo' }] as { id: string; folderPath: string; branch?: string; worktreePath?: string }[], worktree: vi.fn() }))
 vi.mock('../lib/jsonStore', () => ({ userDataFile: (p: string) => p, readJsonFile: () => structuredClone(mock.disk), writeJsonFile: (_p: string, data: unknown[]) => { mock.persisted = JSON.parse(JSON.stringify(data)) } }))
 vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] } }))
 vi.mock('./git-runner', () => ({ runGit: async () => 'a'.repeat(40) }))
 vi.mock('./workspace.service', () => ({ listWorkspaces: () => ({ folders: [{ path: '/repo' }], workspaces: mock.workspaces }), addWorktreeWorkspace: mock.worktree }))
 vi.mock('./worktree-setup.service', () => ({ ensureSetupReady: async () => {} }))
+vi.mock('./custom-memory.service', () => ({ resolveNativeChatAccount: mock.account }))
 vi.mock('./claude-chat', () => ({ runClaudeTurn: mock.claude }))
 vi.mock('./codex-rpc', () => ({ CodexRpc: class {
-  constructor(_cwd: string, event: typeof mock.event) { mock.event = event }
+  constructor(_cwd: string, event: typeof mock.event, _ended: () => void, directory?: string) {
+    mock.event = event
+    mock.codexDirectory = directory
+  }
   request = mock.request
   write = mock.write
   close() {}
@@ -199,4 +206,41 @@ it('routes Claude turns, approvals, stop and resumed history through the shared 
   await nativeChatAction({ type: 'send', id, agentId: reviewer.id, text: 'Plan a fix', plan: true })
   await nativeChatAction({ type: 'stop', id })
   await vi.waitFor(() => expect(readNativeChat(id).status).toBe('interrupted'))
+})
+
+it('keeps the selected account per agent and reuses the saved account on database reload', async () => {
+  const codexDirectory = mkdtempSync(join(tmpdir(), 'superior Codex '))
+  const claudeDirectory = mkdtempSync(join(tmpdir(), 'superior Claude '))
+  try {
+    mock.account.mockImplementation((provider, id) => {
+      if (provider === 'codex' && id === 'codex:work') return { accountName: 'work', accountDirectory: codexDirectory }
+      if (provider === 'claude' && id === 'claude:review') return { accountName: 'review', accountDirectory: claudeDirectory }
+      throw new Error('Account unavailable')
+    })
+
+    const root = (await nativeChatAction({ type: 'create', workspaceId: 'w', provider: 'codex', accountId: 'codex:work' }))!
+    expect(root.accountName).toBe('work')
+    expect(root).not.toHaveProperty('accountDirectory')
+    const room = (await nativeChatAction({ type: 'addAgent', id: root.id, name: 'Reviewer', provider: 'claude', accountId: 'claude:review' }))!
+    expect(room.agents?.map(agent => agent.accountName)).toEqual(['work', 'review'])
+    await nativeChatAction({ type: 'send', id: root.id, text: 'Start with Codex', plan: false })
+    expect(mock.codexDirectory).toBe(codexDirectory)
+    mock.event!({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } })
+
+    mock.disk = mock.persisted
+    mock.account.mockClear()
+    vi.resetModules()
+    const restarted = await import('./native-chat.service')
+    mock.claude.mockImplementationOnce(async turn => {
+      expect(turn.accountDirectory).toBe(claudeDirectory)
+      turn.ready('claude-review-account', 'sonnet')
+    })
+    const resumed = await restarted.nativeChatAction({ type: 'send', id: root.id, agentId: room.agents![1].id, text: 'Review', plan: false })
+    expect(resumed?.agents?.[1].accountName).toBe('review')
+    expect(mock.account).not.toHaveBeenCalled()
+  } finally {
+    mock.disk = []
+    rmSync(codexDirectory, { recursive: true, force: true })
+    rmSync(claudeDirectory, { recursive: true, force: true })
+  }
 })

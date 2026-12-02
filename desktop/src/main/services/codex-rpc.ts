@@ -7,11 +7,22 @@ export class CodexRpc {
   private buffer = ''
   private closed = false
   private pending = new Map<number, { resolve: (value: RpcRecord) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>()
-  constructor(cwd: string, private event: (message: RpcRecord) => void, private ended: (error: Error) => void) {
+  constructor(cwd: string, private event: (message: RpcRecord) => void, private ended: (error: Error) => void, accountDirectory?: string) {
     const windows = process.platform === 'win32'
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('ELECTRON_')))
+    if (accountDirectory) {
+      if (windows) env.CODEX_HOME = accountDirectory
+      else env.SUPERIOR_CHAT_CODEX_DIRECTORY = accountDirectory
+      delete env.CODEX_API_KEY
+      delete env.OPENAI_API_KEY
+    }
+    const command = 'codex app-server --listen stdio://'
+    // Apply the chosen account after login-shell startup can set its own defaults.
+    const shellArgs = accountDirectory
+      ? ['-l', '-c', `exec env -u CODEX_API_KEY -u OPENAI_API_KEY -u SUPERIOR_CHAT_CODEX_DIRECTORY CODEX_HOME="$SUPERIOR_CHAT_CODEX_DIRECTORY" ${command}`]
+      : ['-l', '-c', `exec ${command}`]
     this.child = spawn(windows ? process.env.COMSPEC || 'cmd.exe' : process.env.SHELL || '/bin/sh',
-      windows ? ['/d', '/s', '/c', 'codex app-server --listen stdio://'] : ['-l', '-c', 'exec codex app-server --listen stdio://'],
+      windows ? ['/d', '/s', '/c', command] : shellArgs,
       { cwd, env, detached: !windows, windowsHide: true, stdio: 'pipe' })
     this.child.stdout.setEncoding('utf8')
     this.child.stdout.on('data', (data: string) => this.receive(data))

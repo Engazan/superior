@@ -6,6 +6,7 @@ import { reviewTargets } from '../diffReview'
 import { noteActivityInput } from '../activityStore'
 import { useI18n } from '../i18n'
 import type { AgentSession, Workspace } from '../types'
+import { ChatAccountSelect, useChatAccounts } from './chat/ChatAccountFields'
 import { Button, Field, Modal, Notice, Select, Textarea } from './ui'
 
 export function AgentContextHost({ workspace, workspaces, sessions, onOpenDraft, selectedChat }: {
@@ -56,17 +57,21 @@ function ContextDialog({ context, workspace, sessions, onClose, onOpenDraft, pre
   const lock = useRef(false)
   const target = targets.find(s => s.id === targetId)
   const isChat = targetId.startsWith('chat:')
+  const newProvider = targetId === 'chat:new' ? 'codex' : targetId === 'chat:new:claude' ? 'claude' : undefined
+  const accounts = useChatAccounts(Boolean(newProvider))
+  const [accountId, setAccountId] = useState('')
+  const waitingForAccounts = Boolean(newProvider && !accounts.loaded)
   const contextText = contextPrompt(context.contexts[0], instruction)
   const chatBusy = chats.some(chat => `chat:${chat.id}` === targetId && ['working', 'waiting'].includes(chat.status))
   const send = async (attach: boolean): Promise<void> => {
-    if (lock.current || (attach ? !isChat : ((!target && !isChat) || !instruction.trim() || chatBusy))) return
+    if (lock.current || waitingForAccounts || (attach ? !isChat : ((!target && !isChat) || !instruction.trim() || chatBusy))) return
     lock.current = true; setBusy(true); setFailed(false); setAttachFailed(false)
     try {
       if (isChat) {
         let chat = chats.find(c => c.id === targetId.slice(5))
-        if (targetId === 'chat:new' || targetId === 'chat:new:claude') {
+        if (newProvider) {
           chat = (await window.api.nativeChatAction({ type: 'create', workspaceId: workspace.id,
-            provider: targetId === 'chat:new:claude' ? 'claude' : 'codex' })) ?? undefined
+            provider: newProvider, accountId: accountId || undefined })) ?? undefined
           if (chat) { setChats(previous => [...previous, chat!]); setTargetId(`chat:${chat.id}`) }
         }
         if (!chat) throw new Error('Chat unavailable.')
@@ -91,16 +96,17 @@ function ContextDialog({ context, workspace, sessions, onClose, onOpenDraft, pre
   return <Modal title={t(context.attachOnly ? 'chat.attachDraft' : 'context.send')} description={`${workspace.name} · ${workspace.branch ?? workspace.folderPath}`}
     onClose={onClose} dismissable={!busy} closeLabel={t('common.cancel')}
     footer={<>
-      {isChat && <Button variant={context.attachOnly ? 'primary' : 'secondary'} disabled={busy} onClick={() => void send(true)}>{t('chat.attachDraft')}</Button>}
-      {!context.attachOnly && <Button disabled={busy || (!target && !isChat) || !instruction.trim() || chatBusy} onClick={() => void send(false)}>{t('context.send')}</Button>}
+      {isChat && <Button variant={context.attachOnly ? 'primary' : 'secondary'} disabled={busy || waitingForAccounts} onClick={() => void send(true)}>{t('chat.attachDraft')}</Button>}
+      {!context.attachOnly && <Button disabled={busy || (!target && !isChat) || !instruction.trim() || chatBusy || waitingForAccounts} onClick={() => void send(false)}>{t('context.send')}</Button>}
     </>}>
     <div className="space-y-4">
-      <Field label={t('review.target')} htmlFor="context-target"><Select id="context-target" value={targetId} disabled={busy} onChange={e => setTargetId(e.target.value)}>
+      <Field label={t('review.target')} htmlFor="context-target"><Select id="context-target" value={targetId} disabled={busy} onChange={e => { setTargetId(e.target.value); setAccountId('') }}>
         <option value="">{t('review.select')}</option>{targets.map(s => <option key={s.id} value={s.id}>{s.nickname ?? s.label} · {s.id.slice(0, 8)}</option>)}
-        {chats.filter(c => !context.attachOnly || !c.coordinator).map(c => <option key={c.id} value={`chat:${c.id}`}>Chat · {c.title}</option>)}
+        {chats.filter(c => !context.attachOnly || !c.coordinator).map(c => <option key={c.id} value={`chat:${c.id}`}>Chat · {c.title}{c.accountName ? ` · ${c.accountName}` : ''}</option>)}
         <option value="chat:new">{t('chat.new')} · Codex</option>
         <option value="chat:new:claude">{t('chat.new')} · Claude Code</option>
       </Select></Field>
+      {newProvider && <ChatAccountSelect provider={newProvider} value={accountId} onChange={setAccountId} disabled={busy} {...accounts} />}
       {!context.attachOnly && <Field label={t('context.instruction')} htmlFor="context-instruction"><Textarea id="context-instruction" value={instruction} disabled={busy} maxLength={10000} rows={3} onChange={e => setInstruction(e.target.value)} /></Field>}
       <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded border border-edge p-3 text-xs">
         {context.attachOnly ? context.contexts.map(item => contextPrompt(item, '').trim()).join('\n\n') : contextText}

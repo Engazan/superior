@@ -377,6 +377,21 @@ export function listCustomMemoryPresets(): CustomMemoryPreset[] {
     )
 }
 
+export function listNativeChatAccounts(): Pick<CustomMemoryPreset, 'id' | 'provider' | 'name'>[] {
+  return allEntries(listPresets()).filter(entry => entry.location !== 'wsl').map(entry => ({
+    id: memoryId(entry.spec, entry.name), provider: entry.spec.provider, name: entry.name,
+  })).sort((a, b) => a.name.localeCompare(b.name))
+}
+
+export function resolveNativeChatAccount(provider: CustomMemoryProvider, id: string): { accountName: string; accountDirectory: string } {
+  const entry = allEntries(listPresets()).find(candidate => memoryId(candidate.spec, candidate.name) === id)
+  if (!entry || entry.spec.provider !== provider || entry.location === 'wsl') {
+    throw new Error('This account is unavailable for the selected local chat provider.')
+  }
+  assertDirectory(entry)
+  return { accountName: entry.name, accountDirectory: fs.realpathSync(entry.directoryPath) }
+}
+
 export function addCustomMemoryAlias(id: string): CustomMemoryPreset[] {
   const entry = findEntry(id)
   assertDirectory(entry)

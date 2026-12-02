@@ -7,7 +7,7 @@ import { customMemoryName } from '@shared/custom-memory'
 const electron = vi.hoisted(() => ({ getPath: vi.fn() }))
 vi.mock('electron', () => ({ app: { getPath: electron.getPath, isReady: () => true }, dialog: {} }))
 import { listPresets } from './presets.service'
-import { createCustomMemoryPreset, addCustomMemoryTerminalPreset, listCustomMemoryPresets, removeCustomMemoryPreset } from './custom-memory.service'
+import { createCustomMemoryPreset, addCustomMemoryTerminalPreset, listCustomMemoryPresets, removeCustomMemoryPreset, resolveNativeChatAccount } from './custom-memory.service'
 
 describe('account spaces used by onboarding', () => {
   let root: string
@@ -72,6 +72,11 @@ describe('account spaces used by onboarding', () => {
       expect(fs.readFileSync(path.join(home, '.zshrc'), 'utf8')).toContain(`alias claude-old='CLAUDE_CONFIG_DIR="$HOME/Desktop/old-claude" claude'`)
     }
     expect(fs.readFileSync(path.join(existing, '.claude.json'), 'utf8')).toBe('{"keep":true}')
+    expect(resolveNativeChatAccount('claude', 'claude:old')).toEqual({
+      accountName: 'old', accountDirectory: fs.realpathSync(existing),
+    })
+    expect(() => resolveNativeChatAccount('codex', 'claude:old')).toThrow('unavailable')
+    expect(() => resolveNativeChatAccount('claude', existing)).toThrow('unavailable')
 
     createCustomMemoryPreset('codex', 'Fresh', '~/Desktop/codex-fresh')
     expect(fs.statSync(path.join(desktop, 'codex-fresh')).isDirectory()).toBe(true)

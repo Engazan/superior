@@ -9,6 +9,7 @@ import { checkCliTools } from './cli-tools.service'
 type Answer = Pick<Extract<ChatAction, { type: 'answer' }>, 'decision' | 'answers'>
 interface ClaudeTurn {
   cwd: string
+  accountDirectory?: string
   sessionId?: string
   model?: string
   turnId: string
@@ -35,6 +36,12 @@ export async function runClaudeTurn(turn: ClaudeTurn): Promise<void> {
 
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     key !== 'CLAUDECODE' && !key.startsWith('ELECTRON_')))
+  if (turn.accountDirectory) {
+    env.CLAUDE_CONFIG_DIR = turn.accountDirectory
+    delete env.ANTHROPIC_API_KEY
+    delete env.ANTHROPIC_AUTH_TOKEN
+    delete env.CLAUDE_CODE_OAUTH_TOKEN
+  }
   const { query } = await import('@anthropic-ai/claude-agent-sdk/core')
   turn.signal.signal.throwIfAborted()
   const stream = query({

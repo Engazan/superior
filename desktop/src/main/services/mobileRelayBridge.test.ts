@@ -41,6 +41,9 @@ const m = vi.hoisted(() => ({
   chatAction: vi.fn(),
   chatRead: vi.fn(),
 }))
+vi.mock('./custom-memory.service', () => ({
+  listNativeChatAccounts: () => [{ id: 'claude:work', provider: 'claude', name: 'work' }],
+}))
 vi.mock('./native-chat.service', () => ({ nativeChatAction: m.chatAction, readNativeChat: m.chatRead, listNativeChats: () => [] }))
 vi.mock('electron', () => ({
   app: { getVersion: () => 'test' },
@@ -267,6 +270,16 @@ describe('mobile desktop bridge', () => {
 })
 
 describe('mobile chat mutations', () => {
+  it('advertises custom account names and forwards only the selected account ID on create', async () => {
+    const capabilities = await handleMobileBridge('device', { type: 'capabilities.get' })
+    expect(capabilities).toMatchObject({
+      chatAccounts: [{ id: 'claude:work', provider: 'claude', name: 'work' }],
+    })
+    m.chatAction.mockResolvedValue({ id: 'chat' })
+    const action = { type: 'create', workspaceId: 'w', provider: 'claude', accountId: 'claude:work' }
+    await mutate({ type: 'chat.action', action })
+    expect(m.chatAction).toHaveBeenCalledWith(action)
+  })
   it('journals a send once and returns the chat id', async () => {
     m.chatAction.mockResolvedValue({ id: 'chat' })
     const action = { type: 'send', id: 'chat', text: 'review', plan: false }

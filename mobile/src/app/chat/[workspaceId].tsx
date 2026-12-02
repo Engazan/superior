@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import { Image } from 'expo-image';
+import { builtinIcon } from '@shared/icons';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { ScrollView, Switch, TextInput, View } from 'react-native';
-import { chatProviderName, type ChatAction } from '@shared/native-chat';
+import { chatProviderName, type ChatAction, type ChatProvider } from '@shared/native-chat';
+import type { MobileCapabilities } from '@shared/mobileRelay';
 import type { MobileChatSummary, MobileNativeChat } from '@shared/mobile-native-chat';
 import { client, useApp, useRelay } from '../../ui/provider';
 import { Card, Label, SolidButton, useError } from '../../ui/components';
@@ -20,7 +23,7 @@ export default function NativeChats() {
   const lock = useRef(false);
   const fail = useError();
   const [error, setError] = useState('');
-  const hasClaude = relay.capabilities?.chatProviders?.includes('claude') === true;
+  const providers = relay.capabilities?.chatProviders ?? ['codex' as const];
   const available = relay.connection === 'online' && relay.capabilities?.actions.includes('chat.get');
   useEffect(() => {
     let active = true;
@@ -58,15 +61,35 @@ export default function NativeChats() {
     <Label muted>{host?.name} · {workspace?.name} · {workspace?.branch}</Label>
     {!available && <Label muted>{t('updateDesktop')}</Label>}
     {error && <Label>{error}</Label>}
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-      <SolidButton title={hasClaude ? `${t('nativeNew')} · Codex` : t('nativeNew')} disabled={busy || !available} onPress={() => void act({ type: 'create', workspaceId })} />
-      {hasClaude && <SolidButton title={`${t('nativeNew')} · Claude Code`} disabled={busy || !available}
-        onPress={() => void act({ type: 'create', workspaceId, provider: 'claude' })} />}
-    </View>
-    {list.map(c => <TextLink key={c.id} title={`${c.title} · ${c.status}`} onPress={() => { setChat(null); setSelected(c.id); }} />)}
+    <NewChat key={host?.id} providers={providers} accounts={relay.capabilities?.chatAccounts}
+      disabled={busy || !available} onCreate={(provider, accountId) => act({ type: 'create', workspaceId, provider, accountId })} />
+    {list.map(c => <TextLink key={c.id} title={[c.title, c.accountName, c.status].filter(Boolean).join(' · ')} onPress={() => { setChat(null); setSelected(c.id); }} />)}
     {chat && <Chat key={`${host?.id}:${chat.id}`} chat={chat} act={act} busy={busy || !available} />}
   </ScrollView>;
 }
+function NewChat({ providers, accounts = [], disabled, onCreate }: {
+  providers: ChatProvider[];
+  accounts?: MobileCapabilities['chatAccounts'];
+  disabled: boolean;
+  onCreate(provider: ChatProvider, accountId?: string): Promise<boolean>;
+}) {
+  const { t } = useApp();
+  const [open, setOpen] = useState(false);
+  return <>
+    <SolidButton title={t('nativeNew')} disabled={disabled} onPress={() => setOpen(value => !value)} />
+    {open && providers.map(provider => <Card key={provider}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Image source={{ uri: builtinIcon(provider)?.dataUrl }} style={{ width: 20, height: 20 }} contentFit="contain" />
+        <Label>{chatProviderName(provider)}</Label>
+      </View>
+      <TextLink title={t('nativeDefaultAccount')} disabled={disabled}
+        onPress={() => void onCreate(provider).then(ok => { if (ok) setOpen(false); })} />
+      {accounts.filter(account => account.provider === provider).map(account => <TextLink key={account.id} title={account.name}
+        disabled={disabled} onPress={() => void onCreate(provider, account.id).then(ok => { if (ok) setOpen(false); })} />)}
+    </Card>)}
+  </>;
+}
+
 function Chat({ chat, act, busy }: { chat: MobileNativeChat; act: (action: ChatAction) => Promise<boolean>; busy: boolean }) {
   const { t, colors, selected: host } = useApp();
   const fail = useError();
@@ -79,7 +102,7 @@ function Chat({ chat, act, busy }: { chat: MobileNativeChat; act: (action: ChatA
   const planKey = target?.id ?? chat.id;
   const plan = plans[planKey] ?? target?.plan ?? chat.plan;
   return <>
-    <Label>{chat.title} · {chat.status}</Label>
+    <Label>{[chat.title, chat.accountName, chat.status].filter(Boolean).join(' · ')}</Label>
     {chat.truncated && <Label muted>{t('nativeExcerpt')}</Label>}
     {chat.items.map(item => <Card key={item.id}><Label muted>
       {item.kind} · {chat.agents?.find(agent => agent.id === item.agentId)?.name ?? (item.kind === 'assistant' ? chatProviderName(chat.provider) : item.title)}
@@ -91,7 +114,7 @@ function Chat({ chat, act, busy }: { chat: MobileNativeChat; act: (action: ChatA
     {!!chat.workers?.length && <Card>{chat.workers.map(w => <Label key={w.id}>{w.title} · {w.status} · {w.summary}</Label>)}</Card>}
     {target && <Card>
       <Label muted>{t('messageAgent')} · {target.name}</Label>
-      {agents?.map(agent => <TextLink key={agent.id} title={`${agent.name} · ${agent.model ?? chatProviderName(agent.provider)}`}
+      {agents?.map(agent => <TextLink key={agent.id} title={[agent.name, agent.accountName, agent.model ?? chatProviderName(agent.provider)].filter(Boolean).join(' · ')}
         disabled={busy || working || target.id === agent.id} onPress={() => setRecipient(agent.id)} />)}
     </Card>}
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}><Label>Plan mode</Label>

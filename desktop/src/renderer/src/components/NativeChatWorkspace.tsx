@@ -6,6 +6,7 @@ import {
   CHAT_ATTACHMENTS_EVENT, CHAT_DRAFT_TARGET_EVENT, MAX_CHAT_MESSAGE, draftChatMessage, readChatAttachments, writeChatAttachments,
   type DraftAttachment
 } from '../chatDraftAttachments'
+import { ChatAccountSelect, ChatProviderPicker, useChatAccounts } from './chat/ChatAccountFields'
 import { CoordinatorHeader, GoalForm, InboxTimeline, WorkerGrid } from './chat/Orchestration'
 import type { Workspace } from '../types'
 import { useI18n } from '../i18n'
@@ -87,8 +88,8 @@ export function NativeChatWorkspace({ workspace, onOpenWorker, initialChatId, on
     finally { locked.current = false; setBusy(false) }
   }
   const newChat = (): void => setNewChatOpen(true)
-  const createChat = async (provider: ChatProvider): Promise<void> => {
-    if (await act({ type: 'create', workspaceId: workspace.id, provider })) setNewChatOpen(false)
+  const createChat = async (provider: ChatProvider, accountId?: string): Promise<void> => {
+    if (await act({ type: 'create', workspaceId: workspace.id, provider, accountId })) setNewChatOpen(false)
   }
   const running = chat?.status === 'working' || chat?.status === 'waiting'
   return <div className="@container flex h-full min-w-0 flex-1 bg-panel">
@@ -100,9 +101,9 @@ export function NativeChatWorkspace({ workspace, onOpenWorker, initialChatId, on
       <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-2" aria-label={t('chat.threads')}>
         {[...chats].reverse().map(c => <button key={c.id} type="button" disabled={busy} aria-current={c.id === selectedId ? 'true' : undefined}
           className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs text-fgmuted hover:bg-hover hover:text-fg focus-visible:outline-accent aria-current:bg-hover aria-current:text-fg"
-          title={c.title} onClick={() => setSelected(c.id)}>
+          title={[c.title, c.accountName].filter(Boolean).join(' · ')} onClick={() => setSelected(c.id)}>
           {c.coordinator ? <AgentIcon className="shrink-0" /> : <ChatIcon className="shrink-0" />}
-          <span className="min-w-0 flex-1 truncate">{c.title}</span>
+          <span className="min-w-0 flex-1 truncate">{c.title}{c.accountName && <span className="text-fgmuted"> · {c.accountName}</span>}</span>
           {c.status !== 'idle' && <Status status={c.status} dot />}
         </button>)}
       </nav>
@@ -116,7 +117,7 @@ export function NativeChatWorkspace({ workspace, onOpenWorker, initialChatId, on
         <div className={coordinatorOnly ? 'min-w-0 flex-1' : 'min-w-0 flex-1 @3xl:hidden'}>
           <Select aria-label={t('chat.threads')} value={selectedId ?? ''} disabled={busy} onChange={event => setSelected(event.target.value)} className="w-full">
             {!chats.length && <option value="">{t(coordinatorOnly ? 'chat.coordinator' : 'chat.threads')}</option>}
-            {[...chats].reverse().map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
+            {[...chats].reverse().map(c => <option key={c.id} value={c.id}>{[c.title, c.accountName].filter(Boolean).join(' · ')}</option>)}
           </Select>
         </div>
         {!coordinatorOnly && <h2 className="hidden min-w-0 flex-1 truncate text-sm font-semibold text-fg @3xl:block">{chat?.title ?? workspace.name}</h2>}
@@ -139,14 +140,32 @@ export function NativeChatWorkspace({ workspace, onOpenWorker, initialChatId, on
           {!coordinatorOnly && <Button size="sm" disabled={busy} onClick={newChat}>{t('chat.new')}</Button>}
         </div>}
     </section>
-    {newChatOpen && <Modal title={t('chat.new')} size="sm" onClose={() => setNewChatOpen(false)} dismissable={!busy}>
-      {error && <Notice>{error}</Notice>}
-      <div className="flex flex-wrap gap-2">
-        <Button disabled={busy} onClick={() => void createChat('codex')}>Codex</Button>
-        <Button variant="secondary" disabled={busy} onClick={() => void createChat('claude')}>Claude Code</Button>
-      </div>
-    </Modal>}
+    {newChatOpen && <NewChatDialog busy={busy} error={error} onClose={() => setNewChatOpen(false)} onCreate={createChat} />}
   </div>
+}
+
+function NewChatDialog({ busy, error, onClose, onCreate }: {
+  busy: boolean; error: string; onClose: () => void; onCreate: (provider: ChatProvider, accountId?: string) => Promise<void>
+}): React.JSX.Element {
+  const { t } = useI18n()
+  const [provider, setProvider] = useState<ChatProvider>('codex')
+  const [accountId, setAccountId] = useState('')
+  const accounts = useChatAccounts()
+  const formId = 'chat-create'
+  return <Modal title={t('chat.new')} onClose={onClose} dismissable={!busy} footer={
+    <Button type="submit" form={formId} disabled={busy || !accounts.loaded}>{t('chat.new')}</Button>
+  }>
+    {error && <Notice>{error}</Notice>}
+    <form id={formId} className="space-y-4" onSubmit={event => {
+      event.preventDefault()
+      if (!busy && accounts.loaded) void onCreate(provider, accountId || undefined)
+    }}>
+      <fieldset disabled={busy} className="min-w-0">
+        <ChatProviderPicker value={provider} onChange={value => { setProvider(value); setAccountId('') }} />
+      </fieldset>
+      <ChatAccountSelect provider={provider} value={accountId} onChange={setAccountId} disabled={busy} {...accounts} />
+    </form>
+  </Modal>
 }
 
 const statusColors: Record<NativeChat['status'], string> = {
@@ -276,7 +295,7 @@ function ChatBody({ chat, workspace, act, busy, error, onOpenWorker }: { chat: N
         <div className="flex flex-wrap items-center gap-2 px-1">
           {selectedAgent && <Select aria-label={t('chat.recipient')} value={selectedAgent.id} disabled={busy || running}
             className="max-w-44 truncate" onChange={event => setRecipient(event.target.value)}>
-            {agents?.map(agent => <option key={agent.id} value={agent.id}>{agent.name} · {agent.model ?? chatProviderName(agent.provider)}</option>)}
+            {agents?.map(agent => <option key={agent.id} value={agent.id}>{[agent.name, agent.accountName, agent.model ?? chatProviderName(agent.provider)].filter(Boolean).join(' · ')}</option>)}
           </Select>}
           {canAddAgent && <IconButton type="button" label={t('chat.agents')} disabled={busy || running} onClick={() => setAgentDialog(true)}><AgentIcon /></IconButton>}
           <label className="flex items-center gap-1.5 text-xs text-fgmuted">
@@ -293,7 +312,7 @@ function ChatBody({ chat, workspace, act, busy, error, onOpenWorker }: { chat: N
       <div className="mt-2 flex min-w-0 items-center gap-1.5 text-xs text-fgmuted" title={chat.cwd}>
         <BranchIcon className="shrink-0" />
         <span className="truncate">{workspace.name} · {workspace.branch ?? chat.cwd}</span>
-        {!selectedAgent && <span className="shrink-0">· {chat.model ?? chatProviderName(chat.provider)}</span>}
+        {!selectedAgent && <span className="truncate">· {[chat.model ?? chatProviderName(chat.provider), chat.accountName].filter(Boolean).join(' · ')}</span>}
       </div>
     </div>
     {agentDialog && <AgentsDialog chat={chat} busy={busy} act={act} error={error} onClose={() => setAgentDialog(false)} />}
@@ -304,33 +323,32 @@ function AgentsDialog({ chat, busy, act, error, onClose }: { chat: NativeChat; b
   const { t } = useI18n()
   const [name, setName] = useState('')
   const [provider, setProvider] = useState<ChatProvider>('codex')
+  const [accountId, setAccountId] = useState('')
+  const accounts = useChatAccounts()
   const [model, setModel] = useState('')
   const formId = 'chat-add-agent'
   return <Modal title={t('chat.agents')} size="sm" onClose={onClose} dismissable={!busy} footer={
-    <Button type="submit" form={formId} disabled={busy || !name.trim()}>{t('chat.addAgent')}</Button>
+    <Button type="submit" form={formId} disabled={busy || !accounts.loaded || !name.trim()}>{t('chat.addAgent')}</Button>
   }>
     {error && <Notice>{error}</Notice>}
     <ul className="mb-4 space-y-1">
-      {(chat.agents ?? [{ id: chat.id, name: chatProviderName(chat.provider), provider: chat.provider, model: chat.model }]).filter(agent => !agent.removed).map(agent => <li key={agent.id}
+      {(chat.agents ?? [{ id: chat.id, name: chatProviderName(chat.provider), provider: chat.provider, accountName: chat.accountName, model: chat.model }]).filter(agent => !agent.removed).map(agent => <li key={agent.id}
         className="flex items-center justify-between gap-2 rounded-md bg-bar px-3 py-2 text-sm">
-        <span className="min-w-0 truncate">{agent.name}<span className="text-fgmuted"> · {agent.model ?? chatProviderName(agent.provider)}</span></span>
+        <span className="min-w-0 truncate">{agent.name}<span className="text-fgmuted"> · {[agent.accountName, agent.model ?? chatProviderName(agent.provider)].filter(Boolean).join(' · ')}</span></span>
         {agent.id !== chat.id && <IconButton label={t('chat.removeAgent', { agent: agent.name })} size="sm" disabled={busy}
           onClick={() => void act({ type: 'removeAgent', id: chat.id, agentId: agent.id })}><TrashIcon /></IconButton>}
       </li>)}
     </ul>
     <form id={formId} className="space-y-3" onSubmit={async event => {
       event.preventDefault()
-      if (await act({ type: 'addAgent', id: chat.id, name, provider, model: model.trim() || undefined })) onClose()
+      if (!busy && accounts.loaded && await act({
+        type: 'addAgent', id: chat.id, name, provider, accountId: accountId || undefined, model: model.trim() || undefined,
+      })) onClose()
     }}>
-      <label className="block space-y-1 text-xs text-fgmuted"><span>{t('chat.provider')}</span>
-        <Select className="w-full" value={provider} disabled={busy} onChange={event => {
-          setProvider(event.target.value === 'claude' ? 'claude' : 'codex')
-          setModel('')
-        }}>
-          <option value="codex">Codex</option>
-          <option value="claude">Claude Code</option>
-        </Select>
-      </label>
+      <fieldset disabled={busy} className="min-w-0">
+        <ChatProviderPicker value={provider} onChange={value => { setProvider(value); setAccountId(''); setModel('') }} />
+      </fieldset>
+      <ChatAccountSelect provider={provider} value={accountId} onChange={setAccountId} disabled={busy} {...accounts} />
       <label className="block space-y-1 text-xs text-fgmuted"><span>{t('chat.agentName')}</span>
         <Input className="w-full" required value={name} maxLength={40} disabled={busy} onChange={event => setName(event.target.value)} />
       </label>

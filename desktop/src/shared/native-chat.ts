@@ -17,6 +17,7 @@ export interface ChatAgent {
   id: string
   name: string
   provider?: ChatProvider
+  accountName?: string
   model?: string
   plan?: boolean
   removed?: boolean
@@ -47,6 +48,7 @@ export interface NativeChat {
   id: string
   workspaceId: string
   provider?: ChatProvider
+  accountName?: string
   cwd: string
   title: string
   threadId?: string
@@ -62,9 +64,9 @@ export interface NativeChat {
   createdAt: number
 }
 export type ChatAction =
-  | { type: 'create'; workspaceId: string; coordinator?: boolean; provider?: ChatProvider }
+  | { type: 'create'; workspaceId: string; coordinator?: boolean; provider?: ChatProvider; accountId?: string }
   | { type: 'send'; id: string; text: string; plan: boolean; agentId?: string; images?: string[] }
-  | { type: 'addAgent'; id: string; name: string; model?: string; provider?: ChatProvider }
+  | { type: 'addAgent'; id: string; name: string; model?: string; provider?: ChatProvider; accountId?: string }
   | { type: 'removeAgent'; id: string; agentId: string }
   | { type: 'stop'; id: string }
   | { type: 'message'; id: string; to: string; text: string }
@@ -86,4 +88,4 @@ export function chatItem(raw: Record<string, unknown>, turnId: string, complete:
     title: type, text: text.slice(0, 500_000), complete }
 }
 
-export type NativeChatSummary = Pick<NativeChat, 'id' | 'workspaceId' | 'title' | 'plan' | 'status' | 'coordinator'>
+export type NativeChatSummary = Pick<NativeChat, 'id' | 'workspaceId' | 'title' | 'plan' | 'status' | 'coordinator' | 'provider' | 'accountName'>

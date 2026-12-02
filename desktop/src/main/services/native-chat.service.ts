@@ -4,10 +4,12 @@ import { validChatImages } from '@shared/chat-images'
 import { orchestrationTools } from '@shared/orchestration'
 import { runGit } from './git-runner'
 import { randomUUID } from 'crypto'
+import { statSync } from 'fs'
 import { chatItem, chatProviderName, type ChatAction, type NativeChat, type ChatApproval, type ChatAgent, type ChatItem, type ChatProvider } from '@shared/native-chat'
 import { readJsonFile, userDataFile, writeJsonFile } from '../lib/jsonStore'
 import { addWorktreeWorkspace, listWorkspaces } from './workspace.service'
 import { ensureSetupReady } from './worktree-setup.service'
+import { resolveNativeChatAccount } from './custom-memory.service'
 import { runClaudeTurn } from './claude-chat'
 import { CodexRpc, type RpcRecord } from './codex-rpc'
 
@@ -19,6 +21,7 @@ interface RoomTurn {
 interface StoredChat extends NativeChat {
   roomId?: string
   agentModel?: string
+  accountDirectory?: string
   room?: { agents: ChatAgent[]; turns: RoomTurn[]; activeAgentId: string }
 }
 
@@ -92,7 +95,7 @@ function roomContext(root: StoredChat, target: StoredChat): string {
   })))
 }
 function roomSnapshot(chat: StoredChat, includeItems = true): NativeChat {
-  const { room, roomId: _roomId, agentModel: _agentModel, ...detail } = chat
+  const { room, roomId: _roomId, agentModel: _agentModel, accountDirectory: _accountDirectory, ...detail } = chat
   if (!room) return detail
   const active = activeSession(chat)
   return {
@@ -181,7 +184,15 @@ function reserveConnection(): void {
   clients.delete(idle.id)
   client?.close()
 }
+function accountDirectory(chat: StoredChat): string | undefined {
+  const directory = chat.accountDirectory
+  if (directory && !statSync(directory, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error('The saved chat account directory is missing. Restore it to resume this chat.')
+  }
+  return directory
+}
 async function connect(chat: StoredChat): Promise<CodexRpc> {
+  const directory = accountDirectory(chat)
   const existing = clients.get(chat.id)
   if (starting.has(chat.id)) return starting.get(chat.id)!
   if (existing) return existing
@@ -196,7 +207,7 @@ async function connect(chat: StoredChat): Promise<CodexRpc> {
       clients.delete(chat.id); chat.status = 'interrupted'; chat.error = error.message; chat.approvals = []
       for (const key of requests.keys()) if (key.startsWith(`${chat.id}:`)) requests.delete(key)
       try { persist() } catch { /* Keep state in memory when disk is unavailable. */ }
-    })
+    }, directory)
     clients.set(chat.id, rpc)
     try {
       await rpc.request('initialize', { clientInfo: { name: 'superior', title: 'Superior', version: '1' }, capabilities: { experimentalApi: true, requestAttestation: false } })
@@ -224,15 +235,21 @@ function provider(value: ChatProvider | undefined): ChatProvider {
   if (value === 'claude') return 'claude'
   throw new Error('Unsupported chat provider.')
 }
+function selectedAccount(kind: ChatProvider, accountId: string | undefined): Pick<StoredChat, 'accountDirectory' | 'accountName'> {
+  if (accountId === undefined) return {}
+  if (typeof accountId !== 'string' || !accountId || accountId.length > 200) throw new Error('Invalid chat account.')
+  return resolveNativeChatAccount(kind, accountId)
+}
 function putItem(chat: StoredChat, item: ChatItem): void {
   const index = chat.items.findIndex(existing => existing.id === item.id)
   if (index < 0) chat.items.push(item)
   else chat.items[index] = item
   if (chat.items.length > 1000) chat.items.splice(0, chat.items.length - 1000)
 }
-async function startClaudeTurn(chat: StoredChat, text: string, input: string, plan: boolean, images: string[]): Promise<NativeChat> {
+async function startClaudeTurn(chat: StoredChat, text: string, input: string, plan: boolean, images: string[]): Promise<StoredChat> {
   const ws = workspace(chat.workspaceId)
   if ((ws.worktreePath ?? ws.folderPath) !== chat.cwd) throw new Error('Workspace path changed. Start a new chat.')
+  const directory = accountDirectory(chat)
   reserveConnection()
   const controller = new AbortController()
   claudeRuns.set(chat.id, controller)
@@ -252,7 +269,7 @@ async function startClaudeTurn(chat: StoredChat, text: string, input: string, pl
         await ensureSetupReady(ws)
         controller.signal.throwIfAborted()
         await runClaudeTurn({
-          cwd: chat.cwd, sessionId: chat.threadId, model: chat.agentModel, turnId, plan, text: input, images, signal: controller,
+          cwd: chat.cwd, accountDirectory: directory, sessionId: chat.threadId, model: chat.agentModel, turnId, plan, text: input, images, signal: controller,
           ready(sessionId, model) {
             chat.threadId = sessionId
             chat.model = model ?? chat.model ?? chat.agentModel
@@ -318,8 +335,8 @@ export async function nativeChatAction(action: ChatAction): Promise<NativeChat |
     if (kind === 'claude' && action.coordinator) throw new Error('Coordinator requires Codex.')
     if (all().length >= 200) throw new Error('Delete an old chat before creating more chats.')
     const chat: StoredChat = { id: randomUUID(), workspaceId: ws.id, cwd: ws.worktreePath ?? ws.folderPath,
-      coordinator: action.coordinator === true, provider: kind, title: action.coordinator ? 'Coordinator' : chatProviderName(kind), plan: false, status: 'idle', items: [], approvals: [], createdAt: Date.now() }
-    all().push(chat); persist(); return chat
+      coordinator: action.coordinator === true, provider: kind, ...selectedAccount(kind, action.accountId), title: action.coordinator ? 'Coordinator' : chatProviderName(kind), plan: false, status: 'idle', items: [], approvals: [], createdAt: Date.now() }
+    all().push(chat); persist(); return chat.accountDirectory ? roomSnapshot(chat) : chat
   }
   if (typeof action.id !== 'string') throw new Error('Invalid chat id.')
   const root = get(action.id)
@@ -340,18 +357,19 @@ export async function nativeChatAction(action: ChatAction): Promise<NativeChat |
     const kind = provider(action.provider)
     const name = action.name.trim()
     const room: NonNullable<StoredChat['room']> = root.room ?? {
-      agents: [{ id: root.id, name: chatProviderName(root.provider), provider: root.provider }],
+      agents: [{ id: root.id, name: chatProviderName(root.provider), provider: root.provider, accountName: root.accountName }],
       activeAgentId: root.id,
       turns: [...new Set(root.items.map(item => item.turnId))].map(turnId => ({ agentId: root.id, turnId })),
     }
     if (room.agents.some(a => !a.removed && a.name.toLowerCase() === name.toLowerCase())) throw new Error('An agent already uses this name.')
     if (room.agents.length >= 16 || all().length >= 200) throw new Error('Chat history limit reached.')
+    const account = selectedAccount(kind, action.accountId)
     const agent: StoredChat = {
-      id: randomUUID(), roomId: root.id, provider: kind, agentModel: action.model, workspaceId: root.workspaceId, cwd: root.cwd,
+      ...account, id: randomUUID(), roomId: root.id, provider: kind, agentModel: action.model, workspaceId: root.workspaceId, cwd: root.cwd,
       title: name, status: 'idle', plan: false, items: [], approvals: [], createdAt: Date.now(),
     }
     root.room = room
-    room.agents.push({ id: agent.id, name, provider: kind, model: action.model })
+    room.agents.push({ id: agent.id, name, provider: kind, accountName: account.accountName, model: action.model })
     all().push(agent)
     persist()
     return roomSnapshot(root)
@@ -397,9 +415,9 @@ export async function nativeChatAction(action: ChatAction): Promise<NativeChat |
   if (action.type === 'send' && action.agentId !== undefined && action.agentId !== root.id) throw new Error('This agent is no longer available.')
   const session = action.type === 'stop' || action.type === 'answer' ? active : root
   const result = await sessionAction(session, action)
-  return result && root.room ? roomSnapshot(root) : result
+  return result && (root.room || result.accountDirectory) ? roomSnapshot(root.room ? root : result) : result
 }
-async function sessionAction(chat: StoredChat, action: Exclude<ChatAction, { type: 'create' | 'addAgent' | 'removeAgent' }>, context = ''): Promise<NativeChat | null> {
+async function sessionAction(chat: StoredChat, action: Exclude<ChatAction, { type: 'create' | 'addAgent' | 'removeAgent' }>, context = ''): Promise<StoredChat | null> {
   if (action.type === 'answer') {
     const approval = chat.approvals.find(a => a.id === action.requestId)
     const request = requests.get(`${chat.id}:${action.requestId}`)
@@ -486,7 +504,7 @@ async function sessionAction(chat: StoredChat, action: Exclude<ChatAction, { typ
       const rpc = await connect(chat)
       const result = await rpc.request('thread/fork', { threadId: chat.threadId, lastTurnId: action.turnId, cwd: chat.cwd, sandbox: 'workspace-write', approvalPolicy: 'on-request', approvalsReviewer: 'user' })
       const thread = result.thread as RpcRecord
-      const fork: NativeChat = { ...chat, id: randomUUID(), threadId: String(thread.id), title: `${chat.title} (fork)`, parentId: undefined, dispatchCallId: undefined, inbox: [], workers: [], stopRequested: false, createdAt: Date.now(), approvals: [], turnId: undefined, status: 'idle',
+      const fork: StoredChat = { ...chat, id: randomUUID(), threadId: String(thread.id), title: `${chat.title} (fork)`, parentId: undefined, dispatchCallId: undefined, inbox: [], workers: [], stopRequested: false, createdAt: Date.now(), approvals: [], turnId: undefined, status: 'idle',
         items: Array.isArray(thread.turns) ? (thread.turns as RpcRecord[]).flatMap(t => Array.isArray(t.items) ? (t.items as RpcRecord[]).map(i => chatItem(i, String(t.id), true)) : []) : [] }
       all().push(fork); persist(); return fork
     }
@@ -514,7 +532,7 @@ function deliverMail(chat: NativeChat, to: string, text: string): void {
   target.inbox = [...(target.inbox ?? []), { id: randomUUID(), from: chat.id, text, at: Date.now() }].slice(-100)
   persist()
 }
-async function workerTool(chat: NativeChat, params: RpcRecord): Promise<unknown> {
+async function workerTool(chat: StoredChat, params: RpcRecord): Promise<unknown> {
   if (chat.stopRequested) throw new Error('Coordinator stopped.')
   const args = params.arguments as RpcRecord
   if (!args || typeof args !== 'object') throw new Error('Invalid tool arguments.')
@@ -539,14 +557,14 @@ async function workerTool(chat: NativeChat, params: RpcRecord): Promise<unknown>
  * Shared by the coordinator's superior_worker_start tool and the Orchestrate
  * screen's "Add worker" action; `callId` makes a repeated request idempotent.
  */
-function dispatchWorker(chat: NativeChat, name: unknown, task: unknown, callId: string): { dispatchId: string; status: string; base?: string } {
+function dispatchWorker(chat: StoredChat, name: unknown, task: unknown, callId: string): { dispatchId: string; status: string; base?: string } {
   if (!chat.coordinator || chat.parentId) throw new Error('Workers can only be added to a coordinator.')
   if (typeof name !== 'string' || !name.trim() || name.length > 80 || typeof task !== 'string' || !task.trim() || task.length > 50000) throw new Error('Invalid worker task.')
   const previous = all().find(c => c.parentId === chat.id && c.dispatchCallId === callId)
   if (previous) return { dispatchId: previous.id, status: previous.status }
   if (all().filter(c => c.parentId === chat.id && ['working', 'waiting'].includes(c.status)).length >= 3) throw new Error('Three workers are already running. Wait for a result before dispatching another.')
   if (all().length >= 200) throw new Error('Chat history limit reached.')
-  const worker: NativeChat = { id: randomUUID(), workspaceId: chat.workspaceId, cwd: chat.cwd, title: name,
+  const worker: StoredChat = { accountDirectory: chat.accountDirectory, accountName: chat.accountName, id: randomUUID(), workspaceId: chat.workspaceId, cwd: chat.cwd, title: name,
     parentId: chat.id, dispatchCallId: callId, plan: false, status: 'working', items: [], approvals: [], createdAt: Date.now() }
   all().push(worker); persist()
   const prompt = task

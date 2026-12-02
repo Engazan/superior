@@ -115,6 +115,7 @@ export interface MobileCapabilities {
   hostName: string
   actions: string[]
   chatProviders?: ChatProvider[]
+  chatAccounts?: { id: string; provider: ChatProvider; name: string }[]
 }
 export interface MobileOperation {
   requestId: string

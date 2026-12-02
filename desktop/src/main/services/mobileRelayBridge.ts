@@ -25,6 +25,7 @@ import { getAgentStates } from './agent-state.service'
 import { listPresets } from './presets.service'
 import { getTabs, setTabs } from './layout.service'
 import { startAgent, killAgent } from './agent.service'
+import { listNativeChatAccounts } from './custom-memory.service'
 import { getAccountUsage, listUsageProfiles } from './account-usage.service'
 import { getSetupState } from './worktree-setup.service'
 import { isWorktreeDirty, listBranches } from './worktree.service'
@@ -353,6 +354,7 @@ export async function handleMobileBridge(
       hostName: hostname(),
       actions: MOBILE_ACTIONS,
       chatProviders: ['codex', 'claude'],
+      chatAccounts: listNativeChatAccounts().filter(account => account.id.length <= 200).slice(0, 100),
     }
   if (msg.type === 'catalog.get') {
     let snapshot = snapshots.get(deviceId)
@@ -426,7 +428,7 @@ export async function handleMobileBridge(
         offset + page.length < profiles.length ? offset + page.length : null,
     }
   }
-  if (msg.type === 'chat.list') return { type: 'chats', list: listNativeChats(text(msg.workspaceId, 80)).slice(-100).map(c => ({ id: c.id, title: c.title.slice(0, 80), status: c.status, plan: c.plan })) }
+  if (msg.type === 'chat.list') return { type: 'chats', list: listNativeChats(text(msg.workspaceId, 80)).slice(-100).map(c => ({ id: c.id, title: c.title.slice(0, 80), accountName: c.accountName?.slice(0, 80), status: c.status, plan: c.plan })) }
   if (msg.type === 'chat.get') return { type: 'chat', chat: mobileChatSnapshot(readNativeChat(text(msg.id, 80))) }
   if (msg.type === 'transcript.get') {
     const sessionId = text(msg.sessionId, 80)
