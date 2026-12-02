@@ -352,6 +352,7 @@ export async function handleMobileBridge(
       desktopVersion: app.getVersion(),
       hostName: hostname(),
       actions: MOBILE_ACTIONS,
+      chatProviders: ['codex', 'claude'],
     }
   if (msg.type === 'catalog.get') {
     let snapshot = snapshots.get(deviceId)

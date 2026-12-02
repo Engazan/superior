@@ -1,77 +1,114 @@
 import type { NativeChatSummary } from '@shared/native-chat'
 import { useEffect, useRef, useState } from 'react'
-import { AGENT_CONTEXT_EVENT, contextPrompt, type AgentContext } from '../agentContext'
+import { AGENT_CONTEXT_EVENT, contextPrompt, type AgentContextRequest } from '../agentContext'
+import { appendChatAttachments } from '../chatDraftAttachments'
 import { reviewTargets } from '../diffReview'
 import { noteActivityInput } from '../activityStore'
 import { useI18n } from '../i18n'
 import type { AgentSession, Workspace } from '../types'
 import { Button, Field, Modal, Notice, Select, Textarea } from './ui'
 
-export function AgentContextHost({ workspace, workspaces, sessions }: {
-  workspace: Workspace | null | undefined; workspaces: Workspace[]; sessions: AgentSession[]
+export function AgentContextHost({ workspace, workspaces, sessions, onOpenDraft, selectedChat }: {
+  workspace: Workspace | null | undefined; workspaces: Workspace[]; sessions: AgentSession[]; onOpenDraft: (workspaceId: string, chatId: string) => void
+  selectedChat: (workspaceId: string) => string | undefined
 }): React.JSX.Element | null {
-  const [request, setRequest] = useState<{ context: AgentContext; workspace: Workspace } | null>(null)
+  const [request, setRequest] = useState<{ id: string; context: AgentContextRequest; workspace: Workspace; preferredChatId?: string } | null>(null)
   useEffect(() => {
     const receive = (event: Event): void => {
-      const context = (event as CustomEvent<AgentContext>).detail
-      const target = context.workspaceId ? workspaces.find(w => w.id === context.workspaceId) : workspace
-      if (target && context.text.length <= 100_000) setRequest({ context, workspace: target })
+      const context = (event as CustomEvent<AgentContextRequest>).detail
+      const first = context.contexts[0]
+      if (!first) return
+      const target = first.workspaceId ? workspaces.find(w => w.id === first.workspaceId) : workspace
+      if (target && context.contexts.every(item => !item.workspaceId || item.workspaceId === target.id)) {
+        setRequest({ id: crypto.randomUUID(), context, workspace: target, preferredChatId: selectedChat(target.id) })
+      }
     }
     window.addEventListener(AGENT_CONTEXT_EVENT, receive)
     return () => window.removeEventListener(AGENT_CONTEXT_EVENT, receive)
-  }, [workspace, workspaces])
-  return request ? <ContextDialog key={JSON.stringify(request)} {...request} sessions={sessions} onClose={() => setRequest(null)} /> : null
+  }, [workspace, workspaces, selectedChat])
+  return request ? <ContextDialog key={request.id} {...request} sessions={sessions} onOpenDraft={onOpenDraft} onClose={() => setRequest(null)} /> : null
 }
-function ContextDialog({ context, workspace, sessions, onClose }: {
-  context: AgentContext; workspace: Workspace; sessions: AgentSession[]; onClose: () => void
+function ContextDialog({ context, workspace, sessions, onClose, onOpenDraft, preferredChatId }: {
+  context: AgentContextRequest; workspace: Workspace; sessions: AgentSession[]; onClose: () => void
+  onOpenDraft: (workspaceId: string, chatId: string) => void
+  preferredChatId?: string
 }): React.JSX.Element {
   const { t } = useI18n()
-  const targets = reviewTargets(sessions, workspace.id)
-  const [targetId, setTargetId] = useState(targets.length === 1 ? targets[0].id : '')
+  const targets = context.attachOnly ? [] : reviewTargets(sessions, workspace.id)
+  const [targetId, setTargetId] = useState(!context.attachOnly && targets.length === 1 ? targets[0].id : '')
   const [chats, setChats] = useState<NativeChatSummary[]>([])
+  const [attachFailed, setAttachFailed] = useState(false)
   useEffect(() => {
     let active = true
-    void window.api.listNativeChats(workspace.id).then(next => { if (active) setChats(next) }).catch(() => {})
+    void window.api.listNativeChats(workspace.id).then(next => { if (active) {
+      setChats(next)
+      if (context.attachOnly) {
+        const eligible = next.filter(chat => !chat.coordinator)
+        const preferred = eligible.find(chat => chat.id === preferredChatId) ?? eligible.at(-1)
+        setTargetId(current => current || (preferred ? `chat:${preferred.id}` : 'chat:new'))
+      }
+    } }).catch(() => { if (active && context.attachOnly) setAttachFailed(true) })
     return () => { active = false }
-  }, [workspace.id])
+  }, [workspace.id, context.attachOnly, preferredChatId])
   const [instruction, setInstruction] = useState('')
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const lock = useRef(false)
   const target = targets.find(s => s.id === targetId)
-  const send = async (): Promise<void> => {
-    if ((!target && !targetId.startsWith('chat:')) || !instruction.trim() || lock.current) return
-    lock.current = true; setBusy(true); setFailed(false)
+  const isChat = targetId.startsWith('chat:')
+  const contextText = contextPrompt(context.contexts[0], instruction)
+  const chatBusy = chats.some(chat => `chat:${chat.id}` === targetId && ['working', 'waiting'].includes(chat.status))
+  const send = async (attach: boolean): Promise<void> => {
+    if (lock.current || (attach ? !isChat : ((!target && !isChat) || !instruction.trim() || chatBusy))) return
+    lock.current = true; setBusy(true); setFailed(false); setAttachFailed(false)
     try {
-      if (targetId.startsWith('chat:')) {
+      if (isChat) {
         let chat = chats.find(c => c.id === targetId.slice(5))
-        if (targetId === 'chat:new') {
-          chat = (await window.api.nativeChatAction({ type: 'create', workspaceId: workspace.id })) ?? undefined
+        if (targetId === 'chat:new' || targetId === 'chat:new:claude') {
+          chat = (await window.api.nativeChatAction({ type: 'create', workspaceId: workspace.id,
+            provider: targetId === 'chat:new:claude' ? 'claude' : 'codex' })) ?? undefined
           if (chat) { setChats(previous => [...previous, chat!]); setTargetId(`chat:${chat.id}`) }
         }
         if (!chat) throw new Error('Chat unavailable.')
-        await window.api.nativeChatAction({ type: 'send', id: chat.id, text: contextPrompt(context, instruction), plan: chat.plan })
+        if (attach) {
+          const items = context.contexts.map((item, index) => index === 0 && instruction.trim()
+            ? { ...item, text: `${item.text}\n\nUser notes: ${instruction.trim()}` }
+            : item)
+          appendChatAttachments(chat.id, items)
+          onOpenDraft(workspace.id, chat.id)
+        } else {
+          await window.api.nativeChatAction({ type: 'send', id: chat.id, text: contextText, plan: chat.plan })
+        }
       } else if (target) {
         await window.api.sendReview({ sessionId: target.id, workspaceId: workspace.id,
-          folderPath: workspace.worktreePath ?? workspace.folderPath, prompt: contextPrompt(context, instruction) })
+          folderPath: workspace.worktreePath ?? workspace.folderPath, prompt: contextText })
         noteActivityInput(target.id)
       }
       onClose()
-    } catch { setFailed(true) }
+    } catch { if (attach) setAttachFailed(true); else setFailed(true) }
     finally { lock.current = false; setBusy(false) }
   }
-  return <Modal title={t('context.send')} description={`${workspace.name} · ${workspace.branch ?? workspace.folderPath}`}
+  return <Modal title={t(context.attachOnly ? 'chat.attachDraft' : 'context.send')} description={`${workspace.name} · ${workspace.branch ?? workspace.folderPath}`}
     onClose={onClose} dismissable={!busy} closeLabel={t('common.cancel')}
-    footer={<Button disabled={(!target && !targetId.startsWith('chat:')) || !instruction.trim()} loading={busy} onClick={() => void send()}>{t('context.send')}</Button>}>
+    footer={<>
+      {isChat && <Button variant={context.attachOnly ? 'primary' : 'secondary'} disabled={busy} onClick={() => void send(true)}>{t('chat.attachDraft')}</Button>}
+      {!context.attachOnly && <Button disabled={busy || (!target && !isChat) || !instruction.trim() || chatBusy} onClick={() => void send(false)}>{t('context.send')}</Button>}
+    </>}>
     <div className="space-y-4">
       <Field label={t('review.target')} htmlFor="context-target"><Select id="context-target" value={targetId} disabled={busy} onChange={e => setTargetId(e.target.value)}>
         <option value="">{t('review.select')}</option>{targets.map(s => <option key={s.id} value={s.id}>{s.nickname ?? s.label} · {s.id.slice(0, 8)}</option>)}
-        {chats.filter(c => c.status !== 'working' && c.status !== 'waiting').map(c => <option key={c.id} value={`chat:${c.id}`}>Chat · {c.title}</option>)}
+        {chats.filter(c => !context.attachOnly || !c.coordinator).map(c => <option key={c.id} value={`chat:${c.id}`}>Chat · {c.title}</option>)}
         <option value="chat:new">{t('chat.new')} · Codex</option>
+        <option value="chat:new:claude">{t('chat.new')} · Claude Code</option>
       </Select></Field>
-      <Field label={t('context.instruction')} htmlFor="context-instruction"><Textarea id="context-instruction" value={instruction} disabled={busy} maxLength={10000} rows={3} onChange={e => setInstruction(e.target.value)} /></Field>
-      <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded border border-edge p-3 text-xs">{contextPrompt(context, instruction)}</pre>
+      {!context.attachOnly && <Field label={t('context.instruction')} htmlFor="context-instruction"><Textarea id="context-instruction" value={instruction} disabled={busy} maxLength={10000} rows={3} onChange={e => setInstruction(e.target.value)} /></Field>}
+      <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded border border-edge p-3 text-xs">
+        {context.attachOnly ? context.contexts.map(item => contextPrompt(item, '').trim()).join('\n\n') : contextText}
+      </pre>
+      {context.contexts.map((item, index) => item.image &&
+        <img key={index} src={item.image} alt={t('browser.screenshot')} className="max-h-40 max-w-full rounded object-contain" />)}
       {failed && <Notice>{t('review.failed')}</Notice>}
+      {attachFailed && <Notice>{t('chat.attachmentFailed')}</Notice>}
     </div>
   </Modal>
 }

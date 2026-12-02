@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-const mock = vi.hoisted(() => ({ request: vi.fn(), write: vi.fn(), event: undefined as undefined | ((message: Record<string, unknown>) => void), persisted: [] as unknown[], disk: [] as unknown[], workspaces: [{ id: 'w', folderPath: '/repo' }] as { id: string; folderPath: string; branch?: string; worktreePath?: string }[], worktree: vi.fn() }))
+const mock = vi.hoisted(() => ({ claude: vi.fn(), request: vi.fn(), write: vi.fn(), event: undefined as undefined | ((message: Record<string, unknown>) => void), persisted: [] as unknown[], disk: [] as unknown[], workspaces: [{ id: 'w', folderPath: '/repo' }] as { id: string; folderPath: string; branch?: string; worktreePath?: string }[], worktree: vi.fn() }))
 vi.mock('../lib/jsonStore', () => ({ userDataFile: (p: string) => p, readJsonFile: () => structuredClone(mock.disk), writeJsonFile: (_p: string, data: unknown[]) => { mock.persisted = JSON.parse(JSON.stringify(data)) } }))
 vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] } }))
 vi.mock('./git-runner', () => ({ runGit: async () => 'a'.repeat(40) }))
 vi.mock('./workspace.service', () => ({ listWorkspaces: () => ({ folders: [{ path: '/repo' }], workspaces: mock.workspaces }), addWorktreeWorkspace: mock.worktree }))
 vi.mock('./worktree-setup.service', () => ({ ensureSetupReady: async () => {} }))
+vi.mock('./claude-chat', () => ({ runClaudeTurn: mock.claude }))
 vi.mock('./codex-rpc', () => ({ CodexRpc: class {
   constructor(_cwd: string, event: typeof mock.event) { mock.event = event }
   request = mock.request
@@ -26,8 +27,14 @@ beforeEach(() => {
 describe('native chat lifecycle', () => {
   it('uses the configured model for plan mode and requires a matching approval', async () => {
     const chat = (await nativeChatAction({ type: 'create', workspaceId: 'w' }))!
-    await nativeChatAction({ type: 'send', id: chat.id, text: 'Plan the fix', plan: true })
-    expect(mock.request).toHaveBeenCalledWith('turn/start', expect.objectContaining({ collaborationMode: { mode: 'plan', settings: { model: 'configured-model', reasoning_effort: null, developer_instructions: null } } }))
+    await expect(nativeChatAction({ type: 'send', id: chat.id, text: 'Plan the fix', plan: true,
+      images: ['https://example.com/image.png'] })).rejects.toThrow('Invalid or oversized chat images')
+    const screenshot = 'data:image/png;base64,AAAA'
+    await nativeChatAction({ type: 'send', id: chat.id, text: 'Plan the fix', plan: true, images: [screenshot] })
+    expect(mock.request).toHaveBeenCalledWith('turn/start', expect.objectContaining({
+      collaborationMode: { mode: 'plan', settings: { model: 'configured-model', reasoning_effort: null, developer_instructions: null } },
+      input: [{ type: 'text', text: 'Plan the fix', text_elements: [] }, { type: 'image', url: screenshot }],
+    }))
     mock.event!({ id: 88, method: 'item/commandExecution/requestApproval', params: { threadId: 'thread', itemId: 'cmd', command: 'npm test' } })
     expect(chat.status).toBe('waiting')
     await expect(nativeChatAction({ type: 'answer', id: chat.id, requestId: 'stale', decision: 'accept' })).rejects.toThrow('no longer pending')
@@ -163,4 +170,33 @@ describe('shared chat', () => {
       expect(mock.persisted).not.toContainEqual(expect.objectContaining({ id: reviewer.id }))
     } finally { mock.disk = [] }
   })
+})
+
+it('routes Claude turns, approvals, stop and resumed history through the shared chat', async () => {
+  const { id } = (await nativeChatAction({ type: 'create', workspaceId: 'w' }))!
+  const room = (await nativeChatAction({ type: 'addAgent', id, name: 'Reviewer', provider: 'claude', model: 'sonnet' }))!
+  const reviewer = room.agents![1]
+  const screenshot = 'data:image/jpeg;base64,AAAA'
+  mock.claude.mockImplementationOnce(async turn => {
+    expect(turn.images).toEqual([screenshot])
+    turn.ready('claude-session', 'sonnet')
+    expect(await turn.approval({ id: 'tool', kind: 'command', title: 'Bash', detail: 'npm test' }, turn.signal.signal))
+      .toEqual({ decision: 'decline', answers: undefined })
+    turn.item({ id: 'reply', turnId: turn.turnId, kind: 'assistant', title: 'Claude Code', text: 'Review complete.', complete: true })
+  })
+  await nativeChatAction({ type: 'send', id, agentId: reviewer.id, text: 'Review the change', plan: false, images: [screenshot] })
+  expect(readNativeChat(id)).toMatchObject({ activeAgentId: reviewer.id, status: 'waiting' })
+  await nativeChatAction({ type: 'answer', id, requestId: 'tool', decision: 'decline' })
+  await vi.waitFor(() => expect(readNativeChat(id).status).toBe('idle'))
+  expect(readNativeChat(id).items.map(item => item.text)).toEqual(['Review the change', 'Review complete.'])
+
+  mock.claude.mockImplementationOnce(async turn => {
+    expect(turn.sessionId).toBe('claude-session')
+    expect(turn.plan).toBe(true)
+    turn.ready(turn.sessionId, 'sonnet')
+    await new Promise(resolve => turn.signal.signal.addEventListener('abort', resolve, { once: true }))
+  })
+  await nativeChatAction({ type: 'send', id, agentId: reviewer.id, text: 'Plan a fix', plan: true })
+  await nativeChatAction({ type: 'stop', id })
+  await vi.waitFor(() => expect(readNativeChat(id).status).toBe('interrupted'))
 })

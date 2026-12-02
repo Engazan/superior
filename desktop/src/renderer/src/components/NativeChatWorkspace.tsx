@@ -1,27 +1,43 @@
 import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import type { ChatAction, ChatApproval, NativeChat, NativeChatSummary } from '@shared/native-chat'
+import { chatProviderName, type ChatAction, type ChatApproval, type ChatProvider, type NativeChat, type NativeChatSummary } from '@shared/native-chat'
+import {
+  CHAT_ATTACHMENTS_EVENT, CHAT_DRAFT_TARGET_EVENT, MAX_CHAT_MESSAGE, draftChatMessage, readChatAttachments, writeChatAttachments,
+  type DraftAttachment
+} from '../chatDraftAttachments'
 import { CoordinatorHeader, GoalForm, InboxTimeline, WorkerGrid } from './chat/Orchestration'
 import type { Workspace } from '../types'
 import { useI18n } from '../i18n'
-import { AgentIcon, BranchIcon, Button, ChatIcon, IconButton, Input, Modal, Notice, PlusIcon, Select, Textarea, TrashIcon } from './ui'
+import { AgentIcon, BranchIcon, Button, ChatIcon, CloseIcon, IconButton, Input, Modal, Notice, PlusIcon, Select, Textarea, TrashIcon } from './ui'
 
 /**
  * Codex chats of a workspace. With `coordinatorOnly` it is the Orchestrate
  * screen: only coordinator chats, created with worker tools enabled.
  */
-export function NativeChatWorkspace({ workspace, onOpenWorker, coordinatorOnly = false }: { workspace: Workspace; onOpenWorker: (workspaceId: string) => void; coordinatorOnly?: boolean }): React.JSX.Element {
+export function NativeChatWorkspace({ workspace, onOpenWorker, initialChatId, onChatSelected, coordinatorOnly = false }: { workspace: Workspace; onOpenWorker: (workspaceId: string) => void; initialChatId?: string; onChatSelected?: (workspaceId: string, chatId: string) => void; coordinatorOnly?: boolean }): React.JSX.Element {
   const { t } = useI18n()
   const [chats, setChats] = useState<NativeChatSummary[]>([])
   const [detail, setDetail] = useState<NativeChat | null>(null)
-  const [selected, setSelected] = useState('')
+  const [selected, setSelected] = useState(initialChatId ?? '')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const locked = useRef(false)
   const refreshVersion = useRef(0)
   const selectedId = chats.some(c => c.id === selected) ? selected : chats.at(-1)?.id
   const chat = detail?.id === selectedId ? detail : null
+  useEffect(() => {
+    if (selectedId) onChatSelected?.(workspace.id, selectedId)
+  }, [workspace.id, selectedId, onChatSelected])
+  useEffect(() => {
+    if (coordinatorOnly) return
+    const selectDraft = (event: Event): void => {
+      const target = (event as CustomEvent<{ workspaceId: string; chatId: string }>).detail
+      if (target.workspaceId === workspace.id) setSelected(target.chatId)
+    }
+    window.addEventListener(CHAT_DRAFT_TARGET_EVENT, selectDraft)
+    return () => window.removeEventListener(CHAT_DRAFT_TARGET_EVENT, selectDraft)
+  }, [workspace.id, coordinatorOnly])
   useEffect(() => {
     let active = true
     let timer: ReturnType<typeof setTimeout>
@@ -46,13 +62,15 @@ export function NativeChatWorkspace({ workspace, onOpenWorker, coordinatorOnly =
       const result = await window.api.nativeChatAction(action)
       if (result && result.workspaceId === workspace.id) { setSelected(result.id); setDetail(result) }
       if (!result && action.type === 'delete') setDetail(null)
-      setChats((await window.api.listNativeChats(workspace.id)).filter(c => !coordinatorOnly || c.coordinator))
+      await window.api.listNativeChats(workspace.id).then(next => setChats(next.filter(c => !coordinatorOnly || c.coordinator)))
+        .catch(e => setError(String(e)))
       return true
     } catch (e) { setError(String(e)); return false }
     finally { locked.current = false; setBusy(false) }
   }
   // New orchestration = a coordinator chat whose first message is the goal.
   const [goalOpen, setGoalOpen] = useState(false)
+  const [newChatOpen, setNewChatOpen] = useState(false)
   const startOrchestration = async (goal: string): Promise<void> => {
     if (locked.current) return
     locked.current = true; refreshVersion.current++; setBusy(true); setError('')
@@ -68,7 +86,10 @@ export function NativeChatWorkspace({ workspace, onOpenWorker, coordinatorOnly =
     } catch (e) { setError(String(e)) }
     finally { locked.current = false; setBusy(false) }
   }
-  const newChat = (): void => { void act({ type: 'create', workspaceId: workspace.id }) }
+  const newChat = (): void => setNewChatOpen(true)
+  const createChat = async (provider: ChatProvider): Promise<void> => {
+    if (await act({ type: 'create', workspaceId: workspace.id, provider })) setNewChatOpen(false)
+  }
   const running = chat?.status === 'working' || chat?.status === 'waiting'
   return <div className="@container flex h-full min-w-0 flex-1 bg-panel">
     {!coordinatorOnly && <aside aria-label={t('chat.threads')} className="hidden w-48 shrink-0 flex-col border-r border-edge bg-bar @3xl:flex">
@@ -118,6 +139,13 @@ export function NativeChatWorkspace({ workspace, onOpenWorker, coordinatorOnly =
           {!coordinatorOnly && <Button size="sm" disabled={busy} onClick={newChat}>{t('chat.new')}</Button>}
         </div>}
     </section>
+    {newChatOpen && <Modal title={t('chat.new')} size="sm" onClose={() => setNewChatOpen(false)} dismissable={!busy}>
+      {error && <Notice>{error}</Notice>}
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={busy} onClick={() => void createChat('codex')}>Codex</Button>
+        <Button variant="secondary" disabled={busy} onClick={() => void createChat('claude')}>Claude Code</Button>
+      </div>
+    </Modal>}
   </div>
 }
 
@@ -137,6 +165,14 @@ function ChatBody({ chat, workspace, act, busy, error, onOpenWorker }: { chat: N
   const { t } = useI18n()
   const draftKey = `superior.chat.draft.${chat.id}`
   const [text, setText] = useState(() => { try { return localStorage.getItem(draftKey) ?? '' } catch { return '' } })
+  const [attachments, setAttachments] = useState(() => readChatAttachments(chat.id))
+  useEffect(() => {
+    const refresh = (event: Event): void => {
+      if ((event as CustomEvent<string>).detail === chat.id) setAttachments(readChatAttachments(chat.id))
+    }
+    window.addEventListener(CHAT_ATTACHMENTS_EVENT, refresh)
+    return () => window.removeEventListener(CHAT_ATTACHMENTS_EVENT, refresh)
+  }, [chat.id])
   const [plans, setPlans] = useState<Record<string, boolean>>({})
   const [recipient, setRecipient] = useState('')
   const [agentDialog, setAgentDialog] = useState(false)
@@ -154,9 +190,18 @@ function ChatBody({ chat, workspace, act, busy, error, onOpenWorker }: { chat: N
     setText(next)
     try { if (next) localStorage.setItem(draftKey, next); else localStorage.removeItem(draftKey); setStorageError(false) } catch { setStorageError(true) }
   }
+  const saveAttachments = (next: DraftAttachment[]): void => {
+    try { writeChatAttachments(chat.id, next); setStorageError(false) } catch { setStorageError(true) }
+  }
+  const input = draftChatMessage(text, attachments)
+  const messageTooLong = input.text.length > MAX_CHAT_MESSAGE
   const send = async (): Promise<void> => {
-    if (!text.trim() || running || busy || chat.workers?.some(w => w.status === 'working' || w.status === 'waiting')) return
-    if (await act({ type: 'send', id: chat.id, text, plan, agentId: selectedAgent?.id })) draft('')
+    if (!text.trim() || messageTooLong || running || busy || chat.workers?.some(w => w.status === 'working' || w.status === 'waiting')) return
+    if (await act({ type: 'send', id: chat.id, ...input, plan, agentId: selectedAgent?.id })) {
+      draft('')
+      const sent = new Set(attachments.map(attachment => attachment.id))
+      saveAttachments(readChatAttachments(chat.id).filter(attachment => !sent.has(attachment.id)))
+    }
   }
   // Coordinator chats use the Orchestrate layout: goal + workers on the left,
   // the durable mailbox in its own column on the right.
@@ -177,9 +222,9 @@ function ChatBody({ chat, workspace, act, busy, error, onOpenWorker }: { chat: N
             {!!chat.workers?.length && <WorkerGrid workers={chat.workers} chatId={chat.id} act={act} busy={busy} onOpen={onOpenWorker} />}
             {chat.coordinator && <div className="@4xl:hidden">{inbox}</div>}
             {!chat.coordinator && !!chat.inbox?.length && <InboxTimeline inbox={chat.inbox} workers={chat.workers ?? []} />}
-            {!chat.items.length && !chat.coordinator && !running && <p className="pt-6 text-center text-sm text-fgmuted">{t('chat.intro')}</p>}
+            {!chat.items.length && !chat.coordinator && !running && <p className="pt-6 text-center text-sm text-fgmuted">{t('chat.empty')}</p>}
             {chat.items.map(item => {
-              const agent = chat.agents?.find(a => a.id === item.agentId)?.name ?? 'Codex'
+              const agent = chat.agents?.find(a => a.id === item.agentId)?.name ?? chatProviderName(chat.provider)
               if (item.kind === 'tool') return <details key={item.id} className="rounded-md border border-edge bg-bar px-3 py-2 text-xs">
                 <summary title={item.title} className="cursor-pointer break-words text-fgdim">{agent} · {item.text.split('\n')[0].slice(0, 160) || item.title}{!item.complete && ' …'}</summary>
                 <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-words text-fgmuted">{item.text}</pre>
@@ -191,7 +236,7 @@ function ChatBody({ chat, workspace, act, busy, error, onOpenWorker }: { chat: N
                 : 'min-w-0 px-1 text-sm'}>
                 <div className="mb-1 text-xs font-medium text-fgmuted">{label}{!item.complete && ' …'}</div>
                 <div className="min-w-0 break-words text-fg [&_p]:my-2 [&_h1]:my-3 [&_h1]:text-xl [&_h2]:my-3 [&_h2]:text-lg [&_h3]:my-2 [&_h3]:font-semibold [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded [&_pre]:bg-app [&_pre]:p-3 [&_code]:font-mono [&_code]:text-xs [&_a]:text-accent [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-edge [&_blockquote]:pl-3 [&_table]:block [&_table]:overflow-x-auto [&_td]:border [&_td]:border-edge [&_td]:p-2 [&_th]:border [&_th]:border-edge [&_th]:p-2"><ReactMarkdown remarkPlugins={[remarkGfm]}>{item.text}</ReactMarkdown></div>
-                {!chat.agents && item.kind === 'assistant' && item.complete && !running && <Button size="xs" variant="ghost" disabled={busy}
+                {!chat.agents && chat.provider !== 'claude' && item.kind === 'assistant' && item.complete && !running && <Button size="xs" variant="ghost" disabled={busy}
                   onClick={() => void act({ type: 'fork', id: chat.id, turnId: item.turnId })}>{t('chat.fork')}</Button>}
               </article>
             })}
@@ -205,7 +250,21 @@ function ChatBody({ chat, workspace, act, busy, error, onOpenWorker }: { chat: N
     </div>
     <div className={`mx-auto w-full shrink-0 px-4 pb-4 @lg:px-6 ${chat.coordinator ? '' : 'max-w-3xl'}`}>
       {storageError && <Notice>{t('review.storageFailed')}</Notice>}
+      {messageTooLong && <Notice>{t('chat.messageTooLong')}</Notice>}
       <form className="rounded-xl border border-edge bg-bar p-2 focus-within:border-accent/50" onSubmit={event => { event.preventDefault(); void send() }}>
+        {attachments.length > 0 && <ul aria-label={t('chat.attachments')} className="mb-1 max-h-56 space-y-1 overflow-y-auto">
+          {attachments.map(attachment => <li key={attachment.id} className="flex items-start gap-1 rounded-md border border-edge px-2 py-1 text-xs">
+            <details className="min-w-0 flex-1">
+              <summary title={attachment.source} className="cursor-pointer truncate py-1 text-fg">
+                {attachment.source}{attachment.firstLine ? `:${attachment.firstLine}${attachment.lastLine && attachment.lastLine !== attachment.firstLine ? `–${attachment.lastLine}` : ''}` : ''}
+              </summary>
+              {attachment.image && <img src={attachment.image} alt={t('browser.screenshot')} className="my-1 max-h-40 max-w-full rounded object-contain" />}
+              <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words text-fgmuted">{attachment.text}</pre>
+            </details>
+            <IconButton type="button" size="sm" label={t('chat.removeAttachment', { source: attachment.source })} disabled={busy}
+              onClick={() => saveAttachments(attachments.filter(candidate => candidate.id !== attachment.id))}><CloseIcon size={12} /></IconButton>
+          </li>)}
+        </ul>}
         <Textarea rows={2} value={text} maxLength={100000} disabled={busy} aria-label={t('context.instruction')} placeholder={t('context.instruction')}
           className="border-transparent bg-transparent focus-visible:ring-0" onChange={event => draft(event.target.value)}
           onKeyDown={event => {
@@ -217,7 +276,7 @@ function ChatBody({ chat, workspace, act, busy, error, onOpenWorker }: { chat: N
         <div className="flex flex-wrap items-center gap-2 px-1">
           {selectedAgent && <Select aria-label={t('chat.recipient')} value={selectedAgent.id} disabled={busy || running}
             className="max-w-44 truncate" onChange={event => setRecipient(event.target.value)}>
-            {agents?.map(agent => <option key={agent.id} value={agent.id}>{agent.name}{agent.model ? ` · ${agent.model}` : ''}</option>)}
+            {agents?.map(agent => <option key={agent.id} value={agent.id}>{agent.name} · {agent.model ?? chatProviderName(agent.provider)}</option>)}
           </Select>}
           {canAddAgent && <IconButton type="button" label={t('chat.agents')} disabled={busy || running} onClick={() => setAgentDialog(true)}><AgentIcon /></IconButton>}
           <label className="flex items-center gap-1.5 text-xs text-fgmuted">
@@ -227,14 +286,14 @@ function ChatBody({ chat, workspace, act, busy, error, onOpenWorker }: { chat: N
           <div className="ml-auto">
             {(running || chat.workers?.some(w => w.status === 'working' || w.status === 'waiting'))
               ? <Button type="button" size="sm" disabled={busy} onClick={() => void act({ type: 'stop', id: chat.id })}>{t('chat.stop')}</Button>
-              : <Button type="submit" size="sm" disabled={busy || !text.trim()}>{t('context.send')}</Button>}
+              : <Button type="submit" size="sm" disabled={busy || !text.trim() || messageTooLong}>{t('context.send')}</Button>}
           </div>
         </div>
       </form>
       <div className="mt-2 flex min-w-0 items-center gap-1.5 text-xs text-fgmuted" title={chat.cwd}>
         <BranchIcon className="shrink-0" />
         <span className="truncate">{workspace.name} · {workspace.branch ?? chat.cwd}</span>
-        {!selectedAgent && <span className="shrink-0">· {chat.model ?? 'Codex'}</span>}
+        {!selectedAgent && <span className="shrink-0">· {chat.model ?? chatProviderName(chat.provider)}</span>}
       </div>
     </div>
     {agentDialog && <AgentsDialog chat={chat} busy={busy} act={act} error={error} onClose={() => setAgentDialog(false)} />}
@@ -244,6 +303,7 @@ function ChatBody({ chat, workspace, act, busy, error, onOpenWorker }: { chat: N
 function AgentsDialog({ chat, busy, act, error, onClose }: { chat: NativeChat; busy: boolean; error: string; act: (action: ChatAction) => Promise<boolean>; onClose: () => void }): React.JSX.Element {
   const { t } = useI18n()
   const [name, setName] = useState('')
+  const [provider, setProvider] = useState<ChatProvider>('codex')
   const [model, setModel] = useState('')
   const formId = 'chat-add-agent'
   return <Modal title={t('chat.agents')} size="sm" onClose={onClose} dismissable={!busy} footer={
@@ -251,17 +311,26 @@ function AgentsDialog({ chat, busy, act, error, onClose }: { chat: NativeChat; b
   }>
     {error && <Notice>{error}</Notice>}
     <ul className="mb-4 space-y-1">
-      {(chat.agents ?? [{ id: chat.id, name: 'Codex', model: chat.model }]).filter(agent => !agent.removed).map(agent => <li key={agent.id}
+      {(chat.agents ?? [{ id: chat.id, name: chatProviderName(chat.provider), provider: chat.provider, model: chat.model }]).filter(agent => !agent.removed).map(agent => <li key={agent.id}
         className="flex items-center justify-between gap-2 rounded-md bg-bar px-3 py-2 text-sm">
-        <span className="min-w-0 truncate">{agent.name}{agent.model && <span className="text-fgmuted"> · {agent.model}</span>}</span>
+        <span className="min-w-0 truncate">{agent.name}<span className="text-fgmuted"> · {agent.model ?? chatProviderName(agent.provider)}</span></span>
         {agent.id !== chat.id && <IconButton label={t('chat.removeAgent', { agent: agent.name })} size="sm" disabled={busy}
           onClick={() => void act({ type: 'removeAgent', id: chat.id, agentId: agent.id })}><TrashIcon /></IconButton>}
       </li>)}
     </ul>
     <form id={formId} className="space-y-3" onSubmit={async event => {
       event.preventDefault()
-      if (await act({ type: 'addAgent', id: chat.id, name, model: model.trim() || undefined })) onClose()
+      if (await act({ type: 'addAgent', id: chat.id, name, provider, model: model.trim() || undefined })) onClose()
     }}>
+      <label className="block space-y-1 text-xs text-fgmuted"><span>{t('chat.provider')}</span>
+        <Select className="w-full" value={provider} disabled={busy} onChange={event => {
+          setProvider(event.target.value === 'claude' ? 'claude' : 'codex')
+          setModel('')
+        }}>
+          <option value="codex">Codex</option>
+          <option value="claude">Claude Code</option>
+        </Select>
+      </label>
       <label className="block space-y-1 text-xs text-fgmuted"><span>{t('chat.agentName')}</span>
         <Input className="w-full" required value={name} maxLength={40} disabled={busy} onChange={event => setName(event.target.value)} />
       </label>

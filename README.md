@@ -343,39 +343,39 @@ Missing authentication, a missing PR and network failures remain visible errors;
 they are never presented as passing checks. This feature does not push or mutate
 pull requests. GitLab merge requests are not supported by this panel.
 
-## Native Codex chat
+## Native chat
 
-Choose **Chat** in the workspace switcher and create a conversation. Superior
-starts the locally installed `codex app-server` with your existing CLI sign-in.
-It streams assistant text and tool cards, displays command/file approval requests
-and structured questions, and supports Stop, Plan mode and **Fork from here** on
-completed responses. Forking copies conversation history through that turn; it
-does not rewind files or create a new worktree. Conversations persist locally and
-resume on the next message after an app restart. Interrupted turns are never
-silently replayed. Drafts remain until the start request is acknowledged.
+Choose **Chat** in the workspace switcher and start a Codex or Claude Code
+conversation. Use a current CLI installation. Codex connects through its local
+app server. Claude Code runs through the Agent SDK with the local Claude
+executable and its available credentials. Both stream replies and tool activity,
+show approvals and questions, and support **Stop** and **Plan mode**.
+Conversations persist locally and resume on the next message after an app
+restart. A single-agent Codex chat also supports **Fork from here** on completed
+responses. Forking keeps the workspace checkout and copies conversation history.
 
-In a regular chat, open **Agents** next to the composer to add another Codex
-agent. Give the agent a name and optionally specify a Codex model ID. Choose the
-recipient before sending a message. Each agent has its own resumable Codex
-session in the same workspace. The chat shows all replies in order and passes
-recent messages to an agent when it takes over. One agent works at a time.
-Removing an agent keeps its messages in the thread. History forks are available
-in single-agent chats.
+Open **Agents** next to the composer to add Codex or Claude Code to a regular
+chat. Give the agent a name and optionally specify a model ID. Choose the
+recipient before sending a message. Each agent has its own resumable session in
+the same workspace. The chat shows replies in order and passes recent messages
+to an agent when it takes over. One agent works at a time. Removing an agent
+keeps its messages in the thread.
 
-Native chats use workspace-write sandboxing and user-directed on-request
-approvals. Unsupported permission/tool requests fail explicitly. At most eight
-chat connections run simultaneously; idle connections can be released and later
-resumed. The native adapter currently supports Codex; Claude and other presets
-continue to use the existing terminal experience. Native chat does not import
-existing terminal conversations. Requires a Codex CLI supporting the app-server
-thread/turn protocol; incompatible versions report their protocol error.
+Use **Attach to chat draft** on editor or terminal selections, diff comments,
+or a Design Mode capture. Choose the chat, then review or remove its attachments
+in the composer before sending. Design Mode includes the cropped screenshot as
+an image. Draft text and attachments are stored locally until the turn starts.
+
+Codex uses workspace-write sandboxing and user-directed on-request approvals.
+Claude Code uses its default approval mode or Plan mode. Superior disables
+external Claude MCP servers and user/project settings in these sessions.
+At most eight chat connections can run across the two providers.
 
 The mobile workspace **Chat** action opens the same conversations, with persistent
-drafts, agent selection, Plan mode, Stop, single-agent history forks and
-approval/question cards. Manage the agent list on desktop. Mobile shows
-bounded recent excerpts; full history remains on desktop. Approvals too large to
-display completely can only be answered on desktop. Mutations use durable request
-IDs so reconnecting checks their outcome without replaying the action.
+drafts, agent selection, Plan mode, Stop, single-agent Codex history forks and
+approval/question cards. Manage the agent list and collect context attachments
+on desktop. Mobile shows bounded recent excerpts. Mutations use durable request
+IDs so reconnecting checks the outcome without replaying the action.
 
 ## Coordinator and workers
 

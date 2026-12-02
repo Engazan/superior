@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { requestChatAttachments } from '../agentContext'
+import { designAttachmentImage } from '../chatDraftAttachments'
 import { browserUrl } from '@shared/browser'
 import { useI18n } from '../i18n'
 import { useOverlayCount } from '../overlayStack'
@@ -188,9 +190,25 @@ function DesignDialog({ selection, instruction, onInstruction, targets, onClose,
     } catch { setError(true) }
     finally { sendingRef.current = false; setSending(false) }
   }
+  const attach = async (): Promise<void> => {
+    if (sendingRef.current) return
+    sendingRef.current = true; setSending(true); setError(false)
+    try {
+      const image = await designAttachmentImage(selection.screenshot)
+      const text = [
+        `Page: ${selection.url}`, `Selector: ${selection.selector}`, `Visible text: ${selection.text}`,
+        `HTML:\n${selection.html}`, `Computed CSS:\n${selection.styles}`,
+        ...(instruction.trim() ? [`User notes: ${instruction.trim()}`] : []),
+      ].join('\n\n')
+      onClose()
+      requestChatAttachments([{ source: `Design Mode · ${selection.selector}`, text, image, workspaceId: selection.workspaceId }])
+    } catch { setError(true) }
+    finally { sendingRef.current = false; setSending(false) }
+  }
   return <Modal title={t('browser.designTitle')} description={t('browser.designDescription')} size="xl" onClose={onClose}
     dismissable={!sending} initialFocusRef={input} closeLabel={t('common.cancel')}
     footer={<><Button variant="ghost" disabled={sending} onClick={onClose}>{t('common.cancel')}</Button>
+      <Button variant="secondary" disabled={sending} onClick={() => void attach()}>{t('chat.attachDraft')}</Button>
       <Button loading={sending} disabled={!target || !instruction.trim()} onClick={() => void send()}>{t('review.send')}</Button></>}>
     <div className="grid gap-5 sm:grid-cols-2">
       <div className="min-w-0 space-y-2">

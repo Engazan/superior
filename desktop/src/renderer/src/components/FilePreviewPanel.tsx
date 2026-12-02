@@ -1,4 +1,4 @@
-import { requestAgentContext } from '../agentContext'
+import { requestAgentContext, requestChatAttachments } from '../agentContext'
 import { Menu } from './ui/Menu'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Extension } from '@codemirror/state'
@@ -359,6 +359,9 @@ export function FilePreviewPanel({
       <div className="min-h-0 flex-1">{renderBody()}</div>
       {selectionMenu && <Menu anchor={selectionMenu} onClose={() => setSelectionMenu(null)} items={[{
         id: 'send-context', label: t('context.send'), onSelect: () => requestAgentContext({ text: selectionMenu.text, source: file.path })
+      }, {
+        id: 'attach-context', label: t('chat.attachDraft'),
+        onSelect: () => requestChatAttachments([{ text: selectionMenu.text, source: file.path }])
       }]} />}
     </div>
   )

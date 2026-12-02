@@ -1,3 +1,4 @@
+import { CHAT_DRAFT_TARGET_EVENT } from './chatDraftAttachments'
 import { AgentContextHost } from './components/AgentContextDialog'
 import { browserUrl } from '@shared/browser'
 import { nextWorkspaceMode, WORKSPACE_MODES, type WorkspaceMode } from './codeWorkspace'
@@ -158,6 +159,12 @@ export default function App(): React.JSX.Element {
   const dashboard = useGitDashboard(dashboardFolder, integrations)
   const code = useCodeWorkspaces(ws.activeWorkspaceId)
   const { dispatch: dispatchCode, act: actCode } = code
+  const selectedChatIds = useRef<Record<string, string>>({})
+  const rememberSelectedChat = useCallback((workspaceId: string, chatId: string) => {
+    selectedChatIds.current[workspaceId] = chatId
+  }, [])
+  const selectedChat = useCallback((workspaceId: string) => selectedChatIds.current[workspaceId], [])
+  const [draftTarget, setDraftTarget] = useState<{ workspaceId: string; chatId: string } | null>(null)
   const [browserLink, setBrowserLink] = useState<{ workspaceId: string; url: string } | null>(null)
   const selectBrowserWorkspace = ws.selectWorkspace
   // Code and Browser can be turned off in settings to save memory (notably on
@@ -1015,7 +1022,9 @@ export default function App(): React.JSX.Element {
                     onOpenWorker={id => { dispatchCode(id, { type: 'mode', mode: 'chat' }); void ws.selectWorkspace(id) }} />
                 </Suspense>}
                 {workspaceMode === 'chat' && ws.activeWorkspace && <Suspense fallback={<DeferredPanel />}>
-                  <NativeChatWorkspace key={ws.activeWorkspace.id} workspace={ws.activeWorkspace} onOpenWorker={id => { dispatchCode(id, { type: 'mode', mode: 'chat' }); void ws.selectWorkspace(id) }} />
+                  <NativeChatWorkspace key={ws.activeWorkspace.id} workspace={ws.activeWorkspace}
+                    initialChatId={draftTarget?.workspaceId === ws.activeWorkspace.id ? draftTarget.chatId : undefined}
+                    onChatSelected={rememberSelectedChat} onOpenWorker={id => { dispatchCode(id, { type: 'mode', mode: 'chat' }); void ws.selectWorkspace(id) }} />
                 </Suspense>}
                 {browserEnabled && <Suspense fallback={<DeferredPanel />}>
                   <BrowserDeck browserLink={browserLink} workspaces={ws.workspaces} activeWorkspaceId={ws.activeWorkspaceId}
@@ -1215,7 +1224,15 @@ export default function App(): React.JSX.Element {
         </Suspense>
       )}
 
-      <AgentContextHost workspace={ws.activeWorkspace} workspaces={ws.workspaces} sessions={ws.sessions} />
+      <AgentContextHost workspace={ws.activeWorkspace} workspaces={ws.workspaces} sessions={ws.sessions}
+        selectedChat={selectedChat}
+        onOpenDraft={(workspaceId, chatId) => {
+          const target = { workspaceId, chatId }
+          setDraftTarget(target)
+          window.dispatchEvent(new CustomEvent(CHAT_DRAFT_TARGET_EVENT, { detail: target }))
+          dispatchCode(workspaceId, { type: 'mode', mode: 'chat' })
+          void ws.selectWorkspace(workspaceId)
+        }} />
       <AttentionBadgeSync />
       <TooltipLayer />
     </div>

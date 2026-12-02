@@ -1,3 +1,9 @@
+export type ChatProvider = 'codex' | 'claude'
+
+export function chatProviderName(provider?: ChatProvider): string {
+  return provider === 'claude' ? 'Claude Code' : 'Codex'
+}
+
 export interface ChatItem {
   id: string
   turnId: string
@@ -10,6 +16,7 @@ export interface ChatItem {
 export interface ChatAgent {
   id: string
   name: string
+  provider?: ChatProvider
   model?: string
   plan?: boolean
   removed?: boolean
@@ -39,6 +46,7 @@ export interface NativeChat {
 
   id: string
   workspaceId: string
+  provider?: ChatProvider
   cwd: string
   title: string
   threadId?: string
@@ -54,9 +62,9 @@ export interface NativeChat {
   createdAt: number
 }
 export type ChatAction =
-  | { type: 'create'; workspaceId: string; coordinator?: boolean }
-  | { type: 'send'; id: string; text: string; plan: boolean; agentId?: string }
-  | { type: 'addAgent'; id: string; name: string; model?: string }
+  | { type: 'create'; workspaceId: string; coordinator?: boolean; provider?: ChatProvider }
+  | { type: 'send'; id: string; text: string; plan: boolean; agentId?: string; images?: string[] }
+  | { type: 'addAgent'; id: string; name: string; model?: string; provider?: ChatProvider }
   | { type: 'removeAgent'; id: string; agentId: string }
   | { type: 'stop'; id: string }
   | { type: 'message'; id: string; to: string; text: string }
@@ -69,7 +77,7 @@ export type ChatAction =
 export function chatItem(raw: Record<string, unknown>, turnId: string, complete: boolean): ChatItem {
   const type = String(raw.type)
   const content = Array.isArray(raw.content) ? raw.content as { text?: string }[] : []
-  const text = type === 'userMessage' ? content.map(c => c.text ?? '').join('\n')
+  const text = type === 'userMessage' ? content.flatMap(c => typeof c.text === 'string' ? [c.text] : []).join('\n')
     : type === 'agentMessage' || type === 'plan' ? String(raw.text ?? '')
     : type === 'commandExecution' ? `${raw.command ?? ''}\n${raw.aggregatedOutput ?? ''}`
     : type === 'fileChange' ? JSON.stringify(raw.changes ?? [], null, 2)

@@ -1,4 +1,4 @@
-import type { ChatAction } from './native-chat'
+import type { ChatAction, ChatProvider } from './native-chat'
 export interface MobileRelayStatus {
   enabled: boolean
   connected: boolean
@@ -114,6 +114,7 @@ export interface MobileCapabilities {
   desktopVersion: string
   hostName: string
   actions: string[]
+  chatProviders?: ChatProvider[]
 }
 export interface MobileOperation {
   requestId: string

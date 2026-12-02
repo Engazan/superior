@@ -12,7 +12,7 @@ export default defineConfig({
     },
     build: {
       // Ship electron-updater inside out/main alongside the main process.
-      externalizeDeps: { exclude: ['electron-updater'] },
+      externalizeDeps: { exclude: ['electron-updater', '@anthropic-ai/claude-agent-sdk'] },
       rolldownOptions: {
         // The daemon ships as a second Node entry → out/main/daemon.js.
         input: {

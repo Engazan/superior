@@ -4,10 +4,20 @@ export interface AgentContext {
   workspaceId?: string
   firstLine?: number
   lastLine?: number
+  image?: string
+}
+export interface AgentContextRequest {
+  contexts: AgentContext[]
+  attachOnly?: boolean
 }
 export const AGENT_CONTEXT_EVENT = 'superior:agent-context'
 export function requestAgentContext(context: AgentContext): void {
-  if (context.text.trim()) window.dispatchEvent(new CustomEvent(AGENT_CONTEXT_EVENT, { detail: context }))
+  if (context.text.trim()) window.dispatchEvent(new CustomEvent(AGENT_CONTEXT_EVENT, { detail: { contexts: [context] } satisfies AgentContextRequest }))
+}
+export function requestChatAttachments(contexts: AgentContext[]): void {
+  if (contexts.length) window.dispatchEvent(new CustomEvent(AGENT_CONTEXT_EVENT, {
+    detail: { contexts, attachOnly: true } satisfies AgentContextRequest,
+  }))
 }
 export function contextPrompt(context: AgentContext, instruction: string): string {
   const location = context.firstLine ? `:${context.firstLine}-${context.lastLine ?? context.firstLine}` : ''

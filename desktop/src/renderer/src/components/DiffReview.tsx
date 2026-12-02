@@ -3,6 +3,7 @@ import { buildReviewPrompt, MAX_REVIEW_TEXT, type ReviewAnchor, type ReviewNote 
 import { useI18n } from '../i18n'
 import { Button, Field, Modal, Notice, Select, Textarea, useToast } from './ui'
 import type { AgentSession } from '../types'
+import { requestChatAttachments } from '../agentContext'
 import { noteActivityInput } from '../activityStore'
 
 export function ReviewCommentEditor({ anchor, note, onSave, onClose }: {
@@ -44,7 +45,12 @@ export function DiffReview({ notes, onEdit, onRemove, targets, workspaceId, fold
   return <section className="shrink-0 border-b border-edge p-2" aria-label={t('review.title')}>
     <div className="mb-2 flex items-center justify-between gap-2">
       <span className="text-xs font-medium text-fg">{t('review.count', { count: notes.length })}</span>
-      <Button size="sm" onClick={() => setSendingOpen(true)}>{t('review.send')}</Button>
+      <div className="flex flex-wrap justify-end gap-1">
+        <Button size="sm" variant="secondary" onClick={() => requestChatAttachments([{
+          source: t('review.title'), text: buildReviewPrompt(folderPath, notes), workspaceId,
+        }])}>{t('chat.attachDraft')}</Button>
+        <Button size="sm" onClick={() => setSendingOpen(true)}>{t('review.send')}</Button>
+      </div>
     </div>
     <p className="mb-2 text-[11px] text-fgmuted">{t('review.snapshot')}</p>
     {storageFailed && <Notice tone="warn" className="mb-2">{t('review.storageFailed')}</Notice>}

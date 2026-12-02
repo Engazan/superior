@@ -1,4 +1,4 @@
-import { requestAgentContext } from '../agentContext'
+import { requestAgentContext, requestChatAttachments } from '../agentContext'
 import { Menu } from './ui/Menu'
 import { useI18n } from '../i18n'
 import { useEffect, useRef, useState } from 'react'
@@ -246,6 +246,8 @@ export function CodeFilePreview({
       firstLine: view.state.doc.lineAt(from).number, lastLine: view.state.doc.lineAt(Math.max(from, to - 1)).number })
   }}><div ref={hostRef} className="h-full overflow-hidden" />
     {menu && sourcePath && <Menu anchor={menu} onClose={() => setMenu(null)} items={[{ id: 'send-context', label: t('context.send'),
-      onSelect: () => requestAgentContext({ ...menu, source: sourcePath }) }]} />}
+      onSelect: () => requestAgentContext({ ...menu, source: sourcePath }) }, {
+      id: 'attach-context', label: t('chat.attachDraft'), onSelect: () => requestChatAttachments([{ ...menu, source: sourcePath }])
+    }]} />}
   </div>
 }
