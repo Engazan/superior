@@ -5,6 +5,26 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.41.0] - 2026-12-02
+
+### Added
+
+- **Shared chat threads.** Add named Codex and Claude Code agents to one
+  conversation. Choose a recipient for each message. Each agent keeps its own
+  session and receives recent context when it takes over.
+- **Native Claude Code chat.** Start a Claude Code conversation with the local
+  CLI. Stream replies, handle approvals and questions, use Plan mode, stop a
+  turn, and resume the session. The mobile app can open these chats and select
+  agents in shared threads.
+- **Chat draft attachments.** Collect editor selections, terminal output, diff
+  comments, and Design Mode captures in a draft. Preview or remove attachments
+  before sending. Design Mode sends the cropped screenshot as an image.
+
+### Changed
+
+- **Desktop chat layout.** Browse threads in a sidebar and see the sender or
+  recipient on each message. Press Enter to send or Shift+Enter for a new line.
+
 ## [0.40.1] - 2026-11-27
 
 ### Fixed
