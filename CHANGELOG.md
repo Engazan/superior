@@ -5,6 +5,22 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.43.0] - 2026-12-04
+
+### Added
+
+- **Persistent terminals.** Superior reconnects to running terminals when you
+  reopen the app. It restores the pane layout, focus, and recent output.
+- **OpenTelemetry status.** Terminal headers show when OpenTelemetry is
+  configured. The check includes supported managed settings for Claude Code and Codex.
+- **Uncommitted file counts.** The top bar shows added and changed files under
+  `+` and deleted files under `−` next to the Git sync button.
+
+### Changed
+
+- **Usage footer.** The time until a limit resets appears without the circular
+  arrow.
+
 ## [0.42.0] - 2026-12-04
 
 ### Changed
