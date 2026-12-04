@@ -1,7 +1,7 @@
 //! Custom top bar: sidebar toggle, git branch + sync, and "+" for a new terminal.
 //! On macOS it replaces the native title bar; the traffic lights sit on top of it.
 
-use super::{AppMode, MainView, Superior};
+use super::{file_explorer::FileDrag, AppMode, MainView, Superior};
 use crate::icons::{forge_mark, icon};
 use crate::theme;
 use gpui::{div, prelude::*, px, AnyElement, Context, MouseButton, Pixels, WindowControlArea};
@@ -105,6 +105,13 @@ impl Superior {
                 .when(active, |el| el.bg(theme::panel()).shadow_sm())
                 .when(!active, |el| el.hover(|s| s.bg(theme::edge())))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .when(panel == AppMode::Agents && self.mode == AppMode::Files, |el| {
+                    el.on_drag_move(cx.listener(|this, event: &gpui::DragMoveEvent<FileDrag>, window, cx| {
+                        if event.bounds.contains(&event.event.position) {
+                            this.set_mode(AppMode::Agents, window, cx);
+                        }
+                    }))
+                })
                 .tooltip(super::widgets::Tooltip::text(label))
                 .on_click(cx.listener(move |this, _, window, cx| this.set_mode(panel, window, cx)))
                 .child(glyph))

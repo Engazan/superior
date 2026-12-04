@@ -80,6 +80,10 @@ struct NameEditor {
 }
 
 impl FileExplorer {
+    pub(super) fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub(super) fn is_busy(&self) -> bool {
         self.operation.is_some()
     }
@@ -289,7 +293,7 @@ impl Superior {
                 tree.operation = None;
                 match result {
                     Ok(path) => {
-                        if tree.editor.take().is_some() {
+                        if tree.editor.take().is_some() && this.mode == super::AppMode::Files {
                             window.focus(&tree.focus);
                         }
                         if let Some(source) = previous.as_ref().filter(|before| **before != path) {
@@ -305,9 +309,11 @@ impl Superior {
                             tree.expanded.insert(parent.to_owned());
                         }
                         tree.selected = Some(path.clone());
-                        this.refresh_files(cx);
-                        if open_new_file && this.mode == super::AppMode::Files {
-                            this.open_in_file_editor(path, window, cx);
+                        if this.mode == super::AppMode::Files {
+                            this.refresh_files(cx);
+                            if open_new_file {
+                                this.open_in_file_editor(path, window, cx);
+                            }
                         }
                     }
                     Err(error) => tree.error = Some(error.to_string()),
@@ -681,9 +687,7 @@ impl Superior {
                     }
                     if directory && event.click_count() == 1 {
                         this.toggle_file_folder(path.clone(), cx);
-                    } else if !directory
-                        && (this.mode == super::AppMode::Files || event.click_count() == 2)
-                    {
+                    } else if !directory {
                         this.open_in_file_editor(path.clone(), window, cx);
                     }
                     cx.notify();
@@ -731,6 +735,9 @@ impl Superior {
     }
 
     pub(super) fn render_file_overlays(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        if self.mode != super::AppMode::Files || self.view == super::MainView::Settings {
+            return None;
+        }
         let tree = self.file_explorer.as_ref()?;
         if let Some(editor) = &tree.editor {
             let panel = div()

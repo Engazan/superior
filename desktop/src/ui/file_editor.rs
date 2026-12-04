@@ -54,6 +54,16 @@ impl Document {
 }
 
 impl FileEditor {
+    pub(super) fn can_close_checkout(&self, root: &Path, cx: &gpui::App) -> bool {
+        self.documents.get(root).is_none_or(|doc| {
+            !doc.dirty(cx) && (doc.content.is_none() || doc.task.is_none())
+        })
+    }
+
+    pub(super) fn close_checkout(&mut self, root: &Path) {
+        self.documents.remove(root);
+    }
+
     pub(super) fn has_unsaved(&self, cx: &gpui::App) -> bool {
         self.documents.values().any(|doc| doc.dirty(cx))
     }
@@ -129,6 +139,9 @@ impl Superior {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.available_mode(AppMode::Files) != AppMode::Files {
+            return;
+        }
         if self.mode != AppMode::Files {
             self.set_mode(AppMode::Files, window, cx);
         }

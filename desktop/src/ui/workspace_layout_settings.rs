@@ -101,15 +101,9 @@ fn preview(layout: &WorkspaceLayout) -> AnyElement {
             .child(panel.label())
     });
     let column = |side: PanelPosition| {
-        let items: Vec<AnyElement> = [
-            (layout.file_explorer(), "folder", "Files"),
-            (layout.waiting_agents(), "bell", "Waiting"),
-        ]
-        .into_iter()
-        .filter(|(position, _, _)| *position == side)
-        .map(|(_, name, label)| preview_side(name, label))
-        .collect();
-        (!items.is_empty()).then(|| div().flex().flex_col().flex_none().gap_1().w(px(96.0)).p_1().children(items))
+        (layout.waiting_agents() == side).then(|| {
+            div().flex().flex_col().flex_none().w(px(96.0)).p_1().child(preview_side("bell", "Waiting"))
+        })
     };
     let main = div()
         .flex()
@@ -240,12 +234,9 @@ impl Superior {
             return;
         }
         let Some(layout) = self.state.active().map(|ws| ws.layout.clone()) else { return };
-        for ws in &mut self.state.workspaces {
-            ws.layout = layout.clone();
+        if self.apply_workspace_layout(None, layout, cx) {
+            self.layout_feedback = Some(Ok("Layout applied to all workspaces."));
         }
-        self.edit_workspace_layout(|_| {}, cx);
-        self.resolve_forge_projects(cx);
-        self.layout_feedback = Some(Ok("Layout applied to all workspaces."));
     }
 
     pub(super) fn render_workspace_layout_settings(&self, cx: &Context<Self>) -> Vec<AnyElement> {
@@ -257,35 +248,30 @@ impl Superior {
         let mut panels: Vec<AnyElement> = order.iter().enumerate().map(|(ix, panel)| self.render_panel_row(*panel, Some(ix + 1), cx)).collect();
         panels.extend(AppMode::ALL.into_iter().filter(|p| !layout.is_enabled(*p)).map(|p| self.render_panel_row(p, None, cx)));
 
-        let positions = |id: &'static str, current: PanelPosition, set: fn(&mut WorkspaceLayout, PanelPosition)| {
-            segs(PanelPosition::ALL.into_iter().map(|position| {
-                seg((id, position as usize), position.label(), current == position)
-                    .on_click(cx.listener(move |this, _, _, cx| this.edit_workspace_layout(|layout| set(layout, position), cx)))
-            }))
-        };
-        let side = |name: &'static str, label: &str, text: &str, control| {
-            let on = name == "folder" && layout.file_explorer() != PanelPosition::Disabled
-                || name == "bell" && layout.waiting_agents() != PanelPosition::Disabled;
-            div()
+        let waiting = layout.waiting_agents();
+        let positions = segs(PanelPosition::ALL.into_iter().map(|position| {
+            seg(("waiting-position", position as usize), position.label(), waiting == position)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.edit_workspace_layout(|layout| layout.set_waiting_agents(position), cx);
+                }))
+        }));
+        let waiting_row = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_4()
+            .py_2p5()
+            .child(icon_box("bell", waiting != PanelPosition::Disabled))
+            .child(div()
                 .flex()
-                .items_center()
-                .gap_3()
-                .px_4()
-                .py_2p5()
-                .child(icon_box(name, on))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_0p5()
-                        .child(div().font_weight(FontWeight::MEDIUM).child(label.to_string()))
-                        .child(div().text_xs().text_color(theme::fg_muted()).child(text.to_string())),
-                )
-                .child(control)
-                .into_any_element()
-        };
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .child(div().font_weight(FontWeight::MEDIUM).child("Waiting agents"))
+                .child(div().text_xs().text_color(theme::fg_muted()).child("Agents in this profile that wait for your input.")))
+            .child(positions)
+            .into_any_element();
 
         let copy = outlined("copy-workspace-layout", "Copy").on_click(cx.listener(|this, _, _, cx| {
             this.layout_feedback = this.state.active().map(|ws| {
@@ -303,8 +289,9 @@ impl Superior {
                 .and_then(|text| WorkspaceLayout::import(&text));
             match result {
                 Ok(layout) => {
-                    this.edit_workspace_layout(|current| *current = layout, cx);
-                    this.layout_feedback = Some(Ok("Layout applied."));
+                    if this.edit_workspace_layout(|current| *current = layout, cx) {
+                        this.layout_feedback = Some(Ok("Layout applied."));
+                    }
                 }
                 Err(error) => this.layout_feedback = Some(Err(error)),
             }
@@ -318,8 +305,7 @@ impl Superior {
         let reset = outlined("reset-workspace-layout", "Reset")
             .when(is_default, |el| el.opacity(0.5))
             .on_click(cx.listener(move |this, _, _, cx| {
-                if !is_default {
-                    this.edit_workspace_layout(|layout| *layout = WorkspaceLayout::default(), cx);
+                if !is_default && this.edit_workspace_layout(|layout| *layout = WorkspaceLayout::default(), cx) {
                     this.layout_feedback = Some(Ok("Default layout restored."));
                 }
             }));
@@ -362,14 +348,7 @@ impl Superior {
                 .child(preview(layout))
                 .into_any_element(),
             group("Top bar panels", Some("Drag a panel to change its place in the top bar."), panels),
-            group(
-                "Side panels",
-                Some("Shown next to the main area. A narrow window puts both on one side."),
-                vec![
-                    side("folder", "File Explorer", "Files of the active workspace or worktree.", positions("files-position", layout.file_explorer(), WorkspaceLayout::set_file_explorer)),
-                    side("bell", "Waiting agents", "Agents in all workspaces that wait for your input.", positions("waiting-position", layout.waiting_agents(), WorkspaceLayout::set_waiting_agents)),
-                ],
-            ),
+            group("Side panel", None, vec![waiting_row]),
             group("Share or reset", None, share),
         ]
     }
