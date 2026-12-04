@@ -2,7 +2,8 @@
 //! is checked against the server, then kept in the keychain.
 
 use super::text_field::TextField;
-use super::widgets::{button, outlined, section_title};
+use super::settings_kit::{block, group};
+use super::widgets::{button, outlined};
 use super::Superior;
 use crate::forge::{self, secrets, Forge, Integration};
 use crate::icons::forge_logo;
@@ -262,9 +263,8 @@ impl Superior {
                 .flex()
                 .items_center()
                 .gap_3()
-                .py_2()
-                .border_b_1()
-                .border_color(theme::edge())
+                .px_4()
+                .py_2p5()
                 .child(forge_logo(i.forge, 24.0))
                 .child(
                     div()
@@ -280,26 +280,25 @@ impl Superior {
                         ))),
                 )
                 .child(button(("int-remove", ix), "Remove").on_click(cx.listener(move |this, _, _, cx| this.remove_integration(&id, cx))))
+                .into_any_element()
         });
-        let empty = self.state.integrations.is_empty();
-        let list = div()
-            .flex()
-            .flex_col()
-            .child(section_title("Connected"))
-            .child(div().py_2().text_xs().text_color(theme::fg_muted()).child(
-                "Connect a forge to clone its repositories when you add a project, and to see issues and pull or merge requests in the dashboard.",
-            ))
-            .when(empty, |el| el.child(div().py_2().text_color(theme::fg_muted()).child("No integrations yet.")))
-            .children(rows)
-            .when(self.integration_form.is_none(), |el| {
-                el.child(
-                    div().pt_3().flex().child(
-                        outlined("int-add", "+ Add integration…")
-                            .on_click(cx.listener(|this, _, window, cx| this.open_integration_form(window, cx))),
-                    ),
-                )
-            });
-        let mut out = vec![list.into_any_element()];
+        let mut items: Vec<AnyElement> = rows.collect();
+        if items.is_empty() {
+            items.push(block(div().text_color(theme::fg_muted()).child("No integrations yet.")));
+        }
+        if self.integration_form.is_none() {
+            items.push(block(
+                div().flex().child(
+                    outlined("int-add", "+ Add integration…").on_click(cx.listener(|this, _, window, cx| this.open_integration_form(window, cx))),
+                ),
+            ));
+        }
+        let list = group(
+            "Connected",
+            Some("Clone repositories when you add a project, and see issues and pull or merge requests in the dashboard."),
+            items,
+        );
+        let mut out = vec![list];
         out.extend(self.render_integration_form(window, cx));
         out
     }

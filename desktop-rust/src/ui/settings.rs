@@ -1,125 +1,51 @@
 //! Settings page (whole window): a section menu on the left; general,
 //! terminal, agents and integrations on the right.
 
-use super::widgets::{outlined, section_title, toggle};
+use super::settings_kit::{group, seg, segs, setting};
+use super::widgets::outlined;
 use super::Superior;
-use crate::agents::default_shell;
-use crate::state::{Appearance, FONT_CHOICES, REFRESH_CHOICES};
+use crate::state::{Appearance, REFRESH_CHOICES};
 use crate::theme;
-use gpui::{div, prelude::*, px, AnyElement, Context, Div, IntoElement, Window};
-
-pub(super) fn row(label: &str, hint: &str, control: impl IntoElement) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_4()
-        .py_2()
-        .border_b_1()
-        .border_color(theme::edge())
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .min_w_0()
-                .child(label.to_string())
-                .child(div().text_xs().text_color(theme::fg_muted()).child(hint.to_string())),
-        )
-        .child(div().flex().flex_none().items_center().gap_1().child(control))
-}
-
-fn next<T: PartialEq + Copy>(choices: &[T], current: T) -> T {
-    let ix = choices.iter().position(|c| *c == current).map_or(0, |i| (i + 1) % choices.len());
-    choices[ix]
-}
+use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, Window};
 
 impl Superior {
-    pub(super) fn render_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_general_settings(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let s = self.state.settings.clone();
-
-        let modes = Appearance::ALL.into_iter().map(|mode| {
-            let active = s.appearance == mode;
-            div()
-                .id(mode.label())
-                .px_3()
-                .py(px(3.0))
-                .rounded_md()
-                .text_xs()
-                .cursor_pointer()
-                .when(active, |el| el.bg(theme::panel()).text_color(theme::fg()).shadow_sm())
-                .when(!active, |el| el.text_color(theme::fg_muted()).hover(|s| s.text_color(theme::fg())))
+        let modes = segs(Appearance::ALL.into_iter().map(|mode| {
+            seg(mode.label(), mode.label(), s.appearance == mode)
                 .on_click(cx.listener(move |this, _, window, cx| this.set_appearance(mode, window, cx)))
-                .child(mode.label())
-        });
-        let appearance = div().flex().flex_col().child(section_title("Appearance")).child(row(
-            "Theme",
-            "System follows the macOS / Windows light or dark mode.",
-            div().flex().gap_0p5().p_0p5().rounded_md().bg(theme::hover()).children(modes),
-        ));
+        }));
+        let intervals = segs(REFRESH_CHOICES.iter().enumerate().map(|(ix, m)| {
+            let m = *m;
+            seg(("interval", ix), format!("{m} min"), s.usage_refresh_minutes == m).on_click(cx.listener(move |this, _, _, cx| {
+                this.state.settings.usage_refresh_minutes = m;
+                this.save();
+                cx.notify();
+            }))
+        }));
+        vec![
+            group("Appearance", None, vec![setting("Theme", "System follows the light or dark mode of the OS.", modes)]),
+            group(
+                "Account usage",
+                Some("Read with the agents' own sign-in. Tokens stay on this machine, except for the provider's request."),
+                vec![
+                    setting("Refresh interval", "Errors and rate limits wait longer each time.", intervals),
+                    setting(
+                        "Refresh now",
+                        "Each account at most once a minute.",
+                        outlined("refresh-now", if self.usage_loading { "Refreshing…" } else { "Refresh" })
+                            .on_click(cx.listener(|this, _, _, cx| this.refresh_usage(crate::usage_cache::Refresh::Manual, cx))),
+                    ),
+                ],
+            ),
+        ]
+    }
 
-        let terminal = div()
-            .flex()
-            .flex_col()
-            .child(section_title("Terminal"))
-            .child(row(
-                "Font size",
-                "Also Cmd/Ctrl + and Cmd/Ctrl −.",
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(outlined("font-smaller", "−").on_click(cx.listener(|this, _, _, cx| this.change_font_size(-1.0, cx))))
-                    .child(div().w(px(36.0)).flex().justify_center().child(format!("{}", s.font_size)))
-                    .child(outlined("font-larger", "+").on_click(cx.listener(|this, _, _, cx| this.change_font_size(1.0, cx)))),
-            ))
-            .child(row(
-                "Font family",
-                "Click to switch. The font must be installed.",
-                outlined("font-family", s.font_family.clone()).on_click(cx.listener(|this, _, _, cx| {
-                    let current = this.state.settings.font_family.clone();
-                    let ix = FONT_CHOICES.iter().position(|f| *f == current).map_or(0, |i| (i + 1) % FONT_CHOICES.len());
-                    this.state.settings.font_family = FONT_CHOICES[ix].to_string();
-                    this.apply_settings(cx);
-                })),
-            ))
-            .child(row(
-                "Shell",
-                "From $SHELL. New terminals start a login shell.",
-                div().text_color(theme::fg_dim()).child(default_shell(&s)),
-            ))
-            .child(row(
-                "Option key as Meta",
-                "macOS: Option+key sends ESC+key (word jumps in shells).",
-                toggle("option-meta", s.option_as_meta).on_click(cx.listener(|this, _, _, cx| {
-                    this.state.settings.option_as_meta ^= true;
-                    this.apply_settings(cx);
-                })),
-            ));
-
-        let usage = div()
-            .flex()
-            .flex_col()
-            .child(section_title("Usage"))
-            .child(row(
-                "Refresh interval",
-                "How often the footer reads account limits.",
-                outlined("refresh-interval", format!("{} min", s.usage_refresh_minutes)).on_click(cx.listener(|this, _, _, cx| {
-                    this.state.settings.usage_refresh_minutes = next(REFRESH_CHOICES, this.state.settings.usage_refresh_minutes);
-                    this.save();
-                    cx.notify();
-                })),
-            ))
-            .child(row(
-                "Refresh now",
-                "Reads OAuth tokens locally. Tokens never leave this machine except to the provider.",
-                outlined("refresh-now", if self.usage_loading { "Refreshing…" } else { "Refresh" })
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh_usage(crate::usage_cache::Refresh::Manual, cx))),
-            ));
-
+    pub(super) fn render_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let section = self.settings_section;
         let content: Vec<AnyElement> = match section {
-            SettingsSection::General => vec![appearance.into_any_element(), usage.into_any_element()],
-            SettingsSection::Terminal => vec![terminal.into_any_element()],
+            SettingsSection::General => self.render_general_settings(cx),
+            SettingsSection::Terminal => self.render_terminal_settings(cx),
             SettingsSection::Agents => self.render_agent_settings(cx),
             SettingsSection::Integrations => self.render_integration_settings(window, cx),
         };
@@ -127,17 +53,28 @@ impl Superior {
             let active = item == section;
             div()
                 .id(item.label())
+                .flex()
+                .items_center()
+                .gap_2p5()
                 .px_3()
-                .py_1p5()
+                .py_2()
                 .rounded_md()
                 .cursor_pointer()
-                .when(active, |el| el.bg(theme::hover()).text_color(theme::fg()).font_weight(gpui::FontWeight::SEMIBOLD))
-                .when(!active, |el| el.text_color(theme::fg_dim()).hover(|s| s.bg(theme::hover())))
+                .when(active, |el| el.bg(theme::accent_bg()))
+                .when(!active, |el| el.hover(|s| s.bg(theme::hover())))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings_section = item;
                     cx.notify();
                 }))
-                .child(item.label())
+                .child(div().w(px(18.0)).flex().justify_center().text_color(if active { theme::accent() } else { theme::fg_muted() }).child(item.glyph()))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
+                        .child(div().font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(item.label()))
+                        .child(div().truncate().text_xs().text_color(theme::fg_muted()).child(item.note())),
+                )
         });
         div()
             .flex()
@@ -147,14 +84,14 @@ impl Superior {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_0p5()
-                    .w(px(220.0))
+                    .gap_1()
+                    .w(px(240.0))
                     .flex_none()
                     .p_3()
                     .bg(theme::panel())
                     .border_r_1()
                     .border_color(theme::edge())
-                    .child(div().px_3().pt_1().pb_3().text_lg().child("Settings"))
+                    .child(div().px_3().pt_1().pb_3().text_lg().font_weight(FontWeight::SEMIBOLD).child("Settings"))
                     .children(nav),
             )
             .child(
@@ -162,15 +99,25 @@ impl Superior {
                     .id("settings")
                     .flex_1()
                     .overflow_y_scroll()
-                    .bg(theme::c(theme::term_bg()))
+                    .bg(theme::bar())
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .gap_6()
-                            .max_w(px(780.0))
-                            .p_6()
-                            .child(div().text_xl().child(section.label()))
+                            .w_full()
+                            .max_w(px(760.0))
+                            .mx_auto()
+                            .px_8()
+                            .py_8()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).child(section.label()))
+                                    .child(div().text_color(theme::fg_muted()).child(section.note())),
+                            )
                             .children(content),
                     ),
             )
@@ -197,6 +144,24 @@ impl SettingsSection {
             SettingsSection::Terminal => "Terminal",
             SettingsSection::Agents => "Agents",
             SettingsSection::Integrations => "Integrations",
+        }
+    }
+
+    pub fn glyph(self) -> &'static str {
+        match self {
+            SettingsSection::General => "◐",
+            SettingsSection::Terminal => "›_",
+            SettingsSection::Agents => "✳",
+            SettingsSection::Integrations => "⇄",
+        }
+    }
+
+    pub fn note(self) -> &'static str {
+        match self {
+            SettingsSection::General => "Theme and account usage",
+            SettingsSection::Terminal => "Font, cursor, shell",
+            SettingsSection::Agents => "Launch, accounts",
+            SettingsSection::Integrations => "GitHub, GitLab, Gitea",
         }
     }
 }

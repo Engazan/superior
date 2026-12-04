@@ -109,7 +109,7 @@ impl Superior {
             .get(target)
             .and_then(|p| p.session(id))
             .is_some_and(|s| s.provider.is_some() && s.term.read(cx).activity() == crate::terminal::Activity::Working);
-        if working && self.confirm_close != Some(id) {
+        if working && self.state.settings.confirm_close_working && self.confirm_close != Some(id) {
             self.confirm_close = Some(id);
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(std::time::Duration::from_secs(4)).await;

@@ -24,26 +24,22 @@ pub fn outlined(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Sta
     button(id, label).border_1().border_color(theme::edge())
 }
 
-/// A filled pill for "on"/"off" switches.
+/// A switch: a rounded track with a knob, accent colored when on.
 pub fn toggle(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
-    let (bg, fg, label) = if on {
-        (theme::status_bg(), theme::status(), "On")
-    } else {
-        (theme::hover(), theme::fg_muted(), "Off")
-    };
     div()
         .id(id)
-        .px_2()
-        .py(px(2.0))
-        .min_w(px(42.0))
         .flex()
-        .justify_center()
-        .rounded_md()
-        .text_xs()
-        .bg(bg)
-        .text_color(fg)
+        .flex_none()
+        .items_center()
+        .when(on, |el| el.justify_end())
+        .w(px(34.0))
+        .h(px(20.0))
+        .p(px(2.0))
+        .rounded_full()
+        .bg(if on { theme::accent() } else { theme::edge() })
         .cursor_pointer()
-        .child(label)
+        .hover(|s| s.opacity(0.9))
+        .child(div().size(px(16.0)).rounded_full().bg(gpui::white()).shadow_sm())
 }
 
 /// A small colored pill, e.g. a usage percentage.

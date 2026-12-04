@@ -108,6 +108,39 @@ pub struct Settings {
     pub git_list_width: f32,
     /// Git view: width of the commit files list in History.
     pub git_files_width: f32,
+    /// Terminal line height as a multiple of the font size.
+    pub line_height: f32,
+    pub cursor: CursorChoice,
+    /// Lines of history kept above the screen.
+    pub scrollback: usize,
+    /// Copy a mouse selection to the clipboard right away.
+    pub copy_on_select: bool,
+    /// Space between the pane edge and the text, in pixels.
+    pub terminal_padding: f32,
+    /// Closing a working agent needs a second click.
+    pub confirm_close_working: bool,
+}
+
+/// Default terminal cursor; programs may still change it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CursorChoice {
+    #[default]
+    Block,
+    Bar,
+    Underline,
+}
+
+impl CursorChoice {
+    pub const ALL: [CursorChoice; 3] = [CursorChoice::Block, CursorChoice::Bar, CursorChoice::Underline];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CursorChoice::Block => "Block",
+            CursorChoice::Bar => "Bar",
+            CursorChoice::Underline => "Underline",
+        }
+    }
 }
 
 impl Default for Settings {
@@ -124,12 +157,21 @@ impl Default for Settings {
             diff_split: true,
             git_list_width: 340.0,
             git_files_width: 300.0,
+            line_height: 1.3,
+            cursor: CursorChoice::Block,
+            scrollback: 10_000,
+            copy_on_select: false,
+            terminal_padding: 8.0,
+            confirm_close_working: true,
         }
     }
 }
 
 pub const FONT_CHOICES: &[&str] = &["Menlo", "SF Mono", "JetBrains Mono", "Fira Code", "Consolas", "DejaVu Sans Mono"];
 pub const REFRESH_CHOICES: &[u64] = &[1, 5, 15, 30];
+pub const LINE_HEIGHT_CHOICES: &[f32] = &[1.0, 1.15, 1.3, 1.5, 1.7];
+pub const SCROLLBACK_CHOICES: &[usize] = &[1_000, 5_000, 10_000, 50_000, 100_000];
+pub const PADDING_CHOICES: &[f32] = &[0.0, 4.0, 8.0, 12.0, 16.0];
 
 fn default_font() -> &'static str {
     if cfg!(target_os = "macos") {

@@ -15,6 +15,8 @@ mod profile_menu;
 mod sessions;
 mod settings;
 mod settings_agents;
+mod settings_kit;
+mod settings_terminal;
 mod settings_integrations;
 mod sidebar;
 mod text_field;
@@ -228,7 +230,20 @@ impl Superior {
 
     fn style(&self) -> TerminalStyle {
         let s = &self.state.settings;
-        TerminalStyle { font_family: s.font_family.clone().into(), font_size: s.font_size, option_as_meta: s.option_as_meta }
+        TerminalStyle {
+            font_family: s.font_family.clone().into(),
+            font_size: s.font_size,
+            option_as_meta: s.option_as_meta,
+            line_height: s.line_height,
+            cursor: match s.cursor {
+                crate::state::CursorChoice::Block => alacritty_terminal::vte::ansi::CursorShape::Block,
+                crate::state::CursorChoice::Bar => alacritty_terminal::vte::ansi::CursorShape::Beam,
+                crate::state::CursorChoice::Underline => alacritty_terminal::vte::ansi::CursorShape::Underline,
+            },
+            scrollback: s.scrollback,
+            copy_on_select: s.copy_on_select,
+            padding: s.terminal_padding,
+        }
     }
 
     /// Push changed font/keyboard settings to every open terminal.
@@ -237,7 +252,7 @@ impl Superior {
         for panes in self.panes.values() {
             for s in &panes.sessions {
                 s.term.update(cx, |t, cx| {
-                    t.style = style.clone();
+                    t.set_style(style.clone());
                     cx.notify();
                 });
             }

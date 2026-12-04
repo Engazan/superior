@@ -19,6 +19,12 @@ pub struct TerminalStyle {
     pub font_family: SharedString,
     pub font_size: f32,
     pub option_as_meta: bool,
+    /// Multiple of the font size.
+    pub line_height: f32,
+    pub cursor: CursorShape,
+    pub scrollback: usize,
+    pub copy_on_select: bool,
+    pub padding: f32,
 }
 
 fn hsla(c: Rgb) -> Hsla {
@@ -56,7 +62,7 @@ fn prepaint(this: &gpui::Entity<Terminal>, bounds: Bounds<Pixels>, window: &mut 
         .advance(font_id, font_size, 'm')
         .map(|s| s.width)
         .unwrap_or(px(style.font_size * 0.6));
-    let line_height = px((style.font_size * 1.3).round());
+    let line_height = px((style.font_size * style.line_height.clamp(1.0, 2.0)).round());
     let cols = ((f32::from(bounds.size.width) / f32::from(cell_width)).floor() as usize).max(2);
     let rows = ((f32::from(bounds.size.height) / f32::from(line_height)).floor() as usize).max(1);
     this.update(cx, |t, _| t.resize(Layout { origin: bounds.origin, cell_width, line_height, cols, rows }));
@@ -212,7 +218,7 @@ impl Render for Terminal {
             .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
             .on_action(cx.listener(|this, _: &Clear, _, cx| this.clear(cx)))
             .child(
-                div().flex_1().min_h_0().pl_2().pt_1().child(
+                div().flex_1().min_h_0().pl(px(self.style.padding)).pt(px((self.style.padding / 2.0).max(2.0))).child(
                     canvas(
                         move |bounds, window, cx| prepaint(&entity, bounds, window, cx),
                         move |bounds, frame, window, cx| paint(bounds, frame, focused, window, cx),

@@ -33,7 +33,6 @@ pub fn fg_muted() -> Hsla { pick(0x758195, 0x5f6878) }
 pub fn accent() -> Hsla { pick(0xf08a72, 0x3550c8) }
 pub fn accent_bg() -> Hsla { pick(0x3a2524, 0xe6ecff) }
 pub fn status() -> Hsla { pick(0x69c39a, 0x1e7f52) }
-pub fn status_bg() -> Hsla { pick(0x16362b, 0xe1f4ea) }
 pub fn warn() -> Hsla { pick(0xe7bd69, 0x8a5a0b) }
 pub fn danger() -> Hsla { pick(0xff8b87, 0xb93a3a) }
 pub fn danger_bg() -> Hsla { pick(0x3d2025, 0xfbe4e4) }

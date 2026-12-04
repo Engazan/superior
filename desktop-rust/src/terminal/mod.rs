@@ -126,6 +126,7 @@ pub fn spawn(spec: ProcessSpec, cwd: std::path::PathBuf) -> anyhow::Result<Spawn
 impl Terminal {
     pub fn new(spawned: Spawned, style: TerminalStyle, cx: &mut Context<Self>) -> Self {
         let Spawned { term, sender, events: mut rx, title, cols, rows } = spawned;
+        let style_for_options = style.clone();
         let events = cx.spawn(async move |this, cx| {
             while let Some(first) = rx.next().await {
                 // Coalesce bursts of output into one repaint.
@@ -145,7 +146,7 @@ impl Terminal {
             }
         });
 
-        Self {
+        let mut this = Self {
             title: title.into(),
             exited: None,
             style,
@@ -164,7 +165,9 @@ impl Terminal {
             last_output: None,
             last_input: None,
             _events: events,
-        }
+        };
+        this.set_style(style_for_options);
+        this
     }
 
     pub fn focus_handle(&self) -> &FocusHandle {
@@ -294,6 +297,17 @@ impl Terminal {
         self.write(&b"\x1b"[..]);
     }
 
+    /// Apply a new style; history size and default cursor go to the grid.
+    pub fn set_style(&mut self, style: TerminalStyle) {
+        let config = Config {
+            scrolling_history: style.scrollback,
+            default_cursor_style: alacritty_terminal::vte::ansi::CursorStyle { shape: style.cursor, blinking: false },
+            ..Config::default()
+        };
+        self.term.lock().set_options(config);
+        self.style = style;
+    }
+
     pub fn copy(&mut self, cx: &mut Context<Self>) {
         if let Some(text) = self.term.lock().selection_to_string().filter(|t| !t.is_empty()) {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -370,6 +384,11 @@ impl Terminal {
         let mut term = self.term.lock();
         if term.selection.as_ref().is_some_and(|s| s.is_empty()) {
             term.selection = None;
+        }
+        let copied = self.style.copy_on_select.then(|| term.selection_to_string()).flatten().filter(|t| !t.is_empty());
+        drop(term);
+        if let Some(text) = copied {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
         cx.notify();
     }
