@@ -8,7 +8,7 @@ use crate::gitdata::{self, FileCounts};
 use crate::icons::icon;
 use crate::state::Target;
 use crate::theme;
-use gpui::{div, prelude::*, px, AnyElement, Context, MouseButton};
+use gpui::{div, prelude::*, px, AnyElement, Context, MouseButton, Task};
 
 #[derive(Default)]
 pub struct GitState {
@@ -16,6 +16,7 @@ pub struct GitState {
     pub status: Option<SyncStatus>,
     pub loaded: bool,
     pub busy: bool,
+    status_task: Option<Task<()>>,
     file_counts: Option<FileCounts>,
     counting_files: bool,
 }
@@ -24,27 +25,38 @@ impl Superior {
     /// Read branch and ahead/behind counts in the background.
     pub fn refresh_git(&mut self, target: &Target, cx: &mut Context<Self>) {
         let Some(path) = self.state.target_path(target) else { return };
+        let entry = self.git.entry(target.clone()).or_default();
         let target = target.clone();
         let task = cx.background_executor().spawn(async move { git::sync_status(&path) });
-        cx.spawn(async move |this, cx| {
+        entry.status_task = Some(cx.spawn(async move |this, cx| {
             let status = task.await;
             let _ = this.update(cx, |this, cx| {
-                let entry = this.git.entry(target.clone()).or_default();
+                let Some(entry) = this.git.get_mut(&target) else { return };
+                entry.status_task = None;
+                let changed = !entry.loaded || entry.status != status;
+                let branch_changed = entry.status.as_ref().map(|s| &s.branch) != status.as_ref().map(|s| &s.branch);
                 entry.status = status;
                 entry.loaded = true;
+                if branch_changed {
+                    this.refresh_branches();
+                }
                 this.refresh_git_file_counts(&target, cx);
-                cx.notify();
+                if changed {
+                    cx.notify();
+                }
             });
-        })
-        .detach();
+        }));
     }
 
-    pub(super) fn refresh_active_git_file_counts(&mut self, cx: &mut Context<Self>) {
-        if self.mode == super::AppMode::Agents && self.view == super::MainView::Terminals {
-            if let Some(target) = self.state.active_target() {
-                self.refresh_git_file_counts(&target, cx);
-            }
+    pub(super) fn poll_active_git(&mut self, cx: &mut Context<Self>) {
+        if self.mode != super::AppMode::Agents || self.view != super::MainView::Terminals {
+            return;
         }
+        let Some(target) = self.state.active_target() else { return };
+        if self.git.get(&target).is_some_and(|state| state.busy || state.status_task.is_some()) {
+            return;
+        }
+        self.refresh_git(&target, cx);
     }
 
     fn refresh_git_file_counts(&mut self, target: &Target, cx: &mut Context<Self>) {

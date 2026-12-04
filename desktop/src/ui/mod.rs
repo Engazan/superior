@@ -164,7 +164,7 @@ pub struct Superior {
 impl Superior {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Every 30 s: usage of profiles that are due (cheap when none is).
-        // Git state and forge links follow the usage interval.
+        // All workspace branches and forge links follow the usage interval.
         let usage_loop = cx.spawn(async move |this, cx| {
             let mut last_git = 0i64;
             loop {
@@ -186,14 +186,14 @@ impl Superior {
         });
         // Output-based activity decays without new events; poll so dots go idle.
         let activity_loop = cx.spawn(async move |this, cx| {
-            let mut last_file_count = std::time::Instant::now();
+            let mut last_git_poll = std::time::Instant::now();
             loop {
                 cx.background_executor().timer(Duration::from_millis(250)).await;
                 let update = this.update(cx, |this, cx| {
                     this.check_activity(cx);
-                    if last_file_count.elapsed() >= Duration::from_secs(5) {
-                        this.refresh_active_git_file_counts(cx);
-                        last_file_count = std::time::Instant::now();
+                    if last_git_poll.elapsed() >= Duration::from_secs(5) {
+                        this.poll_active_git(cx);
+                        last_git_poll = std::time::Instant::now();
                     }
                 });
                 if update.is_err() {
@@ -205,8 +205,11 @@ impl Superior {
         let focus = cx.focus_handle();
         window.focus(&focus);
         let appearance = cx.observe_window_appearance(window, |this, window, cx| this.apply_appearance(window, cx));
-        let window_activation = cx.observe_window_activation(window, |this, window, _| {
+        let window_activation = cx.observe_window_activation(window, |this, window, cx| {
             this.window_active = window.is_window_active();
+            if this.window_active {
+                this.poll_active_git(cx);
+            }
         });
         let save_terminals_on_quit = cx.on_app_quit(|this, _| {
             if this.terminal_layout_dirty {
