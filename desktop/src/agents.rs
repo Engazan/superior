@@ -249,7 +249,6 @@ fn shell_name(shell: &str) -> String {
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     fn profile(builtin: bool) -> AgentProfile {
         AgentProfile {
             id: "p".into(),
