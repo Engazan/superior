@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.47.1] - 2026-12-04
+
+### Fixed
+
+- Start Superior on Windows without a separate console window.
+- Pass the terminal title setting as a list when starting or resuming Codex.
+
 ## [0.47.0] - 2026-12-04
 
 ### Added
