@@ -23,6 +23,8 @@ use std::process::{Command, Stdio};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::Duration;
+#[cfg(windows)]
+use std::time::Instant;
 use uuid::Uuid;
 use wire::Frame;
 
@@ -292,11 +294,26 @@ struct RecordingPty<P> {
     replay: Arc<Mutex<Replay>>,
     term: Arc<FairMutex<Term<DaemonListener>>>,
     size: Arc<Mutex<WindowSize>>,
+    #[cfg(windows)]
+    drain_deadline: Option<Instant>,
 }
 
 impl<P: EventedPty> Read for RecordingPty<P> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         let read = self.pty.reader().read(buffer)?;
+        // ConPTY delivers output on a separate thread. An empty read just
+        // after child exit can mean that the last bytes are still in flight.
+        #[cfg(windows)]
+        let read = {
+            let mut read = read;
+            if let Some(deadline) = self.drain_deadline {
+                while read == 0 && !buffer.is_empty() && Instant::now() < deadline {
+                    thread::sleep(Duration::from_millis(5));
+                    read = self.pty.reader().read(buffer)?;
+                }
+            }
+            read
+        };
         if read > 0 {
             self.replay
                 .lock()
@@ -343,7 +360,12 @@ impl<P: EventedPty> EventedReadWrite for RecordingPty<P> {
 
 impl<P: EventedPty> EventedPty for RecordingPty<P> {
     fn next_child_event(&mut self) -> Option<tty::ChildEvent> {
-        self.pty.next_child_event()
+        let event = self.pty.next_child_event();
+        #[cfg(windows)]
+        if event.is_some() {
+            self.drain_deadline = Some(Instant::now() + Duration::from_millis(250));
+        }
+        event
     }
 }
 
@@ -492,6 +514,8 @@ pub fn run() -> anyhow::Result<()> {
         replay: replay.clone(),
         term: term.clone(),
         size: size.clone(),
+        #[cfg(windows)]
+        drain_deadline: None,
     };
     let event_loop = EventLoop::new(term.clone(), listener, pty, true, false)?;
     let pty_sender = event_loop.channel();
