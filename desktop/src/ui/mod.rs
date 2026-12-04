@@ -25,6 +25,9 @@ mod settings_integrations;
 mod sidebar;
 mod sidebar_menu;
 mod sidebar_resize;
+mod tab_bar;
+mod tab_menu;
+mod tabs;
 
 pub const SIDEBAR_MIN: f32 = sidebar_resize::MIN_WIDTH;
 pub const SIDEBAR_MAX: f32 = sidebar_resize::MAX_WIDTH;
@@ -41,7 +44,7 @@ pub use sessions::store::lock as lock_terminal_layout;
 
 use crate::agents::{otel, Launch, Provider};
 use crate::git::{self, read_branch};
-use crate::panes::{Direction, PaneNode};
+use crate::panes::Direction;
 use crate::state::{AppState, Target};
 use crate::terminal::{agent_activity::AgentActivity, Terminal};
 use crate::theme;
@@ -53,7 +56,7 @@ use std::time::Duration;
 
 gpui::actions!(
     superior,
-    [NewTerminal, CloseTerminal, OpenSettings, ToggleSidebar, IncreaseFont, DecreaseFont, NextTab, PrevTab, Quit]
+    [NewTerminal, CloseTerminal, OpenSettings, ToggleSidebar, IncreaseFont, DecreaseFont, NextPane, PrevPane, NewTab, CloseTab, NextTab, PrevTab, Quit]
 );
 
 pub struct Session {
@@ -78,22 +81,7 @@ pub struct Session {
     endpoint: crate::terminal::daemon::Endpoint,
 }
 
-
-/// Terminals of one target and how they are tiled.
-#[derive(Default)]
-pub struct TargetPanes {
-    pub sessions: Vec<Session>,
-    pub tree: Option<PaneNode>,
-    pub focused: Option<u64>,
-    /// A pane shown alone, filling the whole terminal area.
-    pub maximized: Option<u64>,
-}
-
-impl TargetPanes {
-    pub fn session(&self, id: u64) -> Option<&Session> {
-        self.sessions.iter().find(|s| s.id == id)
-    }
-}
+pub use tabs::{SelectTab, TargetPanes};
 
 /// Top bar segmented control: terminals and agents, or the git client.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -133,6 +121,10 @@ pub struct Superior {
     pub relay: relay::RelayRuntime,
     /// Pane whose × was clicked once while its agent works.
     pub confirm_close: Option<u64>,
+    /// Tab whose name is being edited in the tab bar.
+    pub tab_rename: Option<tabs::TabRename>,
+    /// Right-click menu of a tab.
+    pub tab_menu: Option<tab_menu::TabMenu>,
     pub settings_section: settings::SettingsSection,
     terminal_preset_form: Option<settings_presets::TerminalPresetForm>,
     pub integration_form: Option<settings_integrations::IntegrationForm>,
@@ -239,6 +231,8 @@ impl Superior {
             git: HashMap::new(),
             drop_hint: None,
             confirm_close: None,
+            tab_rename: None,
+            tab_menu: None,
             sidebar_menu: None,
             relay: relay::RelayRuntime::new(),
             settings_section: settings::SettingsSection::General,
@@ -283,8 +277,9 @@ impl Superior {
         let mut now = Vec::new();
         for (target, panes) in &mut self.panes {
             let visible = (active_target.as_ref() == Some(target))
-                .then(|| panes.maximized.or(panes.focused))
-                .flatten();
+                .then(|| panes.tab())
+                .flatten()
+                .and_then(|tab| tab.maximized.or(tab.focused));
             for session in &mut panes.sessions {
                 if let Some(provider) = session.provider {
                     let before = session.agent_activity.state();
@@ -490,8 +485,17 @@ impl Render for Superior {
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.toggle_settings(window, cx)))
             .on_action(cx.listener(|this, _: &IncreaseFont, _, cx| this.change_font_size(1.0, cx)))
             .on_action(cx.listener(|this, _: &DecreaseFont, _, cx| this.change_font_size(-1.0, cx)))
-            .on_action(cx.listener(|this, _: &NextTab, window, cx| this.cycle_pane(1, window, cx)))
-            .on_action(cx.listener(|this, _: &PrevTab, window, cx| this.cycle_pane(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &NextPane, window, cx| this.cycle_pane(1, window, cx)))
+            .on_action(cx.listener(|this, _: &PrevPane, window, cx| this.cycle_pane(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| this.close_active_tab(window, cx)))
+            .on_action(cx.listener(|this, _: &NextTab, window, cx| this.cycle_tab(1, window, cx)))
+            .on_action(cx.listener(|this, _: &PrevTab, window, cx| this.cycle_tab(-1, window, cx)))
+            .on_action(cx.listener(|this, a: &SelectTab, window, cx| {
+                if let Some(target) = this.state.active_target() {
+                    this.select_tab(&target, a.0, window, cx);
+                }
+            }))
             .relative()
             .child(self.render_topbar(cx))
             .child(if self.view == MainView::Settings {
@@ -520,5 +524,6 @@ impl Render for Superior {
             .children(self.render_add_project(cx))
             .children(self.render_terminal_preset_form(window, cx))
             .children(self.render_sidebar_menu(cx))
+            .children(self.render_tab_menu(cx))
     }
 }

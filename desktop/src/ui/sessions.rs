@@ -5,7 +5,8 @@ pub mod store;
 use super::{MainView, Session, Superior, TargetPanes};
 use crate::agents::{otel, process_spec, Launch, Provider};
 use crate::chat::ChatLog;
-use crate::panes::{Direction, PaneNode};
+use super::tabs::Tab;
+use crate::panes::Direction;
 use crate::state::Target;
 use crate::terminal::{self, daemon, Activity, Terminal};
 use gpui::{App, AppContext, Context, Entity, SharedString, Window};
@@ -17,7 +18,7 @@ impl Superior {
 
     pub fn focus_active(&self, window: &mut Window, cx: &mut App) {
         if self.view == MainView::Terminals {
-            if let Some(session) = self.active_panes().and_then(|panes| panes.session(panes.focused?)) {
+            if let Some(session) = self.active_panes().and_then(|panes| panes.session(panes.focused()?)) {
                 if let Some(chat) = session.chat.as_ref().filter(|_| session.show_chat) {
                     window.focus(&chat.focus);
                 } else {
@@ -68,18 +69,16 @@ impl Superior {
         let session = self.bind_session(record, spawned, &target, cwd, cx);
         let term = session.term.clone();
         let split_id = self.next_id();
+        let tab_id = self.next_id();
         let panes = self.panes.entry(target).or_default();
-        panes.tree = Some(match (panes.tree.take(), panes.focused) {
-            (Some(tree), Some(focused)) if tree.contains(focused) => tree.insert(focused, id, Direction::Right, split_id),
-            (Some(tree), _) => {
-                let last = *tree.ids().last().unwrap_or(&id);
-                tree.insert(last, id, Direction::Right, split_id)
-            }
-            (None, _) => PaneNode::Leaf(id),
-        });
+        if panes.tabs.is_empty() {
+            panes.tabs.push(Tab::new(tab_id));
+            panes.active_tab = 0;
+        }
+        if let Some(tab) = panes.tab_mut() {
+            tab.add(id, split_id);
+        }
         panes.sessions.push(session);
-        panes.maximized = None;
-        panes.focused = Some(id);
         self.save_terminals();
         cx.notify();
         Ok((uuid, term))
@@ -153,7 +152,11 @@ impl Superior {
             }
         };
         let mut missing = 0;
-        for store::Layout { target, sessions, mut tree, focused, maximized } in layouts {
+        // New ids (tabs of old files, splits) must not reuse saved ones.
+        self.next_id = layouts.iter().map(store::Layout::max_id).fold(self.next_id, u64::max);
+        for mut layout in layouts {
+            let tabs = layout.take_tabs(|| self.next_id());
+            let store::Layout { target, sessions, active_tab, .. } = layout;
             let cwd = self.state.target_path(&target);
             let mut attached = Vec::new();
             for record in sessions {
@@ -164,7 +167,6 @@ impl Superior {
                         if let Ok(spawned) = spawned {
                             spawned.stop();
                         }
-                        tree = tree.and_then(|tree| tree.remove(record.id));
                         missing += 1;
                     }
                 }
@@ -172,14 +174,9 @@ impl Superior {
             if attached.is_empty() {
                 continue;
             }
-            let contains = |id| attached.iter().any(|session| session.id == id);
-            let focused = focused.filter(|id| contains(*id)).or_else(|| tree.as_ref()?.ids().first().copied());
-            let maximized = maximized.filter(|id| attached.len() > 1 && contains(*id));
-            if let Some(tree) = &tree {
-                self.next_id = self.next_id.max(tree.max_id());
-            }
-            self.next_id = self.next_id.max(attached.iter().map(|session| session.id).max().unwrap_or(0));
-            self.panes.insert(target, TargetPanes { sessions: attached, tree, focused, maximized });
+            let mut panes = TargetPanes { sessions: attached, tabs, active_tab };
+            panes.repair(|| self.next_id());
+            self.panes.insert(target, panes);
         }
         if missing > 0 {
             self.notice = Some(format!("Could not reconnect to {missing} saved terminal(s)."));
@@ -201,9 +198,11 @@ impl Superior {
                     otel_status: session.otel_status,
                     agent_activity: session.agent_activity.clone(),
                 }).collect(),
-                tree: panes.tree.clone(),
-                focused: panes.focused,
-                maximized: panes.maximized,
+                tabs: panes.tabs.clone(),
+                active_tab: panes.active_tab,
+                tree: panes.tab().and_then(|t| t.tree.clone()),
+                focused: panes.focused(),
+                maximized: panes.tab().and_then(|t| t.maximized),
             }).collect::<Vec<_>>();
         match store::save(&layouts) {
             Ok(()) => self.terminal_layout_dirty = false,
@@ -235,7 +234,10 @@ impl Superior {
             self.save();
         }
         if let Some(panes) = self.panes.get_mut(target) {
-            panes.focused = Some(id);
+            if let Some(ix) = panes.tab_of(id) {
+                panes.active_tab = ix;
+                panes.tabs[ix].focused = Some(id);
+            }
         }
         // Picking a terminal (e.g. in the sidebar) shows it, also from Git mode.
         self.mode = super::AppMode::Agents;
@@ -247,9 +249,9 @@ impl Superior {
     /// Remember which pane was clicked, without moving keyboard focus.
     pub fn mark_focused(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(target) = self.state.active_target() else { return };
-        if let Some(panes) = self.panes.get_mut(&target) {
-            if panes.focused != Some(id) {
-                panes.focused = Some(id);
+        if let Some(tab) = self.panes.get_mut(&target).and_then(|p| p.tab_mut()) {
+            if tab.focused != Some(id) {
+                tab.focused = Some(id);
                 self.terminal_layout_dirty = true;
                 cx.notify();
             }
@@ -297,13 +299,7 @@ impl Superior {
                 session.term.read(cx).stop();
             }
             panes.sessions.retain(|s| s.id != id);
-            panes.tree = panes.tree.take().and_then(|t| t.remove(id));
-            if panes.focused == Some(id) {
-                panes.focused = panes.tree.as_ref().and_then(|t| t.ids().first().copied());
-            }
-            if panes.maximized == Some(id) || panes.sessions.len() < 2 {
-                panes.maximized = None;
-            }
+            panes.remove_pane(id);
         }
         self.save_terminals();
         cx.notify();
@@ -311,19 +307,19 @@ impl Superior {
 
     pub fn close_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(target) = self.state.active_target() else { return };
-        if let Some(id) = self.panes.get(&target).and_then(|p| p.focused) {
+        if let Some(id) = self.panes.get(&target).and_then(|p| p.focused()) {
             self.close_pane(&target, id, window, cx);
         }
     }
 
     pub fn cycle_pane(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(target) = self.state.active_target() else { return };
-        let Some(panes) = self.panes.get(&target) else { return };
-        let ids = panes.tree.as_ref().map(PaneNode::ids).unwrap_or_default();
+        let Some(tab) = self.panes.get(&target).and_then(|p| p.tab()) else { return };
+        let ids = tab.ids();
         if ids.is_empty() {
             return;
         }
-        let at = panes.focused.and_then(|f| ids.iter().position(|i| *i == f)).unwrap_or(0) as isize;
+        let at = tab.focused.and_then(|f| ids.iter().position(|i| *i == f)).unwrap_or(0) as isize;
         let next = ids[(at + step).rem_euclid(ids.len() as isize) as usize];
         self.focus_pane(&target, next, window, cx);
     }
@@ -331,9 +327,9 @@ impl Superior {
     pub fn move_pane(&mut self, source: u64, onto: u64, direction: Direction, cx: &mut Context<Self>) {
         let Some(target) = self.state.active_target() else { return };
         let split_id = self.next_id();
-        if let Some(panes) = self.panes.get_mut(&target) {
-            panes.tree = panes.tree.take().map(|t| t.move_pane(source, onto, direction, split_id));
-            panes.focused = Some(source);
+        if let Some(tab) = self.panes.get_mut(&target).and_then(|p| p.tab_mut()) {
+            tab.tree = tab.tree.take().map(|t| t.move_pane(source, onto, direction, split_id));
+            tab.focused = Some(source);
         }
         self.save_terminals();
         cx.notify();
@@ -341,9 +337,9 @@ impl Superior {
 
     /// Show one pane alone; a second click restores the split layout.
     pub fn toggle_maximize(&mut self, target: &Target, id: u64, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(panes) = self.panes.get_mut(target) {
-            panes.maximized = if panes.maximized == Some(id) { None } else { Some(id) };
-            panes.focused = Some(id);
+        if let Some(tab) = self.panes.get_mut(target).and_then(|p| p.tab_of(id).map(|ix| &mut p.tabs[ix])) {
+            tab.maximized = if tab.maximized == Some(id) { None } else { Some(id) };
+            tab.focused = Some(id);
         }
         self.focus_active(window, cx);
         cx.notify();
@@ -351,7 +347,7 @@ impl Superior {
 
     pub fn set_ratio(&mut self, split: u64, ratio: f32, cx: &mut Context<Self>) {
         let Some(target) = self.state.active_target() else { return };
-        if let Some(tree) = self.panes.get_mut(&target).and_then(|p| p.tree.as_mut()) {
+        if let Some(tree) = self.panes.get_mut(&target).and_then(|p| p.tab_mut()).and_then(|t| t.tree.as_mut()) {
             tree.set_ratio(split, ratio);
             self.terminal_layout_dirty = true;
             cx.notify();

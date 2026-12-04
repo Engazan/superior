@@ -26,7 +26,7 @@ pub struct DraggedDivider {
     pub axis: Axis,
 }
 
-struct DragPreview(SharedString);
+pub(super) struct DragPreview(pub SharedString);
 
 impl Render for DragPreview {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -65,9 +65,10 @@ pub fn drop_side(bounds: Bounds<Pixels>, position: Point<Pixels>) -> Option<Dire
 impl Superior {
     pub(super) fn render_panes(&mut self, target: &Target, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let panes = self.panes.get(target)?;
-        let tree = match panes.maximized.filter(|id| panes.session(*id).is_some()) {
+        let tab = panes.tab()?;
+        let tree = match tab.maximized.filter(|id| panes.session(*id).is_some()) {
             Some(id) => PaneNode::Leaf(id),
-            None => panes.tree.clone()?,
+            None => tab.tree.clone()?,
         };
         Some(div().size_full().p_1().child(self.render_node(target, &tree, window, cx)).into_any_element())
     }
@@ -119,10 +120,11 @@ impl Superior {
     fn render_pane(&mut self, target: &Target, id: u64, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(panes) = self.panes.get(target) else { return div().into_any_element() };
         let Some(session) = panes.session(id) else { return div().into_any_element() };
-        let several = panes.sessions.len() > 1;
-        let focused = panes.focused == Some(id) && several && panes.maximized.is_none();
+        let Some(tab) = panes.tab() else { return div().into_any_element() };
+        let several = tab.ids().len() > 1;
+        let focused = tab.focused == Some(id) && several && tab.maximized.is_none();
         let confirming = self.confirm_close == Some(id);
-        let maximized = panes.maximized == Some(id);
+        let maximized = tab.maximized == Some(id);
         let term = session.term.clone();
         let t = term.read(cx);
         let (title, detail) = session.titles(&t.title);

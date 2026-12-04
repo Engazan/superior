@@ -38,12 +38,14 @@ impl Superior {
             let quick = self.quick_launch(cx);
             self.empty_state("Start something here", "Pick a shell or an agent account. Cmd+T opens the full list.", quick)
         };
+        let tabs = self.state.active_target().filter(|_| self.state.active().is_some()).and_then(|t| self.render_tab_bar(&t, cx));
         div()
             .flex()
             .flex_col()
             .flex_1()
             .min_w_0()
             .children(notice)
+            .children(tabs)
             .child(body)
             .into_any_element()
     }

@@ -129,12 +129,13 @@ impl Superior {
             .panes
             .get(&target)
             .map(|p| {
+                let focused = p.focused();
                 p.sessions
                     .iter()
                     .map(|s| {
                         let t = s.term.read(cx);
                         let (title, detail) = s.titles(&t.title);
-                        (s.id, s.provider, title, detail, p.focused == Some(s.id), s.activity(cx))
+                        (s.id, s.provider, title, detail, focused == Some(s.id), s.activity(cx))
                     })
                     .collect()
             })

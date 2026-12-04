@@ -24,11 +24,18 @@ use gpui::{
     WindowBounds, WindowOptions,
 };
 use terminal::{Clear, Copy, Paste};
-use ui::{ToggleSidebar, CloseTerminal, DecreaseFont, IncreaseFont, NewTerminal, NextTab, OpenSettings, PrevTab, Quit, Superior};
+use ui::{
+    CloseTab, CloseTerminal, DecreaseFont, IncreaseFont, NewTab, NewTerminal, NextPane, NextTab, OpenSettings, PrevPane, PrevTab,
+    Quit, SelectTab, Superior, ToggleSidebar,
+};
 
 fn key_bindings() -> Vec<KeyBinding> {
     let m = if cfg!(target_os = "macos") { "cmd" } else { "ctrl-shift" };
     let term = Some("Terminal");
+    // Tabs: Cmd+Shift on macOS, Ctrl+Alt elsewhere (Ctrl+Shift is the main modifier there).
+    let t = if cfg!(target_os = "macos") { "cmd-shift" } else { "ctrl-alt" };
+    let digit = if cfg!(target_os = "macos") { "cmd" } else { "ctrl-alt" };
+    let select_tab = (1..=9).map(|n| KeyBinding::new(&format!("{digit}-{n}"), SelectTab(n - 1), None));
     vec![
         KeyBinding::new(&format!("{m}-t"), NewTerminal, None),
         KeyBinding::new(&format!("{m}-w"), CloseTerminal, None),
@@ -36,8 +43,12 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(&format!("{m}-b"), ToggleSidebar, None),
         KeyBinding::new(&format!("{m}-="), IncreaseFont, None),
         KeyBinding::new(&format!("{m}--"), DecreaseFont, None),
-        KeyBinding::new(&format!("{m}-]"), NextTab, None),
-        KeyBinding::new(&format!("{m}-["), PrevTab, None),
+        KeyBinding::new(&format!("{m}-]"), NextPane, None),
+        KeyBinding::new(&format!("{m}-["), PrevPane, None),
+        KeyBinding::new(&format!("{t}-t"), NewTab, None),
+        KeyBinding::new(&format!("{t}-w"), CloseTab, None),
+        KeyBinding::new(&format!("{t}-]"), NextTab, None),
+        KeyBinding::new(&format!("{t}-["), PrevTab, None),
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PrevTab, None),
         KeyBinding::new(&format!("{m}-q"), Quit, None),
@@ -45,6 +56,9 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(&format!("{m}-c"), Copy, term),
         KeyBinding::new(&format!("{m}-k"), Clear, term),
     ]
+    .into_iter()
+    .chain(select_tab)
+    .collect()
 }
 
 /// Variables that tie a process to the agent session that started this app

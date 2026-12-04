@@ -1,6 +1,7 @@
 use crate::agents::{otel, Launch};
 use crate::panes::PaneNode;
 use crate::state::{app_dir, Target};
+use crate::ui::tabs::Tab;
 use crate::terminal::agent_activity::AgentActivity;
 use crate::terminal::daemon::Endpoint;
 use serde::{Deserialize, Serialize};
@@ -26,9 +27,43 @@ pub struct Session {
 pub struct Layout {
     pub target: Target,
     pub sessions: Vec<Session>,
+    #[serde(default)]
+    pub tabs: Vec<Tab>,
+    #[serde(default)]
+    pub active_tab: usize,
+    /// Layout of the active tab, for versions from before tabs. A file
+    /// without `tabs` is read into one tab.
+    #[serde(default)]
     pub tree: Option<PaneNode>,
+    #[serde(default)]
     pub focused: Option<u64>,
+    #[serde(default)]
     pub maximized: Option<u64>,
+}
+
+impl Layout {
+    /// The highest pane, split or tab id in this layout.
+    pub fn max_id(&self) -> u64 {
+        let tree = |t: &Option<PaneNode>| t.as_ref().map_or(0, PaneNode::max_id);
+        let tabs = self.tabs.iter().map(|t| t.id.max(tree(&t.tree)));
+        let sessions = self.sessions.iter().map(|s| s.id);
+        tabs.chain(sessions).fold(tree(&self.tree), u64::max)
+    }
+
+    /// Tabs of this layout; a file from before tabs gives one tab.
+    pub fn take_tabs(&mut self, next_id: impl FnOnce() -> u64) -> Vec<Tab> {
+        if self.tabs.is_empty() && self.tree.is_some() {
+            return vec![Tab {
+                id: next_id(),
+                name: None,
+                tree: self.tree.take(),
+                focused: self.focused.take(),
+                maximized: self.maximized.take(),
+                color: None,
+            }];
+        }
+        std::mem::take(&mut self.tabs)
+    }
 }
 
 pub fn load() -> io::Result<Vec<Layout>> {
@@ -86,26 +121,52 @@ mod tests {
     use crate::panes::Direction;
 
     #[test]
-    fn layout_keeps_split_ids_and_focused_pane() {
+    fn layout_keeps_tabs_split_ids_and_focused_pane() {
+        let tab = Tab {
+            id: 7,
+            name: Some("review".into()),
+            tree: Some(PaneNode::Leaf(2).insert(2, 4, Direction::Bottom, 5)),
+            focused: Some(4),
+            maximized: Some(2),
+            color: Some(crate::ui::tabs::TabColor::Blue),
+        };
         let layout = Layout {
             target: Target {
                 workspace: "workspace".into(),
                 worktree: Some("worktree".into()),
             },
             sessions: Vec::new(),
-            tree: Some(PaneNode::Leaf(2).insert(2, 4, Direction::Bottom, 5)),
-            focused: Some(4),
-            maximized: Some(2),
+            tabs: vec![Tab::new(1), tab.clone()],
+            active_tab: 1,
+            tree: None,
+            focused: None,
+            maximized: None,
         };
         let dir = std::env::temp_dir().join(format!("superior-layout-{}", Uuid::new_v4()));
         write(&dir, &serde_json::to_vec(&[&layout]).unwrap()).unwrap();
         let data = fs::read(dir.join("terminal-sessions.json")).unwrap();
         fs::remove_dir_all(dir).unwrap();
-        let restored: Vec<Layout> = serde_json::from_slice(&data).unwrap();
+        let mut restored: Vec<Layout> = serde_json::from_slice(&data).unwrap();
         assert_eq!(restored[0].target, layout.target);
-        assert_eq!(restored[0].tree, layout.tree);
-        assert_eq!(restored[0].tree.as_ref().unwrap().max_id(), 5);
-        assert_eq!(restored[0].focused, layout.focused);
-        assert_eq!(restored[0].maximized, layout.maximized);
+        assert_eq!(restored[0].active_tab, 1);
+        let tabs = restored[0].take_tabs(|| unreachable!());
+        assert_eq!(tabs[1], tab);
+        assert_eq!(tabs[1].tree.as_ref().unwrap().max_id(), 5);
+    }
+
+    #[test]
+    fn layout_from_before_tabs_becomes_one_tab() {
+        let tree = PaneNode::Leaf(2).insert(2, 4, Direction::Right, 5);
+        let json = serde_json::json!({
+            "target": { "workspace": "workspace", "worktree": null },
+            "sessions": [],
+            "tree": tree,
+            "focused": 4,
+            "maximized": null,
+        });
+        let mut layout: Layout = serde_json::from_value(json).unwrap();
+        let tabs = layout.take_tabs(|| 9);
+        assert_eq!(tabs, vec![Tab { id: 9, name: None, tree: Some(tree), focused: Some(4), maximized: None, color: None }]);
+        assert_eq!(layout.active_tab, 0);
     }
 }
