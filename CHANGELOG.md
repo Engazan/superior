@@ -5,6 +5,26 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.47.0] - 2026-12-04
+
+### Added
+
+- Place workspace modules in the left or right sidebar and resize them.
+- Highlight syntax in Files and show the file type, line count, line endings,
+  and encoding.
+- Match Git integrations through SSH host aliases and edit saved integrations.
+
+### Changed
+
+- Enable or disable Files per workspace. Open the file tree and editor together
+  from the top bar.
+- Place Waiting agents in the workspace sidebar when it is on the left.
+
+### Fixed
+
+- Confirm before removing a worktree with local changes. Prune worktrees whose
+  folders are already gone.
+
 ## [0.46.0] - 2026-12-04
 
 ### Added
