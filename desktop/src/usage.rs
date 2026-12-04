@@ -76,7 +76,50 @@ fn timestamp(value: &Value) -> Option<i64> {
     if let Some(n) = numeric.filter(|n| n.is_finite() && *n > 0.0) {
         return Some(if n < 1e12 { (n * 1000.0) as i64 } else { n as i64 });
     }
-    None // ISO strings are rare here; the reset time is optional.
+    // Claude sends RFC 3339: "2026-12-04T15:00:00.123456+00:00".
+    value.as_str().and_then(rfc3339_ms)
+}
+
+/// Unix milliseconds of an RFC 3339 time (`Z` or a `±HH:MM` offset).
+fn rfc3339_ms(s: &str) -> Option<i64> {
+    let s = s.trim();
+    let num = |part: &str| part.parse::<i64>().ok();
+    let (date, time) = s.split_once(['T', 't', ' '])?;
+    let mut d = date.splitn(3, '-');
+    let (y, m, day) = (num(d.next()?)?, num(d.next()?)?, num(d.next()?)?);
+    // Split the time from its zone: "Z", "+01:00" or "-05:30".
+    let zone_at = time.find(['Z', 'z', '+', '-']).unwrap_or(time.len());
+    let (clock, zone) = time.split_at(zone_at);
+    let mut c = clock.splitn(3, ':');
+    let (h, min) = (num(c.next()?)?, num(c.next()?)?);
+    let (sec, frac) = match c.next() {
+        Some(rest) => {
+            let (whole, frac) = rest.split_once('.').unwrap_or((rest, ""));
+            let digits: String = frac.chars().take(3).collect();
+            (num(whole)?, if digits.is_empty() { 0 } else { num(&format!("{digits:0<3}"))? })
+        }
+        None => (0, 0),
+    };
+    let offset_min = match zone.chars().next() {
+        None | Some('Z' | 'z') => 0,
+        Some(sign) => {
+            let (oh, om) = zone[1..].split_once(':').unwrap_or((&zone[1..], "0"));
+            let total = num(oh)? * 60 + num(om)?;
+            if sign == '-' { -total } else { total }
+        }
+    };
+    if !(1..=12).contains(&m) || !(1..=31).contains(&day) || h > 23 || min > 59 || sec > 60 {
+        return None;
+    }
+    // Days since 1970-01-01 (proleptic Gregorian calendar).
+    let (yy, mm) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+    let era = yy.div_euclid(400);
+    let yoe = yy - era * 400;
+    let doy = (153 * mm + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let secs = days * 86_400 + h * 3600 + min * 60 + sec - offset_min * 60;
+    Some(secs * 1000 + frac)
 }
 
 fn window(label: String, percent: &Value, reset: &Value) -> Option<UsageWindow> {
@@ -298,6 +341,17 @@ mod tests {
         }});
         let w = parse_windows(Provider::Codex, &data);
         assert_eq!(w.iter().map(|w| w.label.as_str()).collect::<Vec<_>>(), ["5h", "7d"]);
+    }
+
+    #[test]
+    fn reads_rfc3339_reset_times() {
+        assert_eq!(rfc3339_ms("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(rfc3339_ms("2026-12-04T15:00:00.123456+00:00"), Some(1_796_396_400_123));
+        assert_eq!(rfc3339_ms("2026-12-04T16:00:00+01:00"), Some(1_796_396_400_000));
+        assert_eq!(rfc3339_ms("2024-02-29T10:30:00-05:30"), Some(1_709_222_400_000));
+        assert_eq!(rfc3339_ms("soon"), None);
+        let data = json!({ "five_hour": { "utilization": 40.0, "resets_at": "2026-12-04T15:00:00+00:00" } });
+        assert_eq!(parse_windows(Provider::Claude, &data)[0].resets_at, Some(1_796_396_400_000));
     }
 
     #[test]
