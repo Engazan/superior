@@ -5846,6 +5846,7 @@ dependencies = [
  "libc",
  "polling",
  "qrcode",
+ "raw-window-handle",
  "semver",
  "serde",
  "serde_json",
@@ -5856,6 +5857,7 @@ dependencies = [
  "ureq",
  "url",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

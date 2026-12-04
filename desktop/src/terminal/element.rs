@@ -12,7 +12,7 @@ use gpui::{
     Window,
 };
 
-gpui::actions!(terminal, [Copy, Paste, Clear]);
+gpui::actions!(terminal, [Copy, CopyOrInterrupt, Paste, Clear]);
 
 #[derive(Clone, Debug)]
 pub struct TerminalStyle {
@@ -213,9 +213,16 @@ impl Render for Terminal {
             .on_scroll_wheel(cx.listener(Self::on_scroll))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.on_mouse_up(cx)))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| this.on_mouse_up(window, cx)))
             .on_action(cx.listener(|this, _: &Paste, _, cx| this.paste(cx)))
-            .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
+            .on_action(cx.listener(|this, _: &Copy, window, cx| {
+                this.copy(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CopyOrInterrupt, window, cx| {
+                if !this.copy(window, cx) {
+                    this.send_key(vec![0x03], cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &Clear, _, cx| this.clear(cx)))
             // Files dropped from Finder: their paths, like other terminals do.
             .drag_over::<ExternalPaths>(|s, _, _, _| s.border_2().border_color(theme::accent()))

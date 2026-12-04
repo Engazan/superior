@@ -1,7 +1,7 @@
 //! Keyboard shortcuts: the list of commands, their default keys per
 //! platform, and the keys the user set in Settings → Keyboard shortcuts.
 
-use crate::terminal::{Clear, Copy, Paste};
+use crate::terminal::{Clear, Copy, CopyOrInterrupt, Paste};
 use crate::ui::{
     CloseTab, CloseTerminal, DecreaseFont, IncreaseFont, NewTab, NewTerminal, NextPane, NextTab, OpenSettings, PrevPane,
     PrevTab, Quit, SaveFile, SelectTab, ToggleSidebar,
@@ -68,6 +68,8 @@ pub fn default_keys(id: &str) -> Vec<String> {
         "close-terminal" => vec![format!("{m}-w")],
         "next-pane" => vec![format!("{m}-]")],
         "prev-pane" => vec![format!("{m}-[")],
+        "copy" if cfg!(windows) => vec!["ctrl-shift-c".into(), "ctrl-c".into()],
+        "paste" if cfg!(windows) => vec!["ctrl-shift-v".into(), "ctrl-v".into()],
         "copy" => vec![format!("{m}-c")],
         "paste" => vec![format!("{m}-v")],
         "clear" => vec![format!("{m}-k")],
@@ -109,6 +111,7 @@ fn binding(id: &str, key: &str) -> Option<KeyBinding> {
         "close-terminal" => KeyBinding::new(key, CloseTerminal, None),
         "next-pane" => KeyBinding::new(key, NextPane, None),
         "prev-pane" => KeyBinding::new(key, PrevPane, None),
+        "copy" if cfg!(windows) && same(key, "ctrl-c") => KeyBinding::new(key, CopyOrInterrupt, term),
         "copy" => KeyBinding::new(key, Copy, term),
         "paste" => KeyBinding::new(key, Paste, term),
         "clear" => KeyBinding::new(key, Clear, term),
@@ -141,7 +144,7 @@ pub fn key_bindings(overrides: &Overrides) -> Vec<KeyBinding> {
 pub fn action_names() -> Vec<&'static str> {
     let mut names: Vec<&'static str> = COMMANDS
         .iter()
-        .filter_map(|c| binding(c.id, &default_keys(c.id).first()?.clone()))
+        .flat_map(|c| default_keys(c.id).into_iter().filter_map(move |key| binding(c.id, &key)))
         .map(|b| b.action().name())
         .collect();
     names.sort_unstable();
@@ -232,6 +235,17 @@ pub fn first_label(id: &str, overrides: &Overrides) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_supports_standard_clipboard_keys_without_losing_interrupt() {
+        assert_eq!(default_keys("copy"), ["ctrl-shift-c", "ctrl-c"]);
+        assert_eq!(default_keys("paste"), ["ctrl-shift-v", "ctrl-v"]);
+        let standard = binding("copy", "ctrl-shift-c").unwrap();
+        let conditional = binding("copy", "ctrl-c").unwrap();
+        assert_ne!(standard.action().name(), conditional.action().name());
+        assert!(action_names().contains(&conditional.action().name()));
+    }
 
     #[test]
     fn every_command_has_valid_default_keys() {

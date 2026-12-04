@@ -7,6 +7,8 @@ mod element;
 mod keys;
 mod scroll;
 mod snapshot;
+#[cfg(windows)]
+mod windows_clipboard;
 
 use crate::agents::Provider;
 use agent_activity::AgentActivity;
@@ -31,7 +33,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-pub use element::{Clear, Copy, Paste, TerminalStyle};
+pub use element::{Clear, Copy, CopyOrInterrupt, Paste, TerminalStyle};
 
 /// Output this recent counts as "working" when the title says nothing.
 const IDLE_AFTER: Duration = Duration::from_millis(600);
@@ -325,20 +327,29 @@ impl Terminal {
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let mode = *self.term.lock().mode();
         if let Some(bytes) = keys::to_esc(&event.keystroke, mode, self.style.option_as_meta) {
-            {
-                let mut term = self.term.lock();
-                term.scroll_display(Scroll::Bottom);
-                term.selection = None;
-            }
-            self.last_input = Some(Instant::now());
-            self.write(bytes);
-            cx.stop_propagation();
-            cx.notify();
+            self.send_key(bytes, cx);
         }
     }
 
-    /// Cmd+V: text as is; an image is saved to a file and its path pasted.
+    fn send_key(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        {
+            let mut term = self.term.lock();
+            term.scroll_display(Scroll::Bottom);
+            term.selection = None;
+        }
+        self.last_input = Some(Instant::now());
+        self.write(bytes);
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// Paste text or save a clipboard image and paste its path.
     pub fn paste(&mut self, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        if let Some(text) = windows_clipboard::read_text().filter(|text| !text.is_empty()) {
+            self.paste_text(&text);
+            return;
+        }
         let Some(item) = cx.read_from_clipboard() else { return };
         match item.text().filter(|t| !t.is_empty()) {
             Some(text) => self.paste_text(&text),
@@ -423,9 +434,13 @@ impl Terminal {
         self.style = style;
     }
 
-    pub fn copy(&mut self, cx: &mut Context<Self>) {
-        if let Some(text) = self.term.lock().selection_to_string().filter(|t| !t.is_empty()) {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+    fn copy(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let text = self.term.lock().selection_to_string().filter(|t| !t.is_empty());
+        if let Some(text) = text {
+            copy_text(text, window, cx);
+            true
+        } else {
+            false
         }
     }
 
@@ -494,7 +509,7 @@ impl Terminal {
         cx.notify();
     }
 
-    fn on_mouse_up(&mut self, cx: &mut Context<Self>) {
+    fn on_mouse_up(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.selecting = false;
         let mut term = self.term.lock();
         if term.selection.as_ref().is_some_and(|s| s.is_empty()) {
@@ -503,10 +518,26 @@ impl Terminal {
         let copied = self.style.copy_on_select.then(|| term.selection_to_string()).flatten().filter(|t| !t.is_empty());
         drop(term);
         if let Some(text) = copied {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            copy_text(text, window, cx);
         }
         cx.notify();
     }
+}
+
+#[cfg(windows)]
+fn copy_text(text: String, window: &Window, _: &mut Context<Terminal>) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    if let Ok(handle) = HasWindowHandle::window_handle(window) {
+        if let RawWindowHandle::Win32(handle) = handle.as_raw() {
+            let _ = windows_clipboard::write_text(handle.hwnd.get() as _, &text);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn copy_text(text: String, _: &Window, cx: &mut Context<Terminal>) {
+    cx.write_to_clipboard(ClipboardItem::new_string(text));
 }
 
 impl Layout {
