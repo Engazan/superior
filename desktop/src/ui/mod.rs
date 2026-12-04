@@ -175,10 +175,20 @@ impl Superior {
             }
         });
         // Output-based activity decays without new events; poll so dots go idle.
-        let activity_loop = cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_millis(250)).await;
-            if this.update(cx, |this, cx| this.check_activity(cx)).is_err() {
-                break;
+        let activity_loop = cx.spawn(async move |this, cx| {
+            let mut last_file_count = std::time::Instant::now();
+            loop {
+                cx.background_executor().timer(Duration::from_millis(250)).await;
+                let update = this.update(cx, |this, cx| {
+                    this.check_activity(cx);
+                    if last_file_count.elapsed() >= Duration::from_secs(5) {
+                        this.refresh_active_git_file_counts(cx);
+                        last_file_count = std::time::Instant::now();
+                    }
+                });
+                if update.is_err() {
+                    break;
+                }
             }
         });
         let focus = cx.focus_handle();

@@ -64,7 +64,20 @@ pub fn parse_status(raw: &str) -> Vec<FileChange> {
 }
 
 pub fn status(repo: &Path) -> Result<Vec<FileChange>, String> {
-    git(repo, &["status", "--porcelain=v1", "-z", "--untracked-files=all"]).map(|raw| parse_status(&raw))
+    git(repo, &["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"])
+        .map(|raw| parse_status(&raw))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileCounts {
+    pub changed: usize,
+    pub deleted: usize,
+}
+
+pub fn file_counts(repo: &Path) -> Result<FileCounts, String> {
+    let files = status(repo)?;
+    let deleted = files.iter().filter(|file| file.status == 'D').count();
+    Ok(FileCounts { changed: files.len() - deleted, deleted })
 }
 
 const SEP: char = '\u{1f}';
@@ -369,6 +382,15 @@ mod tests {
         let root_detail = commit_detail(&root, &commits[1].sha).unwrap();
         assert_eq!(root_detail.files.len(), 1);
         assert!(commit_diff(&root, &commits[1].sha, "a.txt", true).unwrap().contains("+one"));
+        assert_eq!(file_counts(&root).unwrap(), FileCounts { changed: 0, deleted: 0 });
+
+        std::fs::remove_file(root.join("a.txt")).unwrap();
+        std::fs::write(root.join("b.txt"), "staged\n").unwrap();
+        run(&["add", "b.txt"]);
+        std::fs::write(root.join("b.txt"), "staged and changed\n").unwrap();
+        std::fs::write(root.join("c.txt"), "untracked\n").unwrap();
+        assert_eq!(file_counts(&root).unwrap(), FileCounts { changed: 2, deleted: 1 });
+
         std::fs::remove_dir_all(root).unwrap();
     }
 }

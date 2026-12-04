@@ -4,6 +4,7 @@
 use super::widgets::Tooltip;
 use super::Superior;
 use crate::git::{self, SyncAction, SyncStatus};
+use crate::gitdata::{self, FileCounts};
 use crate::icons::icon;
 use crate::state::Target;
 use crate::theme;
@@ -15,6 +16,8 @@ pub struct GitState {
     pub status: Option<SyncStatus>,
     pub loaded: bool,
     pub busy: bool,
+    file_counts: Option<FileCounts>,
+    counting_files: bool,
 }
 
 impl Superior {
@@ -26,10 +29,42 @@ impl Superior {
         cx.spawn(async move |this, cx| {
             let status = task.await;
             let _ = this.update(cx, |this, cx| {
-                let entry = this.git.entry(target).or_default();
+                let entry = this.git.entry(target.clone()).or_default();
                 entry.status = status;
                 entry.loaded = true;
+                this.refresh_git_file_counts(&target, cx);
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn refresh_active_git_file_counts(&mut self, cx: &mut Context<Self>) {
+        if self.mode == super::AppMode::Agents && self.view == super::MainView::Terminals {
+            if let Some(target) = self.state.active_target() {
+                self.refresh_git_file_counts(&target, cx);
+            }
+        }
+    }
+
+    fn refresh_git_file_counts(&mut self, target: &Target, cx: &mut Context<Self>) {
+        let Some(path) = self.state.target_path(target) else { return };
+        let Some(state) = self.git.get_mut(target) else { return };
+        if state.counting_files || state.status.is_none() {
+            return;
+        }
+        state.counting_files = true;
+        let target = target.clone();
+        let task = cx.background_executor().spawn(async move { gitdata::file_counts(&path).ok() });
+        cx.spawn(async move |this, cx| {
+            let counts = task.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(state) = this.git.get_mut(&target) else { return };
+                state.counting_files = false;
+                if state.file_counts != counts {
+                    state.file_counts = counts;
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -142,6 +177,32 @@ impl Superior {
                 .when(!busy, |el| el.on_click(cx.listener(|this, _, _, cx| this.sync_click(cx))))
         });
 
-        Some(div().flex().items_center().gap_1().child(branch).children(sync).into_any_element())
+        let file_counts = state.file_counts.map(|counts| {
+            let total = counts.changed + counts.deleted;
+            let unit = if total == 1 { "file" } else { "files" };
+            div()
+                .id("git-file-counts")
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_1p5()
+                .px_1()
+                .text_xs()
+                .tooltip(Tooltip::text(format!(
+                    "{total} uncommitted {unit}. + Added or changed. − Deleted."
+                )))
+                .child(
+                    div()
+                        .text_color(if counts.changed == 0 { theme::fg_muted() } else { theme::status() })
+                        .child(format!("+{}", counts.changed)),
+                )
+                .child(
+                    div()
+                        .text_color(if counts.deleted == 0 { theme::fg_muted() } else { theme::danger() })
+                        .child(format!("−{}", counts.deleted)),
+                )
+        });
+
+        Some(div().flex().items_center().gap_1().child(branch).children(sync).children(file_counts).into_any_element())
     }
 }
