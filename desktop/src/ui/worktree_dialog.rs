@@ -5,7 +5,7 @@ use super::Superior;
 use crate::git;
 use crate::state::Target;
 use crate::theme;
-use gpui::{div, prelude::*, px, AnyElement, Context, FocusHandle, KeyDownEvent, MouseButton, Window};
+use gpui::{div, prelude::*, px, AnyElement, Context, FocusHandle, KeyDownEvent, MouseButton, PromptLevel, Window};
 
 pub struct WorktreeDialog {
     pub workspace: String,
@@ -75,17 +75,19 @@ impl Superior {
         cx.notify();
     }
 
-    /// `git worktree remove`; git refuses when the worktree has changes.
-    pub fn remove_worktree(&mut self, target: &Target, cx: &mut Context<Self>) {
+    /// `git worktree remove`. When the worktree has modified or untracked
+    /// files, ask before deleting them with `--force`.
+    pub fn remove_worktree(&mut self, target: &Target, force: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(wt_id) = target.worktree.clone() else { return };
         let Some(ws) = self.state.workspace(&target.workspace) else { return };
-        let Some(path) = ws.worktrees.iter().find(|w| w.id == wt_id).map(|w| w.path.clone()) else { return };
+        let Some(worktree) = ws.worktrees.iter().find(|w| w.id == wt_id) else { return };
+        let (path, branch) = (worktree.path.clone(), worktree.branch.clone());
         let repo = ws.path.clone();
         let target = target.clone();
-        let task = cx.background_executor().spawn(async move { git::remove_worktree(&repo, &path) });
-        cx.spawn(async move |this, cx| {
+        let task = cx.background_executor().spawn(async move { git::remove_worktree(&repo, &path, force) });
+        cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 match result {
                     Ok(()) => {
                         this.stop_terminals(|pane_target| *pane_target == target, cx);
@@ -93,7 +95,22 @@ impl Superior {
                         this.save();
                         this.refresh_branches();
                     }
-                    Err(err) => this.notice = Some(format!("Cannot remove worktree: {err}")),
+                    Err(git::RemoveWorktreeError::Changes) => {
+                        let answer = window.prompt(
+                            PromptLevel::Warning,
+                            &format!("Remove the worktree {branch} with its changes?"),
+                            Some("It has modified or untracked files. Removing it deletes them. Commits on the branch stay."),
+                            &["Cancel", "Remove with changes"],
+                            cx,
+                        );
+                        cx.spawn_in(window, async move |this, cx| {
+                            if answer.await.ok() == Some(1) {
+                                let _ = this.update_in(cx, |this, window, cx| this.remove_worktree(&target, true, window, cx));
+                            }
+                        })
+                        .detach();
+                    }
+                    Err(git::RemoveWorktreeError::Failed(err)) => this.notice = Some(format!("Cannot remove worktree: {err}")),
                 }
                 cx.notify();
             });

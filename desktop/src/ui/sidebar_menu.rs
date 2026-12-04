@@ -65,7 +65,7 @@ impl Superior {
             }
             Action::SetImage => self.pick_workspace_image(&target.workspace, cx),
             Action::RemoveImage => self.clear_workspace_image(&target.workspace, cx),
-            Action::RemoveWorktree => self.remove_worktree(&target, cx),
+            Action::RemoveWorktree => self.remove_worktree(&target, false, window, cx),
             Action::RemoveWorkspace => self.remove_workspace(&target.workspace, window, cx),
             Action::Rename => self.start_workspace_rename(&target.workspace, window, cx),
             Action::Layout => {

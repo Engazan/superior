@@ -127,8 +127,33 @@ pub fn add_worktree(repo: &Path, branch: &str) -> Result<PathBuf, String> {
 }
 
 /// Remove a worktree. Git refuses when it has uncommitted changes.
-pub fn remove_worktree(repo: &Path, path: &Path) -> Result<(), String> {
-    git(repo, &["worktree", "remove", &path.to_string_lossy()])?;
+/// Why `git worktree remove` failed.
+#[derive(Debug, PartialEq)]
+pub enum RemoveWorktreeError {
+    /// The worktree has modified or untracked files; `force` deletes them.
+    Changes,
+    Failed(String),
+}
+
+/// `git worktree remove`. Without `force`, git keeps a worktree with
+/// modified or untracked files. A folder that is already gone is pruned.
+pub fn remove_worktree(repo: &Path, path: &Path, force: bool) -> Result<(), RemoveWorktreeError> {
+    if !path.exists() {
+        return git(repo, &["worktree", "prune"]).map(drop).map_err(RemoveWorktreeError::Failed);
+    }
+    let path = path.to_string_lossy();
+    let mut args = vec!["worktree", "remove"];
+    if force {
+        args.push("--force");
+    }
+    args.push(&path);
+    git(repo, &args).map_err(|err| {
+        if !force && err.contains("modified or untracked files") {
+            RemoveWorktreeError::Changes
+        } else {
+            RemoveWorktreeError::Failed(err)
+        }
+    })?;
     let _ = git(repo, &["worktree", "prune"]);
     Ok(())
 }
@@ -304,7 +329,16 @@ mod tests {
         let wt = add_worktree(&repo, "feat/test").unwrap();
         assert_eq!(read_branch(&wt).as_deref(), Some("feat/test"));
         assert_eq!(list_worktrees(&repo).unwrap().len(), 1);
-        remove_worktree(&repo, &wt).unwrap();
+        std::fs::write(wt.join("draft.txt"), "untracked").unwrap();
+        assert_eq!(remove_worktree(&repo, &wt, false), Err(RemoveWorktreeError::Changes));
+        assert!(wt.join("draft.txt").exists());
+        remove_worktree(&repo, &wt, true).unwrap();
+        assert!(list_worktrees(&repo).unwrap().is_empty());
+
+        // A worktree folder that was deleted by hand is only pruned.
+        let gone = add_worktree(&repo, "feat/gone").unwrap();
+        std::fs::remove_dir_all(&gone).unwrap();
+        remove_worktree(&repo, &gone, false).unwrap();
         assert!(list_worktrees(&repo).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(wt.parent().unwrap());
         std::fs::remove_dir_all(root).unwrap();
