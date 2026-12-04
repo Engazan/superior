@@ -15,77 +15,58 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  quality:
-    name: Lint, test and build
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: desktop
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          # Use the minimum Node 22 release supported by the desktop tooling.
-          node-version: 22.13.0
-          cache: npm
-          cache-dependency-path: desktop/package-lock.json
-
-      - name: Install Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential python3
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Test
-        run: npm test
-
-      - name: Test relay
-        run: npm ci --prefix ../server && npm test --prefix ../server
-
-      - name: Build relay container
-        run: docker build -t superior-relay:ci ../server
-
-      - name: Build
-        run: npm run build
-
-      - name: Enforce renderer bundle budget
-        run: npm run check:bundle
-
-  platform-smoke:
-    name: Smoke (${{ matrix.os }})
+  desktop:
+    name: Desktop (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [ubuntu-22.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: desktop
     steps:
       - uses: actions/checkout@v4
 
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      # GPUI links against X11/Wayland, xkbcommon, Vulkan and fontconfig.
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig1-dev libfreetype6-dev
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build
+        run: cargo build --locked --release
+
+  relay:
+    name: Relay server
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22.13.0
           cache: npm
-          cache-dependency-path: desktop/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Test including daemon lifecycle
-        run: npm test
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - name: Build relay container
+        run: docker build -t superior-relay:ci .
 
   mobile:
     name: Mobile checks and native bundles

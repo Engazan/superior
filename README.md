@@ -39,7 +39,7 @@ The Windows build is unsigned, so SmartScreen may warn on first run — choose
 The repository is split into three applications, each with its own dependencies
 and commands:
 
-- [`desktop/`](desktop/) — Electron desktop app, including source, build scripts,
+- [`desktop/`](desktop/) — Rust + GPUI desktop app, including source, build scripts,
   packaging assets and configuration.
 - [`mobile/`](mobile/README.md) — Expo / React Native companion for iOS and Android.
 - [`server/`](server/README.md) — encrypted relay connecting the desktop and mobile apps.
@@ -50,29 +50,32 @@ and build the desktop app from `desktop/`.
 
 ## Stack
 
-Electron + React + TypeScript + Vite (`electron-vite`) + Tailwind CSS, with `node-pty`
-for true-TTY process execution and `@xterm/xterm` for terminal rendering.
+Rust + [GPUI](https://www.gpui.rs) for the UI, with `alacritty_terminal` for the PTY and
+terminal emulation. Packages are built with `cargo-packager` (Windows, Linux) and
+`desktop/build/package-mac.sh` (macOS: sign, notarize, dmg and zip).
 
 ## Scripts
 
-Run the desktop commands from `desktop/`:
+Run the desktop commands from `desktop/` (Rust stable):
 
 ```bash
 cd desktop
-npm install      # installs dependencies (Node 22.13+)
-npm run dev      # launch the app in development (HMR)
-npm run build    # type-check + build main/preload/renderer into out/
-npm start        # preview the production build
-npm run rebuild  # manually rebuild node-pty if Electron is upgraded
+cargo run              # launch the app
+cargo test             # unit tests
+cargo build --release  # optimized build
 
-npm run dist:mac    # package a macOS dmg/zip
-npm run dist:win    # package a Windows nsis installer/zip
-npm run dist:linux  # package a Linux AppImage/deb
+cargo install cargo-packager --locked
+./build/package-mac.sh                                   # macOS dmg/zip
+cargo packager --release --formats nsis                  # Windows installer
+cargo packager --release --formats deb,appimage          # Linux AppImage/deb
+python3 build/release.py mac|win|linux                   # release names + updater metadata
 ```
 
 Builds run per-platform on their native OS (CI uses a macOS/Windows/Linux matrix —
-see `.github/workflows/ci.yml` and `release.yml`). `node-pty` is a native module, so packaging on
-Windows needs the VS Build Tools + Python and Linux needs `build-essential` + `python3`.
+see `.github/workflows/ci.yml` and `release.yml`). Linux needs the X11/Wayland,
+xkbcommon, Vulkan and fontconfig development packages listed in the workflows.
+Releases keep the former Electron asset names and `latest*.yml` metadata, so
+existing Electron installs offer the Rust app as their next update.
 
 ## How it works
 

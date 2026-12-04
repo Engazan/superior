@@ -1,0 +1,53 @@
+[package]
+name = "superior"
+version = "0.42.0"
+edition = "2021"
+description = "Superior: workspaces, terminals and coding agents in one desktop app."
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "superior"
+path = "src/main.rs"
+
+[dependencies]
+gpui = { version = "0.2.2", features = ["runtime_shaders"] }
+alacritty_terminal = "0.26.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "6"
+uuid = { version = "1", features = ["v4"] }
+futures = "0.3"
+ureq = { version = "3", features = ["json"] }
+sha2 = "0.10"
+anyhow = "1"
+url = "2"
+base64 = "0.22"
+tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+aes-gcm = "0.10"
+hkdf = "0.12"
+qrcode = { version = "0.14", default-features = false }
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+
+# cargo-packager: Windows (NSIS) and Linux (deb, AppImage) packages.
+# macOS is packaged, signed and notarized by build/package-mac.sh.
+[package.metadata.packager]
+productName = "Superior"
+identifier = "com.superior.app"
+homepage = "https://github.com/Engazan/superior"
+publisher = "Superior"
+authors = ["Superior"]
+category = "DeveloperTool"
+outDir = "dist"
+icons = ["build/icons/32x32.png", "build/icons/128x128.png", "build/icons/256x256.png", "build/icons/512x512.png"]
+beforePackagingCommand = "cargo build --release"
+binaries = [{ path = "superior", main = true }]
+
+[package.metadata.packager.nsis]
+installMode = "currentUser"
+
+[package.metadata.packager.deb]
+depends = ["libxkbcommon-x11-0", "libvulkan1", "libwayland-client0", "libfontconfig1"]

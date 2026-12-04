@@ -1,8 +1,12 @@
 name: Release
 
-# Pushing a version tag (e.g. v0.1.0) builds the macOS, Windows and Linux apps
+# Pushing a version tag (e.g. v0.42.0) builds the macOS, Windows and Linux apps
 # and publishes them as assets on a GitHub Release for that tag, after all
 # desktop, relay and mobile CI checks pass for the same commit.
+#
+# The assets keep the Electron app's names and electron-updater metadata
+# (latest-mac.yml, latest.yml, latest-linux.yml), so Electron installs offer
+# this Rust app as their next version.
 on:
   push:
     tags: ['v*']
@@ -24,90 +28,99 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            script: dist:mac
+            target: mac
           - os: windows-latest
-            script: dist:win
-          - os: ubuntu-latest
-            script: dist:linux
+            target: win
+          # The oldest supported Ubuntu keeps the AppImage's glibc needs low.
+          - os: ubuntu-22.04
+            target: linux
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: desktop
+        shell: bash
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
-        with:
-          # Use the minimum Node 22 release supported by the desktop tooling.
-          node-version: 22.13.0
-          cache: npm
-          cache-dependency-path: desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
 
-      # node-pty ships Windows/macOS prebuilds, but Linux is compiled during
-      # npm ci and therefore needs a native build toolchain.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      - name: Check the tag matches the app version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match desktop/Cargo.toml version $version" >&2
+            exit 1
+          fi
+
       - name: Install Linux build dependencies
-        if: matrix.os == 'ubuntu-latest'
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential python3
+          sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig1-dev libfreetype6-dev file
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Install cargo-packager
+        run: cargo install cargo-packager --locked --version 0.11.8
 
-      - name: Lint
-        run: npm run lint
-
-      - name: Test
-        run: npm test
-
-      - name: Build and package
-        run: npm run ${{ matrix.script }}
+      # Import the Developer ID certificate (same secrets as the Electron
+      # build) into a temporary keychain, for signing and notarization.
+      - name: Prepare macOS signing
+        if: runner.os == 'macOS'
         env:
-          SUPERIOR_RELAY_URL: ${{ vars.SUPERIOR_RELAY_URL }}
-          # macOS Developer ID signing + notarization. CSC_* are scoped to the
-          # mac runner because electron-builder also reads CSC_LINK for Windows
-          # signing — leaking the mac cert there would break the Windows build.
-          # The APPLE_* vars are only read by the mac notarization path, so they
-          # are harmless (and empty) on the other runners.
-          CSC_LINK: ${{ matrix.os == 'macos-latest' && secrets.MAC_CSC_LINK || '' }}
-          CSC_KEY_PASSWORD: ${{ matrix.os == 'macos-latest' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
+          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+        run: |
+          if [ -z "$MAC_CSC_LINK" ]; then
+            echo "No signing certificate: the macOS app will not be signed."
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/build.keychain-db"
+          password=$(openssl rand -base64 24)
+          echo "$MAC_CSC_LINK" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$MAC_CSC_KEY_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+          identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -1)
+          echo "MAC_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+
+      - name: Build and package (macOS)
+        if: runner.os == 'macOS'
+        env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: ./build/package-mac.sh
 
-      - name: Verify platform artifacts
-        run: node build/verify-artifacts.cjs ${{ matrix.script }}
+      - name: Build and package (Windows)
+        if: runner.os == 'Windows'
+        run: cargo packager --release --formats nsis
 
-      # electron-updater reads the installer name from latest.yml. Keep this
-      # check next to the Windows build so a mismatched published filename
-      # cannot turn the in-app update into a failed/manual download.
-      - name: Verify Windows updater artifacts
-        if: matrix.os == 'windows-latest'
-        shell: bash
+      - name: Build and package (Linux)
+        if: runner.os == 'Linux'
+        env:
+          # linuxdeploy runs without FUSE on CI runners.
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: cargo packager --release --formats deb,appimage
+
+      - name: Release names and updater metadata
         run: |
-          node - <<'NODE'
-          const fs = require('node:fs')
-          const path = require('node:path')
-
-          const metadataPath = path.join('dist', 'latest.yml')
-          const metadata = fs.readFileSync(metadataPath, 'utf8')
-          const installerNames = [...metadata.matchAll(/^\s*-\s+url:\s+(.+)\s*$/gm)].map(([, name]) => name.trim())
-
-          if (installerNames.length === 0) {
-            throw new Error(`${metadataPath} does not contain an update installer`)
-          }
-
-          const missing = installerNames.filter((name) => !fs.existsSync(path.join('dist', name)))
-          if (missing.length > 0) {
-            throw new Error(`Windows updater metadata references missing artifact(s): ${missing.join(', ')}`)
-          }
-          NODE
+          py=python3
+          command -v python3 > /dev/null || py=python
+          $py build/release.py ${{ matrix.target }}
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: superior-${{ matrix.os }}
+          name: superior-${{ matrix.target }}
           path: |
             desktop/dist/*.dmg
             desktop/dist/*.zip
@@ -115,7 +128,6 @@ jobs:
             desktop/dist/*.AppImage
             desktop/dist/*.deb
             desktop/dist/*.yml
-            desktop/dist/*.blockmap
           if-no-files-found: error
 
   publish:
@@ -140,5 +152,4 @@ jobs:
             dist/*.AppImage
             dist/*.deb
             dist/*.yml
-            dist/*.blockmap
           fail_on_unmatched_files: true
