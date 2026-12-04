@@ -18,7 +18,7 @@ impl Superior {
     }
 
     pub fn focus_active(&self, window: &mut Window, cx: &mut App) {
-        if self.view == MainView::Terminals {
+        if self.view == MainView::Terminals && self.mode == super::AppMode::Agents {
             if let Some(session) = self.active_panes().and_then(|panes| panes.session(panes.focused()?)) {
                 if session.offline {
                     window.focus(&self.focus);

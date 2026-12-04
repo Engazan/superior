@@ -53,6 +53,10 @@ impl Superior {
             Appearance::Light => false,
             Appearance::System => matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark),
         };
+        let editor_theme = if dark { gpui_component::ThemeMode::Dark } else { gpui_component::ThemeMode::Light };
+        if cx.global::<gpui_component::Theme>().mode != editor_theme {
+            gpui_component::Theme::change(editor_theme, None, cx);
+        }
         if theme::is_dark() != dark {
             theme::set_dark(dark);
             for panes in self.panes.values() {

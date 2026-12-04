@@ -1,7 +1,7 @@
 //! Tiled terminal panes: each pane has a header (drag to move, × to close);
 //! dividers between panes drag to resize.
 
-use super::Superior;
+use super::{file_explorer::FileDrag, Superior};
 use crate::agents::{otel, Provider};
 use crate::icons::{icon, provider_icon, terminal_icon};
 use crate::panes::{Axis, Direction, PaneNode};
@@ -154,6 +154,7 @@ impl Superior {
         let chat_target = target.clone();
         let has_chat = !offline && session.chat.is_some();
         let show_chat = has_chat && session.show_chat;
+        let drop_terminal = term.clone();
         let recovery = offline.then(|| {
             let recovery_target = target.clone();
             let shell_target = target.clone();
@@ -322,6 +323,19 @@ impl Superior {
                 }
                 cx.notify();
             }))
+            .when(!offline && !show_chat && !exited, |el| {
+                el.drag_over::<FileDrag>(|style, _, _, _| style.border_color(theme::accent()))
+                    .on_drop(cx.listener(move |this, file: &FileDrag, window, cx| {
+                        let path = file.path();
+                        if path.to_str().is_none_or(|text| text.chars().any(char::is_control)) {
+                            return;
+                        }
+                        cx.stop_propagation();
+                        drop_terminal.update(cx, |term, _| term.paste_paths(&[path]));
+                        this.mark_focused(id, cx);
+                        crate::terminal::focus(&drop_terminal, window, cx);
+                    }))
+            })
             .child(header)
             .child(div().flex_1().min_h_0().child(body))
             .children(overlay)

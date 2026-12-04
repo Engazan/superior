@@ -3,11 +3,13 @@
 mod agents;
 mod attachments;
 mod chat;
+mod file_content;
 mod forge;
 mod git;
 mod gitdata;
 mod panes;
 mod profiles;
+mod project_files;
 mod relay;
 mod icons;
 mod usage;
@@ -28,6 +30,7 @@ use terminal::{Clear, Copy, Paste};
 use ui::{
     CloseTab, CloseTerminal, DecreaseFont, IncreaseFont, NewTab, NewTerminal, NextPane, NextTab, OpenSettings, PrevPane, PrevTab,
     Quit, SelectTab, Superior, ToggleSidebar,
+    SaveFile,
 };
 
 fn key_bindings() -> Vec<KeyBinding> {
@@ -53,6 +56,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PrevTab, None),
         KeyBinding::new(&format!("{m}-q"), Quit, None),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-s" } else { "ctrl-s" }, SaveFile, Some("FileEditor")),
         KeyBinding::new(&format!("{m}-v"), Paste, term),
         KeyBinding::new(&format!("{m}-c"), Copy, term),
         KeyBinding::new(&format!("{m}-k"), Clear, term),
@@ -106,6 +110,7 @@ fn main() {
         }
     };
     Application::new().with_assets(icons::Assets).run(|cx: &mut App| {
+        gpui_component::init(cx);
         cx.bind_keys(key_bindings());
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.set_menus(vec![
@@ -144,7 +149,10 @@ fn main() {
                 window_min_size: Some(size(px(720.0), px(420.0))),
                 ..Default::default()
             },
-            |window, cx| cx.new(|cx| Superior::new(window, cx)),
+            |window, cx| {
+                let superior = cx.new(|cx| Superior::new(window, cx));
+                cx.new(|cx| gpui_component::Root::new(superior, window, cx))
+            },
         );
         if let Err(err) = window {
             eprintln!("superior: cannot open window: {err}");

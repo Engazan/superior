@@ -87,6 +87,7 @@ impl Superior {
             let (id, glyph, label) = match panel {
                 AppMode::Agents => ("mode-agents", icon("terminal", 14.0, color), panel.label().to_string()),
                 AppMode::Git => ("mode-git", icon("branch", 14.0, color), panel.label().to_string()),
+                AppMode::Files => ("mode-files", icon("folder", 14.0, color), panel.label().to_string()),
                 AppMode::Dashboard => {
                     let forge = forge?;
                     ("mode-dashboard", forge_mark(forge, 14.0, color), format!("{} dashboard", forge.label()))

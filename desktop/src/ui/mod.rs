@@ -7,6 +7,8 @@ mod branch_picker;
 mod chat_items;
 mod chat_view;
 mod dashboard;
+mod file_explorer;
+mod file_editor;
 mod footer;
 mod footer_menu;
 mod git_bar;
@@ -91,6 +93,7 @@ pub struct Session {
 }
 
 pub use tabs::{SelectTab, TargetPanes};
+pub use file_editor::SaveFile;
 pub use crate::workspace_layout::AppMode;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -136,6 +139,8 @@ pub struct Superior {
     pub footer_menu: bool,
     pub settings_section: settings::SettingsSection,
     layout_feedback: Option<Result<&'static str, &'static str>>,
+    file_explorer: Option<file_explorer::FileExplorer>,
+    file_editor: file_editor::FileEditor,
     terminal_preset_form: Option<settings_presets::TerminalPresetForm>,
     pub integration_form: Option<settings_integrations::IntegrationForm>,
     /// Workspace id → its forge repository, when one integration hosts it.
@@ -219,13 +224,16 @@ impl Superior {
             std::future::ready(())
         });
         let view = cx.weak_entity();
-        window.on_window_should_close(cx, move |_, cx| {
-            let _ = view.update(cx, |this, _| {
+        window.on_window_should_close(cx, move |window, cx| {
+            view.update(cx, |this, cx| {
+                if !this.confirm_file_editor_exit(window, cx) {
+                    return false;
+                }
                 if this.terminal_layout_dirty {
                     this.save_terminals();
                 }
-            });
-            true
+                true
+            }).unwrap_or(true)
         });
         let mut this = Self {
             state: AppState::load(),
@@ -255,6 +263,8 @@ impl Superior {
             relay: relay::RelayRuntime::new(),
             settings_section: settings::SettingsSection::General,
             layout_feedback: None,
+            file_explorer: None,
+            file_editor: file_editor::FileEditor::default(),
             terminal_preset_form: None,
             integration_form: None,
             forge_projects: HashMap::new(),
@@ -358,6 +368,8 @@ impl Superior {
             window.focus(&self.focus);
         } else if mode == AppMode::Dashboard {
             self.load_dashboard(false, cx);
+            window.focus(&self.focus);
+        } else if mode == AppMode::Files {
             window.focus(&self.focus);
         } else {
             self.focus_active(window, cx);
@@ -525,6 +537,11 @@ impl Render for Superior {
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &CloseTerminal, window, cx| this.close_focused(window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.toggle_settings(window, cx)))
+            .on_action(cx.listener(|this, _: &Quit, window, cx| {
+                if this.confirm_file_editor_exit(window, cx) {
+                    cx.quit();
+                }
+            }))
             .on_action(cx.listener(|this, _: &IncreaseFont, _, cx| this.change_font_size(1.0, cx)))
             .on_action(cx.listener(|this, _: &DecreaseFont, _, cx| this.change_font_size(-1.0, cx)))
             .on_action(cx.listener(|this, _: &NextPane, window, cx| this.cycle_pane(1, window, cx)))
@@ -553,6 +570,7 @@ impl Render for Superior {
             .children(self.render_add_project(cx))
             .children(self.render_terminal_preset_form(window, cx))
             .children(self.render_sidebar_menu(cx))
+            .children(self.render_file_overlays(cx))
             .children(self.render_tab_menu(cx))
             .children(self.render_footer_menu(cx))
             .children(self.render_onboarding(cx))

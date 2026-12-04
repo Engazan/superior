@@ -7,17 +7,23 @@ pub enum AppMode {
     Agents,
     Git,
     Dashboard,
+    Files,
 }
 
 impl AppMode {
-    pub const ALL: [Self; 3] = [Self::Agents, Self::Git, Self::Dashboard];
+    pub const ALL: [Self; 4] = [Self::Agents, Self::Git, Self::Dashboard, Self::Files];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Agents => "Agents",
             Self::Git => "Git",
             Self::Dashboard => "Dashboard",
+            Self::Files => "Files",
         }
+    }
+
+    pub fn required(self) -> bool {
+        matches!(self, Self::Agents | Self::Files)
     }
 }
 
@@ -47,6 +53,8 @@ impl PanelPosition {
 pub struct WorkspaceLayout {
     panels: Vec<AppMode>,
     waiting_agents: PanelPosition,
+    #[serde(default)]
+    file_explorer: PanelPosition,
 }
 
 impl Default for WorkspaceLayout {
@@ -54,6 +62,7 @@ impl Default for WorkspaceLayout {
         Self {
             panels: AppMode::ALL.to_vec(),
             waiting_agents: PanelPosition::Disabled,
+            file_explorer: PanelPosition::Disabled,
         }
     }
 }
@@ -70,7 +79,7 @@ impl WorkspaceLayout {
     pub fn set_enabled(&mut self, panel: AppMode, enabled: bool) {
         if enabled && !self.is_enabled(panel) {
             self.panels.push(panel);
-        } else if !enabled && panel != AppMode::Agents {
+        } else if !enabled && !panel.required() {
             self.panels.retain(|p| *p != panel);
         }
     }
@@ -95,6 +104,14 @@ impl WorkspaceLayout {
         self.waiting_agents = position;
     }
 
+    pub fn file_explorer(&self) -> PanelPosition {
+        self.file_explorer
+    }
+
+    pub fn set_file_explorer(&mut self, position: PanelPosition) {
+        self.file_explorer = position;
+    }
+
     pub fn export(&self) -> serde_json::Result<String> {
         serde_json::to_string_pretty(&LayoutFile {
             version: 1,
@@ -114,7 +131,12 @@ impl WorkspaceLayout {
         if !file.layout.valid() {
             return Err("The layout must include Agents and can list each panel only once.");
         }
-        Ok(file.layout)
+        Ok(file.layout.with_files_panel())
+    }
+
+    fn with_files_panel(mut self) -> Self {
+        self.set_enabled(AppMode::Files, true);
+        self
     }
 
     fn valid(&self) -> bool {
@@ -138,6 +160,7 @@ pub fn deserialize_saved<'de, D: Deserializer<'de>>(data: D) -> Result<Workspace
     Ok(serde_json::from_value::<WorkspaceLayout>(value)
         .ok()
         .filter(WorkspaceLayout::valid)
+        .map(WorkspaceLayout::with_files_panel)
         .unwrap_or_default())
 }
 
@@ -160,7 +183,11 @@ mod tests {
         layout.set_enabled(AppMode::Dashboard, false);
         layout.move_panel(AppMode::Git, -1);
         layout.set_waiting_agents(PanelPosition::Right);
-        assert_eq!(layout.panels(), &[AppMode::Git, AppMode::Agents]);
+        layout.set_file_explorer(PanelPosition::Left);
+        assert_eq!(
+            layout.panels(),
+            &[AppMode::Git, AppMode::Agents, AppMode::Files]
+        );
         assert_eq!(
             WorkspaceLayout::import(&layout.export().unwrap()),
             Ok(layout)
@@ -172,6 +199,7 @@ mod tests {
         let json = r#"{"version":1,"layout":{"panels":["agents"],"waiting_agents":"hidden"}}"#;
         let layout = WorkspaceLayout::import(json).unwrap();
         assert_eq!(layout.waiting_agents(), PanelPosition::Disabled);
+        assert_eq!(layout.file_explorer(), PanelPosition::Disabled);
         assert!(layout
             .export()
             .unwrap()

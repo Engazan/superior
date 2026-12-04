@@ -37,6 +37,9 @@ impl Superior {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.mode == AppMode::Files {
+            return self.render_files_view(cx);
+        }
         let sidebar_width = if self.mode != AppMode::Agents {
             0.0
         } else if self.state.sidebar_collapsed {
@@ -44,17 +47,75 @@ impl Superior {
         } else {
             self.state.sidebar_width
         };
-        let position = self
+        let (files, mut waiting) = self
             .state
             .active()
-            .map_or(PanelPosition::Disabled, |ws| ws.layout.waiting_agents());
-        let width =
-            (f32::from(window.viewport_size().width) - sidebar_width - 300.0).clamp(128.0, 224.0);
-        let (left, right) = match position {
-            PanelPosition::Disabled => (None, None),
-            PanelPosition::Left => (Some(self.render_waiting_agents(position, width, cx)), None),
-            PanelPosition::Right => (None, Some(self.render_waiting_agents(position, width, cx))),
+            .map_or((PanelPosition::Disabled, PanelPosition::Disabled), |ws| {
+                (ws.layout.file_explorer(), ws.layout.waiting_agents())
+            });
+        let available = f32::from(window.viewport_size().width) - sidebar_width;
+        // Stack both modules beside each other vertically on narrow windows.
+        if available < 660.0
+            && files != PanelPosition::Disabled
+            && waiting != PanelPosition::Disabled
+        {
+            waiting = files;
+        }
+        let file_panel = if files == PanelPosition::Disabled {
+            self.file_explorer = None;
+            None
+        } else {
+            self.render_file_explorer(cx)
         };
+        let waiting_panel =
+            (waiting != PanelPosition::Disabled).then(|| self.render_waiting_agents(cx));
+        let content_width = (available - 280.0).max(128.0);
+        let side_count = if files != PanelPosition::Disabled
+            && waiting != PanelPosition::Disabled
+            && files != waiting
+        {
+            2.0
+        } else {
+            1.0
+        };
+        let column = |side, file_panel: Option<AnyElement>, waiting_panel: Option<AnyElement>| {
+            if file_panel.is_none() && waiting_panel.is_none() {
+                return None;
+            }
+            let width =
+                (content_width / side_count).min(if file_panel.is_some() { 260.0 } else { 224.0 });
+            Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .min_h_0()
+                    .w(px(width))
+                    .bg(theme::panel())
+                    .border_color(theme::edge())
+                    .when(side == PanelPosition::Left, |el| el.border_r_1())
+                    .when(side == PanelPosition::Right, |el| el.border_l_1())
+                    .children(file_panel)
+                    .children(waiting_panel)
+                    .into_any_element(),
+            )
+        };
+        let mut file_panel = file_panel;
+        let mut waiting_panel = waiting_panel;
+        let left = column(
+            PanelPosition::Left,
+            if files == PanelPosition::Left {
+                file_panel.take()
+            } else {
+                None
+            },
+            if waiting == PanelPosition::Left {
+                waiting_panel.take()
+            } else {
+                None
+            },
+        );
+        let right = column(PanelPosition::Right, file_panel, waiting_panel);
         let content = match self.mode {
             AppMode::Agents => div()
                 .id("agents-body")
@@ -70,6 +131,7 @@ impl Superior {
                 .into_any_element(),
             AppMode::Git => self.render_git_view(window, cx),
             AppMode::Dashboard => self.render_dashboard(window, cx),
+            AppMode::Files => unreachable!("Files has its own layout"),
         };
         div()
             .flex()
@@ -81,12 +143,7 @@ impl Superior {
             .into_any_element()
     }
 
-    fn render_waiting_agents(
-        &self,
-        position: PanelPosition,
-        width: f32,
-        cx: &Context<Self>,
-    ) -> AnyElement {
+    fn render_waiting_agents(&self, cx: &Context<Self>) -> AnyElement {
         let mut rows = Vec::new();
         for ws in self
             .state
@@ -167,13 +224,10 @@ impl Superior {
         div()
             .flex()
             .flex_col()
-            .flex_none()
+            .flex_1()
             .min_h_0()
-            .w(px(width))
-            .bg(theme::panel())
+            .border_t_1()
             .border_color(theme::edge())
-            .when(position == PanelPosition::Left, |el| el.border_r_1())
-            .when(position == PanelPosition::Right, |el| el.border_l_1())
             .child(
                 div()
                     .flex_none()
@@ -222,6 +276,11 @@ impl Superior {
         edit(&mut workspace.layout);
         let enable_git = !git_enabled && workspace.layout.is_enabled(AppMode::Git);
         let enable_dashboard = workspace.layout.is_enabled(AppMode::Dashboard);
+        if workspace.layout.file_explorer() == PanelPosition::Disabled
+            && self.mode != AppMode::Files
+        {
+            self.file_explorer = None;
+        }
         self.mode = self.available_mode(self.mode);
         if enable_git {
             self.refresh_active_git(cx);
@@ -275,7 +334,7 @@ impl Superior {
                                 }))
                         })
                     });
-                let switch = (panel != AppMode::Agents).then(|| {
+                let switch = (!panel.required()).then(|| {
                     outlined(
                         ("panel-enabled", panel as usize),
                         if enabled { "Disable" } else { "Enable" },
@@ -291,6 +350,7 @@ impl Superior {
                     AppMode::Agents => "terminal",
                     AppMode::Git => "branch",
                     AppMode::Dashboard => "dashboard",
+                    AppMode::Files => "folder",
                 };
                 setting_with_icon(
                     panel.label(),
@@ -309,16 +369,18 @@ impl Superior {
             })
             .collect();
 
-        let positions = segs(PanelPosition::ALL.into_iter().map(|position| {
-            seg(
-                position.label(),
-                position.label(),
-                layout.waiting_agents() == position,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.edit_workspace_layout(|layout| layout.set_waiting_agents(position), cx);
+        let positions = |id, current, set: fn(&mut WorkspaceLayout, PanelPosition)| {
+            segs(PanelPosition::ALL.into_iter().map(|position| {
+                seg(
+                    (id, position as usize),
+                    position.label(),
+                    current == position,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.edit_workspace_layout(|layout| set(layout, position), cx);
+                }))
             }))
-        }));
+        };
         let exchange = div()
             .flex()
             .gap_1()
@@ -364,14 +426,30 @@ impl Superior {
                 panels,
             ),
             group(
-                "Side panel",
+                "Side panels",
                 None,
-                vec![setting_with_icon(
-                    "Waiting agents",
-                    "Shows agents that need input in this profile.",
-                    icon("bell", 16.0, theme::fg_dim()),
-                    positions,
-                )],
+                vec![
+                    setting_with_icon(
+                        "File Explorer",
+                        "Browse files in the active workspace or worktree.",
+                        icon("folder", 16.0, theme::fg_dim()),
+                        positions(
+                            "files-position",
+                            layout.file_explorer(),
+                            WorkspaceLayout::set_file_explorer,
+                        ),
+                    ),
+                    setting_with_icon(
+                        "Waiting agents",
+                        "Shows agents that need input in this profile.",
+                        icon("bell", 16.0, theme::fg_dim()),
+                        positions(
+                            "waiting-position",
+                            layout.waiting_agents(),
+                            WorkspaceLayout::set_waiting_agents,
+                        ),
+                    ),
+                ],
             ),
             group(
                 "Share or reset",

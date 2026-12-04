@@ -30,6 +30,10 @@ const FILES: &[(&str, &[u8])] = &[
     ("icons/chat.svg", include_bytes!("../assets/icons/chat.svg")),
     ("icons/dashboard.svg", include_bytes!("../assets/icons/dashboard.svg")),
     ("icons/bell.svg", include_bytes!("../assets/icons/bell.svg")),
+    ("icons/folder.svg", include_bytes!("../assets/icons/folder.svg")),
+    ("icons/folder-open.svg", include_bytes!("../assets/icons/folder-open.svg")),
+    ("icons/file.svg", include_bytes!("../assets/icons/file.svg")),
+    ("icons/file-code.svg", include_bytes!("../assets/icons/file-code.svg")),
     ("logos/github.svg", include_bytes!("../assets/logos/github.svg")),
     ("logos/gitlab.svg", include_bytes!("../assets/logos/gitlab.svg")),
     ("logos/gitea.svg", include_bytes!("../assets/logos/gitea.svg")),
@@ -39,11 +43,20 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        Ok(FILES.iter().find(|(name, _)| *name == path).map(|(_, bytes)| Cow::Borrowed(*bytes)))
+        if let Some((_, bytes)) = FILES.iter().find(|(name, _)| *name == path) {
+            return Ok(Some(Cow::Borrowed(*bytes)));
+        }
+        gpui_component_assets::Assets.load(path)
     }
 
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
-        Ok(FILES.iter().filter(|(name, _)| name.starts_with(path)).map(|(name, _)| (*name).into()).collect())
+        let mut files = gpui_component_assets::Assets.list(path)?;
+        for (name, _) in FILES.iter().filter(|(name, _)| name.starts_with(path)) {
+            if !files.iter().any(|file| file.as_ref() == *name) {
+                files.push((*name).into());
+            }
+        }
+        Ok(files)
     }
 }
 

@@ -231,6 +231,11 @@ impl Superior {
             return;
         }
 
+        if self.file_editor.has_unsaved(cx) {
+            self.notice = Some("Save or discard your file edits before restarting to update.".into());
+            cx.notify();
+            return;
+        }
         let Some(update) = self.updater.prepared.borrow_mut().take() else {
             return;
         };
