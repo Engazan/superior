@@ -42,10 +42,6 @@ pub fn setting(label: &str, hint: &str, control: impl IntoElement) -> AnyElement
     setting_row(label, hint, None, control)
 }
 
-pub fn setting_with_icon(label: &str, hint: &str, glyph: Svg, control: impl IntoElement) -> AnyElement {
-    setting_row(label, hint, Some(glyph), control)
-}
-
 fn setting_row(label: &str, hint: &str, glyph: Option<Svg>, control: impl IntoElement) -> AnyElement {
     div()
         .flex()

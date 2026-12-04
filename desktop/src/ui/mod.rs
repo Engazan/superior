@@ -46,6 +46,7 @@ mod usage_refresh;
 mod usage_card;
 mod widgets;
 mod workspace_drag;
+mod workspace_layout_settings;
 mod workspace_panels;
 mod worktree_dialog;
 
@@ -139,6 +140,8 @@ pub struct Superior {
     pub footer_menu: bool,
     pub settings_section: settings::SettingsSection,
     layout_feedback: Option<Result<&'static str, &'static str>>,
+    /// "Apply to all workspaces" waits for a second click.
+    layout_apply_all: bool,
     file_explorer: Option<file_explorer::FileExplorer>,
     file_editor: file_editor::FileEditor,
     terminal_preset_form: Option<settings_presets::TerminalPresetForm>,
@@ -263,6 +266,7 @@ impl Superior {
             relay: relay::RelayRuntime::new(),
             settings_section: settings::SettingsSection::General,
             layout_feedback: None,
+            layout_apply_all: false,
             file_explorer: None,
             file_editor: file_editor::FileEditor::default(),
             terminal_preset_form: None,
@@ -386,6 +390,7 @@ impl Superior {
     pub fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.terminal_preset_form = None;
         self.layout_feedback = None;
+        self.layout_apply_all = false;
         self.view = if self.view == MainView::Settings { MainView::Terminals } else { MainView::Settings };
         self.focus_active(window, cx);
         cx.notify();
@@ -413,6 +418,7 @@ impl Superior {
         self.state.select(target);
         self.mode = self.available_mode(self.mode);
         self.layout_feedback = None;
+        self.layout_apply_all = false;
         self.view = MainView::Terminals;
         self.save();
         if changed_workspace {

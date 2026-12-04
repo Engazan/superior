@@ -1,18 +1,13 @@
-use super::{
-    settings_kit::{group, seg, segs, setting, setting_with_icon},
-    sidebar_resize::SidebarEdge,
-    widgets::{outlined, Tooltip},
-    AppMode, Superior,
-};
+use super::{sidebar_resize::SidebarEdge, widgets::Tooltip, AppMode, Superior};
 use crate::{
-    icons::{icon, provider_icon},
+    icons::provider_icon,
     state::Target,
     terminal::Activity,
     theme,
     workspace_layout::{PanelPosition, WorkspaceLayout},
 };
 use gpui::{
-    div, prelude::*, px, AnyElement, ClipboardItem, Context, DragMoveEvent, FontWeight, Window,
+    div, prelude::*, px, AnyElement, Context, DragMoveEvent, FontWeight, Window,
 };
 
 impl Superior {
@@ -260,7 +255,7 @@ impl Superior {
             .into_any_element()
     }
 
-    fn edit_workspace_layout(
+    pub(super) fn edit_workspace_layout(
         &mut self,
         edit: impl FnOnce(&mut WorkspaceLayout),
         cx: &mut Context<Self>,
@@ -291,204 +286,8 @@ impl Superior {
             self.forge_projects.remove(&id);
         }
         self.layout_feedback = None;
+        self.layout_apply_all = false;
         self.save();
         cx.notify();
-    }
-
-    pub(super) fn render_workspace_layout_settings(&self, cx: &Context<Self>) -> Vec<AnyElement> {
-        let Some(workspace) = self.state.active() else {
-            return vec![div()
-                .text_color(theme::fg_muted())
-                .child("Open a workspace to change its layout.")
-                .into_any_element()];
-        };
-        let layout = &workspace.layout;
-        let order = layout.panels();
-        let disabled = AppMode::ALL
-            .into_iter()
-            .filter(|panel| !layout.is_enabled(*panel));
-        let panels = order
-            .iter()
-            .copied()
-            .chain(disabled)
-            .map(|panel| {
-                let index = order.iter().position(|p| *p == panel);
-                let enabled = index.is_some();
-                let arrows = [(-1, "↑", "Move earlier"), (1, "↓", "Move later")]
-                    .into_iter()
-                    .filter_map(|(direction, arrow, label)| {
-                        let next = index?.checked_add_signed(direction)?;
-                        (next < order.len()).then(|| {
-                            let id = if direction < 0 {
-                                "move-panel-earlier"
-                            } else {
-                                "move-panel-later"
-                            };
-                            outlined((id, panel as usize), arrow)
-                                .tooltip(Tooltip::text(format!("{label} · {}", panel.label())))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.edit_workspace_layout(
-                                        |layout| layout.move_panel(panel, direction),
-                                        cx,
-                                    );
-                                }))
-                        })
-                    });
-                let switch = (!panel.required()).then(|| {
-                    outlined(
-                        ("panel-enabled", panel as usize),
-                        if enabled { "Disable" } else { "Enable" },
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.edit_workspace_layout(
-                            |layout| layout.set_enabled(panel, !enabled),
-                            cx,
-                        );
-                    }))
-                });
-                let glyph = match panel {
-                    AppMode::Agents => "terminal",
-                    AppMode::Git => "branch",
-                    AppMode::Dashboard => "dashboard",
-                    AppMode::Files => "folder",
-                };
-                setting_with_icon(
-                    panel.label(),
-                    if enabled { "Enabled" } else { "Disabled" },
-                    icon(
-                        glyph,
-                        16.0,
-                        if enabled {
-                            theme::fg()
-                        } else {
-                            theme::fg_muted()
-                        },
-                    ),
-                    div().flex().gap_1().children(arrows).children(switch),
-                )
-            })
-            .collect();
-
-        let positions = |id, current, set: fn(&mut WorkspaceLayout, PanelPosition)| {
-            segs(PanelPosition::ALL.into_iter().map(|position| {
-                seg(
-                    (id, position as usize),
-                    position.label(),
-                    current == position,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.edit_workspace_layout(|layout| set(layout, position), cx);
-                }))
-            }))
-        };
-        let exchange = div()
-            .flex()
-            .gap_1()
-            .child(
-                outlined("copy-workspace-layout", "Copy JSON").on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.layout_feedback = this.state.active().map(|ws| {
-                            let json = ws
-                                .layout
-                                .export()
-                                .map_err(|_| "Could not copy the layout.")?;
-                            cx.write_to_clipboard(ClipboardItem::new_string(json));
-                            Ok("Layout copied.")
-                        });
-                        cx.notify();
-                    },
-                )),
-            )
-            .child(
-                outlined("paste-workspace-layout", "Paste JSON").on_click(cx.listener(
-                    |this, _, _, cx| {
-                        let result = cx
-                            .read_from_clipboard()
-                            .and_then(|item| item.text())
-                            .ok_or("Copy a workspace layout JSON first.")
-                            .and_then(|text| WorkspaceLayout::import(&text));
-                        this.layout_feedback = Some(match result {
-                            Ok(layout) => {
-                                this.edit_workspace_layout(|current| *current = layout, cx);
-                                Ok("Layout applied.")
-                            }
-                            Err(error) => Err(error),
-                        });
-                        cx.notify();
-                    },
-                )),
-            );
-
-        let mut groups = vec![
-            group(
-                &workspace.name,
-                Some("Order of panels in this workspace’s top bar."),
-                panels,
-            ),
-            group(
-                "Side panels",
-                None,
-                vec![
-                    setting_with_icon(
-                        "File Explorer",
-                        "Browse files in the active workspace or worktree.",
-                        icon("folder", 16.0, theme::fg_dim()),
-                        positions(
-                            "files-position",
-                            layout.file_explorer(),
-                            WorkspaceLayout::set_file_explorer,
-                        ),
-                    ),
-                    setting_with_icon(
-                        "Waiting agents",
-                        "Shows agents that need input in this profile.",
-                        icon("bell", 16.0, theme::fg_dim()),
-                        positions(
-                            "waiting-position",
-                            layout.waiting_agents(),
-                            WorkspaceLayout::set_waiting_agents,
-                        ),
-                    ),
-                ],
-            ),
-            group(
-                "Share or reset",
-                None,
-                vec![
-                    setting(
-                        "Layout JSON",
-                        "Paste a layout to replace the current workspace layout.",
-                        exchange,
-                    ),
-                    setting(
-                        "Default layout",
-                        "",
-                        outlined("reset-workspace-layout", "Reset").on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.edit_workspace_layout(
-                                    |layout| *layout = WorkspaceLayout::default(),
-                                    cx,
-                                );
-                            },
-                        )),
-                    ),
-                ],
-            ),
-        ];
-        if let Some(feedback) = self.layout_feedback {
-            let (color, message) = match feedback {
-                Ok(message) => (theme::fg_dim(), message),
-                Err(message) => (theme::danger(), message),
-            };
-            groups.push(
-                div()
-                    .px_1()
-                    .text_sm()
-                    .text_color(color)
-                    .child(message)
-                    .into_any_element(),
-            );
-        }
-        groups
     }
 }

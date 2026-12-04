@@ -42,7 +42,7 @@ impl PanelPosition {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Disabled => "Disabled",
+            Self::Disabled => "Off",
             Self::Left => "Left",
             Self::Right => "Right",
         }
@@ -84,16 +84,16 @@ impl WorkspaceLayout {
         }
     }
 
-    pub fn move_panel(&mut self, panel: AppMode, direction: isize) {
-        let Some(index) = self.panels.iter().position(|p| *p == panel) else {
+    /// Move `panel` to the place of `onto`; both must be enabled.
+    pub fn move_panel_to(&mut self, panel: AppMode, onto: AppMode) {
+        let (Some(from), Some(to)) = (
+            self.panels.iter().position(|p| *p == panel),
+            self.panels.iter().position(|p| *p == onto),
+        ) else {
             return;
         };
-        if let Some(other) = index
-            .checked_add_signed(direction)
-            .filter(|i| *i < self.panels.len())
-        {
-            self.panels.swap(index, other);
-        }
+        let item = self.panels.remove(from);
+        self.panels.insert(to, item);
     }
 
     pub fn waiting_agents(&self) -> PanelPosition {
@@ -181,7 +181,7 @@ mod tests {
         let mut layout = WorkspaceLayout::default();
         layout.set_enabled(AppMode::Agents, false);
         layout.set_enabled(AppMode::Dashboard, false);
-        layout.move_panel(AppMode::Git, -1);
+        layout.move_panel_to(AppMode::Git, AppMode::Agents);
         layout.set_waiting_agents(PanelPosition::Right);
         layout.set_file_explorer(PanelPosition::Left);
         assert_eq!(
@@ -192,6 +192,18 @@ mod tests {
             WorkspaceLayout::import(&layout.export().unwrap()),
             Ok(layout)
         );
+    }
+
+    #[test]
+    fn dragging_a_panel_takes_the_place_of_the_target() {
+        let mut layout = WorkspaceLayout::default();
+        layout.move_panel_to(AppMode::Files, AppMode::Agents);
+        assert_eq!(layout.panels(), &[AppMode::Files, AppMode::Agents, AppMode::Git, AppMode::Dashboard]);
+        layout.move_panel_to(AppMode::Files, AppMode::Dashboard);
+        assert_eq!(layout.panels(), &[AppMode::Agents, AppMode::Git, AppMode::Dashboard, AppMode::Files]);
+        layout.set_enabled(AppMode::Git, false);
+        layout.move_panel_to(AppMode::Git, AppMode::Agents);
+        assert_eq!(layout.panels(), &[AppMode::Agents, AppMode::Dashboard, AppMode::Files]);
     }
 
     #[test]
