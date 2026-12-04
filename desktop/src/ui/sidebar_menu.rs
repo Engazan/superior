@@ -1,10 +1,11 @@
 //! Right-click menu of sidebar rows (and the ⋯ button): actions for a
 //! workspace or one of its worktrees, shown where the mouse is.
 
+use super::text_field::TextField;
 use super::Superior;
 use crate::state::Target;
 use crate::theme;
-use gpui::{deferred, div, prelude::*, px, AnyElement, ClipboardItem, Context, MouseButton, Pixels, Point, Window};
+use gpui::{deferred, div, prelude::*, px, AnyElement, ClipboardItem, Context, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels, Point, Window};
 
 pub struct SidebarMenu {
     pub target: Target,
@@ -21,6 +22,14 @@ enum Action {
     RemoveImage,
     RemoveWorktree,
     RemoveWorkspace,
+    Rename,
+}
+
+/// Inline edit of a workspace name in the sidebar.
+pub struct WorkspaceRename {
+    pub id: String,
+    pub field: TextField,
+    pub focus: FocusHandle,
 }
 
 impl Superior {
@@ -57,8 +66,80 @@ impl Superior {
             Action::RemoveImage => self.clear_workspace_image(&target.workspace, cx),
             Action::RemoveWorktree => self.remove_worktree(&target, cx),
             Action::RemoveWorkspace => self.remove_workspace(&target.workspace, window, cx),
+            Action::Rename => self.start_workspace_rename(&target.workspace, window, cx),
         }
         cx.notify();
+    }
+
+    pub(super) fn start_workspace_rename(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(name) = self.state.workspace(id).map(|w| w.name.clone()) else { return };
+        let focus = cx.focus_handle();
+        window.focus(&focus);
+        self.sidebar_menu = None;
+        self.workspace_rename = Some(WorkspaceRename { id: id.to_string(), field: TextField { text: name, ..TextField::default() }, focus });
+        cx.notify();
+    }
+
+    fn commit_workspace_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(rename) = self.workspace_rename.take() else { return };
+        if self.state.rename_workspace(&rename.id, &rename.field.text) {
+            self.save();
+        }
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    fn workspace_rename_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = &event.keystroke;
+        match k.key.as_str() {
+            "escape" => {
+                self.workspace_rename = None;
+                self.focus_active(window, cx);
+            }
+            "enter" => self.commit_workspace_rename(window, cx),
+            _ => {
+                let pasted = cx.read_from_clipboard().and_then(|c| c.text());
+                let Some(rename) = self.workspace_rename.as_mut() else { return };
+                if !rename.field.key(k, || pasted) {
+                    return;
+                }
+            }
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// The workspace name in the sidebar, or the field that edits it.
+    pub(super) fn render_workspace_name(&mut self, id: &str, name: &str, active: bool, cx: &mut Context<Self>) -> AnyElement {
+        let Some(rename) = self.workspace_rename.as_ref().filter(|r| r.id == id) else {
+            return div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                .child(name.to_string())
+                .into_any_element();
+        };
+        div()
+            .id("workspace-rename")
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .h(px(22.0))
+            .px_1()
+            .rounded_sm()
+            .border_1()
+            .border_color(theme::accent())
+            .bg(theme::panel())
+            .track_focus(&rename.focus)
+            .on_key_down(cx.listener(Self::workspace_rename_key))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .on_mouse_down_out(cx.listener(|this, _, window, cx| this.commit_workspace_rename(window, cx)))
+            .child(div().min_w_0().truncate().child(rename.field.text.clone()))
+            .child(div().flex_none().w(px(1.5)).h(px(14.0)).bg(theme::accent()))
+            .into_any_element()
     }
 
     pub(super) fn render_sidebar_menu(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -74,6 +155,7 @@ impl Superior {
             items.push(("Remove worktree", "", Action::RemoveWorktree, true));
         } else {
             items.insert(1, ("New worktree…", "", Action::NewWorktree, false));
+            items.insert(2, ("Rename…", "Double-click", Action::Rename, false));
             items.push(("Set image…", "", Action::SetImage, false));
             if ws.image.is_some() {
                 items.push(("Remove image", "", Action::RemoveImage, false));

@@ -190,7 +190,13 @@ impl Superior {
             .rounded_md()
             .cursor_pointer()
             .hover(|s| s.bg(theme::hover()))
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_collapsed(&toggle_id, cx)))
+            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                // The first click of a double-click already toggled: undo it, then rename.
+                this.toggle_collapsed(&toggle_id, cx);
+                if e.click_count() == 2 {
+                    this.start_workspace_rename(&toggle_id, window, cx);
+                }
+            }))
             .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
                 cx.stop_propagation();
                 this.open_sidebar_menu(menu_b.clone(), e.position, window, cx);
@@ -198,14 +204,7 @@ impl Superior {
             .on_drag(drag_payload(&ws), |drag, _, _, cx| drag_preview(drag, cx))
             .child(div().w(px(14.0)).text_xs().text_color(theme::fg_muted()).child(if ws.collapsed { "▸" } else { "▾" }))
             .child(picture)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(if is_active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
-                    .child(ws.name.clone()),
-            )
+            .child(self.render_workspace_name(&ws.id, &ws.name, is_active, cx))
             .children(summary)
             .child(row_action(("add-worktree", ix), "+", "workspace-row").tooltip(Tooltip::text("New worktree")).on_click(cx.listener(
                 move |this, _, window, cx| {

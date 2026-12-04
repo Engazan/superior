@@ -147,6 +147,23 @@ impl AppState {
     }
 }
 
+impl AppState {
+    /// Give a workspace a new name. An empty name goes back to its folder name.
+    /// Returns `true` when the name changed.
+    pub fn rename_workspace(&mut self, id: &str, name: &str) -> bool {
+        let Some(ws) = self.workspace_mut(id) else { return false };
+        let name = match name.trim() {
+            "" => ws.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| ws.path.display().to_string()),
+            name => name.chars().take(80).collect(),
+        };
+        if ws.name == name {
+            return false;
+        }
+        ws.name = name;
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,6 +184,17 @@ mod tests {
         }
         s.normalize();
         s
+    }
+
+    #[test]
+    fn renaming_a_workspace() {
+        let mut s = state_with(&["acme"]);
+        assert!(s.rename_workspace("acme", "  Acme web  "));
+        assert_eq!(s.workspace("acme").unwrap().name, "Acme web");
+        assert!(!s.rename_workspace("acme", "Acme web"));
+        assert!(s.rename_workspace("acme", "   "));
+        assert_eq!(s.workspace("acme").unwrap().name, "acme");
+        assert!(!s.rename_workspace("missing", "x"));
     }
 
     #[test]

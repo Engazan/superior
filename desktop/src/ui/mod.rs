@@ -137,6 +137,8 @@ pub struct Superior {
     pub account_form: Option<settings_agents::AccountForm>,
     /// Welcome tour, shown at first start.
     pub onboarding: Option<onboarding::Onboarding>,
+    /// Workspace whose name is being edited in the sidebar.
+    pub workspace_rename: Option<sidebar_menu::WorkspaceRename>,
     /// Footer menu that shows or hides accounts.
     pub footer_menu: bool,
     pub settings_section: settings::SettingsSection,
@@ -252,6 +254,7 @@ impl Superior {
             tab_menu: None,
             onboarding: None,
             footer_menu: false,
+            workspace_rename: None,
             account_form: None,
             sidebar_menu: None,
             relay: relay::RelayRuntime::new(),
