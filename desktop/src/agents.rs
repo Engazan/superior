@@ -198,7 +198,9 @@ fn build_process_spec(
             if profile.provider == Provider::Codex {
                 // Ask the TUI to include its thread label so panes in the
                 // same directory can be identified without guessing by time.
-                command.push_str(r#" -c 'tui.terminal_title=["spinner","app-name","thread"]'"#);
+                // Literal TOML strings avoid inner double quotes that legacy
+                // Windows PowerShell removes when invoking a native command.
+                command.push_str(r#" -c "tui.terminal_title=['spinner','app-name','thread']""#);
             }
             if let (true, Some(id)) = (!resume && profile.provider.takes_session_id(), session_id) {
                 if id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
@@ -306,6 +308,38 @@ mod tests {
         assert_eq!(spec.env["CODEX_HOME"], "/h/.codex-work");
         let picker = resume_spec(&codex, &settings, None);
         assert!(picker.args[3].starts_with("codex resume -c "));
+    }
+
+    #[test]
+    fn codex_receives_the_terminal_title_as_a_toml_array() {
+        let settings = Settings { skip_permissions: false, ..Settings::default() };
+        let codex = AgentProfile { provider: Provider::Codex, ..profile(true) };
+        let spec = process_spec(&Launch::Agent(codex), &settings, None);
+        let command = &spec.args[3];
+        let output = if cfg!(windows) {
+            std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command"])
+                .arg(command.replacen("codex", "cmd.exe /d /c echo", 1))
+                .output()
+        } else {
+            let (command, _) = command.split_once("; exec ").unwrap();
+            std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(format!(r#"codex() {{ printf '%s\n' "$@"; }}; {command}"#))
+                .output()
+        }
+        .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let mut args = stdout.split_ascii_whitespace();
+        assert_eq!(args.next(), Some("-c"));
+        let config: toml::Value = toml::from_str(args.next().unwrap()).unwrap();
+        assert_eq!(
+            config["tui"]["terminal_title"].as_array().unwrap().iter()
+                .map(|item| item.as_str().unwrap()).collect::<Vec<_>>(),
+            ["spinner", "app-name", "thread"],
+        );
+        assert_eq!(args.next(), None);
     }
 
     #[test]

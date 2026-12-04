@@ -1,5 +1,7 @@
 //! Superior desktop app, Rust + GPUI rewrite (work in progress).
 
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 mod agents;
 mod attachments;
 mod chat;
@@ -10,6 +12,7 @@ mod git;
 mod gitdata;
 mod panes;
 mod profiles;
+mod process;
 mod project_files;
 mod relay;
 mod shortcuts;

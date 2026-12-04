@@ -2,9 +2,9 @@
 //! Worktrees live under `<config>/superior-rust/worktrees/<repo>/`, like the
 //! Electron app keeps them out of the user's project tree.
 
+use crate::process::background_command;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// Current branch from `.git/HEAD`; follows the `gitdir:` file of a worktree.
 pub fn read_branch(path: &Path) -> Option<String> {
@@ -27,7 +27,7 @@ pub(crate) fn run(repo: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git")
+    let out = background_command("git")
         .arg("-C")
         .arg(repo)
         .args(args)
@@ -318,7 +318,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("superior-wt-{}", std::process::id()));
         let repo = root.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
-        let run = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap().status.success());
+        let run = |args: &[&str]| assert!(background_command("git").arg("-C").arg(&repo).args(args).output().unwrap().status.success());
         run(&["init", "-q", "-b", "main"]);
         run(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
         let status = sync_status(&repo).unwrap();

@@ -11,6 +11,32 @@ use std::time::Duration;
 use std::time::Instant;
 use wire::Frame;
 
+#[cfg(windows)]
+#[test]
+fn desktop_binary_uses_the_windows_gui_subsystem() {
+    use std::{
+        fs::File,
+        io::{Read, Seek, SeekFrom},
+    };
+
+    let mut exe = File::open(env!("CARGO_BIN_EXE_superior")).unwrap();
+    exe.seek(SeekFrom::Start(0x3c)).unwrap();
+    let mut pe_offset = [0; 4];
+    exe.read_exact(&mut pe_offset).unwrap();
+    exe.seek(SeekFrom::Start(u32::from_le_bytes(pe_offset).into()))
+        .unwrap();
+    let mut pe_signature = [0; 4];
+    exe.read_exact(&mut pe_signature).unwrap();
+    assert_eq!(&pe_signature, b"PE\0\0");
+
+    // Skip the COFF header, then read the Subsystem field in the optional header.
+    exe.seek(SeekFrom::Current(20 + 68)).unwrap();
+    let mut subsystem = [0; 2];
+    exe.read_exact(&mut subsystem).unwrap();
+    const IMAGE_SUBSYSTEM_WINDOWS_GUI: u16 = 2;
+    assert_eq!(u16::from_le_bytes(subsystem), IMAGE_SUBSYSTEM_WINDOWS_GUI);
+}
+
 struct Daemon(Child);
 
 impl Drop for Daemon {

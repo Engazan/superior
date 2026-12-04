@@ -180,13 +180,9 @@ fn codex_effective_config(
     settings: &Settings,
 ) -> Option<Value> {
     // Use the same login shell as the pane so the CLI is on PATH in desktop launches.
-    let mut command = Command::new(default_shell(settings));
+    let mut command = crate::process::background_command(default_shell(settings));
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-        command.args(["-NoLogo", "-Command", "codex app-server --listen stdio://"]);
-    }
+    command.args(["-NoLogo", "-Command", "codex app-server --listen stdio://"]);
     #[cfg(not(windows))]
     command.args(["-l", "-i", "-c", "exec codex app-server --listen stdio://"]);
     if !profile.builtin {

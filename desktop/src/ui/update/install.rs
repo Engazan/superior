@@ -3,12 +3,14 @@ use semver::Version;
 use std::{
     env,
     path::{Path, PathBuf},
-    process::Command,
 };
 use tempfile::TempDir;
 
 #[cfg(unix)]
-use std::{fs, process::Stdio};
+use std::{
+    fs,
+    process::{Command, Stdio},
+};
 
 pub(super) enum Installation {
     #[cfg(target_os = "macos")]
@@ -175,13 +177,11 @@ impl Prepared {
 
         #[cfg(target_os = "windows")]
         {
-            use std::os::windows::process::CommandExt;
-
             let powershell = env::var_os("SystemRoot")
                 .map(PathBuf::from)
                 .context("Cannot locate Windows PowerShell")?
                 .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-            Command::new(powershell)
+            crate::process::background_command(powershell)
                 .args([
                     "-NoProfile",
                     "-NonInteractive",
@@ -192,7 +192,6 @@ impl Prepared {
                 .env("SUPERIOR_UPDATE_SETUP", &self.file)
                 .env("SUPERIOR_UPDATE_EXE", target)
                 .env("SUPERIOR_UPDATE_RESTART", if restart { "1" } else { "0" })
-                .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
                 .spawn()
                 .context("Cannot start the update installer")?;
             let _ = self._stage.keep();

@@ -308,7 +308,7 @@ fn ssh_hostname(alias: &str) -> Option<String> {
     if alias.starts_with('-') || !alias.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) {
         return None;
     }
-    let out = std::process::Command::new("ssh")
+    let out = crate::process::background_command("ssh")
         .args(["-G", "--", alias])
         .stdin(std::process::Stdio::null())
         .output()
@@ -366,7 +366,7 @@ pub fn clone(integration: &Integration, token: &str, repo: &RemoteRepo, parent: 
     let cred = if integration.forge == Forge::Gitlab { format!("oauth2:{token}") } else { format!("{token}:") };
     let header = format!("Authorization: Basic {}", base64::engine::general_purpose::STANDARD.encode(cred));
     let origin = url.origin().ascii_serialization();
-    let out = std::process::Command::new("git")
+    let out = crate::process::background_command("git")
         .args(["clone", "--", repo.clone_url.as_str()])
         .arg(&dest)
         .env("GIT_TERMINAL_PROMPT", "0")
