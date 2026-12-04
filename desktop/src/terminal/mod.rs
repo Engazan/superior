@@ -5,6 +5,7 @@ mod colors;
 pub mod daemon;
 mod element;
 mod keys;
+mod scroll;
 mod snapshot;
 
 use crate::agents::Provider;
@@ -20,7 +21,7 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender};
 use futures::StreamExt;
 use gpui::{
     px, App, ClipboardItem, Context, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent, SharedString, Task, Window,
+    MouseMoveEvent, Pixels, Point, ScrollWheelEvent, SharedString, Task, Window,
 };
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -116,6 +117,7 @@ pub struct Terminal {
     layout: Rc<RefCell<Layout>>,
     focus: FocusHandle,
     selecting: bool,
+    scroll: scroll::ScrollAccumulator,
     title_activity: Option<Activity>,
     last_output: Option<Instant>,
     last_input: Option<Instant>,
@@ -191,6 +193,7 @@ impl Terminal {
             })),
             focus: cx.focus_handle(),
             selecting: false,
+            scroll: scroll::ScrollAccumulator::default(),
             title_activity: None,
             last_output: None,
             last_input: None,
@@ -402,36 +405,35 @@ impl Terminal {
     }
 
     fn on_scroll(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let line_height = self.layout.borrow().line_height;
-        let lines = match event.delta {
-            ScrollDelta::Lines(p) => p.y.round() as i32,
-            ScrollDelta::Pixels(p) => (f32::from(p.y) / f32::from(line_height)).round() as i32,
-        };
+        let layout = *self.layout.borrow();
+        let lines = self.scroll.lines(event.delta, event.touch_phase, layout.line_height);
         if lines == 0 {
             return;
         }
         let mut term = self.term.lock();
-        if term.mode().contains(TermMode::ALT_SCREEN) {
-            // Full-screen apps (vim, less, agent TUIs) get arrow keys instead.
-            let key: &[u8] = if lines > 0 { b"\x1bOA" } else { b"\x1bOB" };
-            let bytes: Vec<u8> = key.repeat(lines.unsigned_abs() as usize);
-            drop(term);
-            self.write(bytes);
+        let mode = *term.mode();
+        let up = lines > 0;
+        let sequence = if !event.modifiers.shift && mode.intersects(TermMode::MOUSE_MODE) {
+            let (col, row, _) = layout.hit_cell(event.position, &*term);
+            scroll::mouse_report(mode, event.modifiers, up, col + 1, row + 1)
+        } else if !event.modifiers.shift
+            && mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL)
+        {
+            Some(scroll::arrow(mode, up).to_vec())
         } else {
             term.scroll_display(Scroll::Delta(lines));
+            None
+        };
+        drop(term);
+        if let Some(sequence) = sequence {
+            self.write(sequence.repeat(lines.unsigned_abs() as usize));
         }
         cx.notify();
     }
 
     fn grid_point(&self, position: Point<Pixels>) -> (GridPoint, Side) {
-        let l = *self.layout.borrow();
-        let x = f32::from(position.x - l.origin.x).max(0.0);
-        let y = f32::from(position.y - l.origin.y).max(0.0);
-        let cw = f32::from(l.cell_width).max(1.0);
         let term = self.term.lock();
-        let col = ((x / cw) as usize).min(term.columns().saturating_sub(1));
-        let row = ((y / f32::from(l.line_height).max(1.0)) as usize).min(term.screen_lines().saturating_sub(1));
-        let side = if x % cw > cw / 2.0 { Side::Right } else { Side::Left };
+        let (col, row, side) = self.layout.borrow().hit_cell(position, &*term);
         let offset = term.grid().display_offset() as i32;
         (GridPoint::new(Line(row as i32 - offset), Column(col)), side)
     }
@@ -473,6 +475,19 @@ impl Terminal {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
         cx.notify();
+    }
+}
+
+impl Layout {
+    fn hit_cell(&self, position: Point<Pixels>, grid: &impl Dimensions) -> (usize, usize, Side) {
+        let x = f32::from(position.x - self.origin.x).max(0.0);
+        let y = f32::from(position.y - self.origin.y).max(0.0);
+        let cw = f32::from(self.cell_width).max(1.0);
+        let col = ((x / cw) as usize).min(grid.columns().saturating_sub(1));
+        let row = ((y / f32::from(self.line_height).max(1.0)) as usize)
+            .min(grid.screen_lines().saturating_sub(1));
+        let side = if x % cw > cw / 2.0 { Side::Right } else { Side::Left };
+        (col, row, side)
     }
 }
 
