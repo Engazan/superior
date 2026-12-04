@@ -237,6 +237,12 @@ pub struct AppState {
     pub sidebar_collapsed: bool,
     /// Width of the open sidebar in pixels.
     pub sidebar_width: f32,
+    /// Width of the right sidebar in pixels.
+    pub right_sidebar_width: f32,
+    /// The top bar button hid the right sidebar.
+    pub right_sidebar_hidden: bool,
+    /// Heights of the modules in the left sidebar, in pixels.
+    pub module_heights: std::collections::BTreeMap<crate::workspace_layout::SideModule, f32>,
     pub profiles: Vec<AgentProfile>,
     pub terminal_presets: Vec<TerminalPreset>,
     pub settings: Settings,
@@ -305,6 +311,11 @@ impl AppState {
         if !(crate::ui::SIDEBAR_MIN..=crate::ui::SIDEBAR_MAX).contains(&self.sidebar_width) {
             self.sidebar_width = 260.0;
         }
+        if !(crate::ui::RIGHT_SIDEBAR_MIN..=crate::ui::RIGHT_SIDEBAR_MAX).contains(&self.right_sidebar_width) {
+            self.right_sidebar_width = 280.0;
+        }
+        self.module_heights
+            .retain(|_, height| (crate::ui::MODULE_MIN..=crate::ui::MODULE_MAX).contains(height));
         for provider in Provider::ALL {
             if !self.profiles.iter().any(|p| p.builtin && p.provider == provider) {
                 self.profiles.insert(

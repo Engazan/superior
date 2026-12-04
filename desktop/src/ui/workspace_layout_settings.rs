@@ -1,5 +1,5 @@
 //! Settings → Workspace layout: a live preview of the window, the panels of
-//! the top bar (drag to sort, switch on or off), the side panels, and
+//! the top bar (drag to sort, switch on or off), the sidebar modules, and
 //! sharing or resetting the layout.
 
 use super::panes_view::DragPreview;
@@ -8,7 +8,7 @@ use super::widgets::{outlined, toggle};
 use super::{AppMode, Superior};
 use crate::icons::icon;
 use crate::theme;
-use crate::workspace_layout::{PanelPosition, WorkspaceLayout};
+use crate::workspace_layout::{PanelPosition, SideModule, WorkspaceLayout};
 use gpui::{div, prelude::*, px, AnyElement, ClipboardItem, Context, FontWeight, SharedString};
 
 /// Drag payload for a panel row.
@@ -62,7 +62,7 @@ fn pill(text: &'static str) -> AnyElement {
         .into_any_element()
 }
 
-/// A side panel in the preview.
+/// A module of the right sidebar in the preview.
 fn preview_side(name: &'static str, label: &'static str) -> AnyElement {
     div()
         .flex()
@@ -77,8 +77,9 @@ fn preview_side(name: &'static str, label: &'static str) -> AnyElement {
         .bg(theme::accent_bg())
         .text_xs()
         .text_color(theme::accent())
+        .overflow_hidden()
         .child(icon(name, 14.0, theme::accent()))
-        .child(label)
+        .child(div().max_w_full().truncate().child(label))
         .into_any_element()
 }
 
@@ -100,7 +101,13 @@ fn preview(layout: &WorkspaceLayout) -> AnyElement {
             .child(icon(glyph(*panel), 11.0, color))
             .child(panel.label())
     });
-    let waiting = layout.waiting_agents();
+    let left_modules = layout.left_modules().iter().map(|module| {
+        div().flex().items_center().gap_1().px_1().py_1().rounded_sm()
+            .bg(theme::accent_bg()).text_xs().text_color(theme::accent())
+            .child(icon(module.icon(), 10.0, theme::accent()))
+            .child(div().min_w_0().truncate().child(module.label()))
+    });
+    let right_modules = layout.right_modules();
     let sidebar = div()
         .flex()
         .flex_col()
@@ -111,11 +118,7 @@ fn preview(layout: &WorkspaceLayout) -> AnyElement {
         .rounded_md()
         .bg(theme::panel())
         .child(div().flex_1().rounded_sm().bg(theme::hover()))
-        .when(waiting == PanelPosition::Left, |el| {
-            el.child(div().flex().items_center().gap_1().px_1().py_1().rounded_sm()
-                .bg(theme::accent_bg()).text_xs().text_color(theme::accent())
-                .child(icon("bell", 10.0, theme::accent())).child("Waiting"))
-        })
+        .children(left_modules)
         .child(div().px_1().text_xs().text_color(theme::fg_muted()).child("Settings"));
     let main = div()
         .flex()
@@ -165,8 +168,10 @@ fn preview(layout: &WorkspaceLayout) -> AnyElement {
                 .flex_1()
                 .min_h_0()
                 .child(main)
-                .when(waiting == PanelPosition::Right, |el| {
-                    el.child(div().flex().flex_col().flex_none().w(px(96.0)).p_1().child(preview_side("bell", "Waiting")))
+                .when(!right_modules.is_empty(), |el| {
+                    el.child(div().flex().flex_col().flex_none().gap_1().w(px(96.0)).p_1().children(
+                        right_modules.iter().map(|module| preview_side(module.icon(), module.label())),
+                    ))
                 }),
         )
         .into_any_element()
@@ -240,6 +245,33 @@ impl Superior {
             .into_any_element()
     }
 
+    fn render_module_row(&self, layout: &WorkspaceLayout, module: SideModule, cx: &Context<Self>) -> AnyElement {
+        let current = layout.module_position(module);
+        let positions = segs(PanelPosition::ALL.into_iter().map(|position| {
+            seg(("module-position", module as usize * 8 + position as usize), position.label(), current == position)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.edit_workspace_layout(|layout| layout.set_module_position(module, position), cx);
+                }))
+        }));
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_4()
+            .py_2p5()
+            .child(icon_box(module.icon(), current != PanelPosition::Disabled))
+            .child(div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .child(div().font_weight(FontWeight::MEDIUM).child(module.label()))
+                .child(div().text_xs().text_color(theme::fg_muted()).child(module.hint())))
+            .child(positions)
+            .into_any_element()
+    }
+
     fn apply_layout_to_all(&mut self, cx: &mut Context<Self>) {
         if !self.layout_apply_all {
             self.layout_apply_all = true;
@@ -261,30 +293,7 @@ impl Superior {
         let mut panels: Vec<AnyElement> = order.iter().enumerate().map(|(ix, panel)| self.render_panel_row(*panel, Some(ix + 1), cx)).collect();
         panels.extend(AppMode::ALL.into_iter().filter(|p| !layout.is_enabled(*p)).map(|p| self.render_panel_row(p, None, cx)));
 
-        let waiting = layout.waiting_agents();
-        let positions = segs(PanelPosition::ALL.into_iter().map(|position| {
-            seg(("waiting-position", position as usize), position.label(), waiting == position)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.edit_workspace_layout(|layout| layout.set_waiting_agents(position), cx);
-                }))
-        }));
-        let waiting_row = div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .px_4()
-            .py_2p5()
-            .child(icon_box("bell", waiting != PanelPosition::Disabled))
-            .child(div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .gap_0p5()
-                .child(div().font_weight(FontWeight::MEDIUM).child("Waiting agents"))
-                .child(div().text_xs().text_color(theme::fg_muted()).child("Left joins the workspace sidebar. Right opens a separate panel.")))
-            .child(positions)
-            .into_any_element();
+        let modules: Vec<AnyElement> = SideModule::ALL.into_iter().map(|module| self.render_module_row(layout, module, cx)).collect();
 
         let copy = outlined("copy-workspace-layout", "Copy").on_click(cx.listener(|this, _, _, cx| {
             this.layout_feedback = this.state.active().map(|ws| {
@@ -326,7 +335,7 @@ impl Superior {
         let mut share = vec![
             setting("Layout as JSON", "Copy it to share; paste one to replace this layout.", div().flex().gap_1().child(copy).child(paste)),
             setting("All workspaces", "Use this layout in every workspace.", apply_all),
-            setting("Default layout", "All four panels, no side panels.", reset),
+            setting("Default layout", "All four panels, no sidebar modules.", reset),
         ];
         if let Some(feedback) = self.layout_feedback {
             let (color, mark, message) = match feedback {
@@ -361,7 +370,11 @@ impl Superior {
                 .child(preview(layout))
                 .into_any_element(),
             group("Top bar panels", Some("Drag a panel to change its place in the top bar."), panels),
-            group("Side panel", None, vec![waiting_row]),
+            group(
+                "Sidebar modules",
+                Some("Left joins the workspace sidebar. Right opens a sidebar that the top bar button can hide."),
+                modules,
+            ),
             group("Share or reset", None, share),
         ]
     }

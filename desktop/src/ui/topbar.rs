@@ -1,4 +1,5 @@
-//! Custom top bar: sidebar toggle, git branch + sync, and "+" for a new terminal.
+//! Custom top bar: sidebar toggle, git branch + sync, "+" for a new terminal,
+//! and at the far right a toggle of the right sidebar when it holds a module.
 //! On macOS it replaces the native title bar; the traffic lights sit on top of it.
 
 use super::{file_explorer::FileDrag, AppMode, MainView, Superior};
@@ -170,6 +171,15 @@ impl Superior {
                 )
             })
             .child(self.render_profile_button(cx))
+            .when(self.has_right_modules(), |el| {
+                let open = self.right_sidebar_open();
+                let tip = if open { "Hide the right sidebar" } else { "Show the right sidebar" };
+                el.child(
+                    icon_button("toggle-right-sidebar", if open { "◨" } else { "▢" })
+                        .tooltip(super::widgets::Tooltip::text(tip))
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_right_sidebar(cx))),
+                )
+            })
             .into_any_element()
     }
 }

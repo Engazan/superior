@@ -1,13 +1,14 @@
-use super::{sidebar_resize::SidebarEdge, widgets::Tooltip, AppMode, Superior};
-use crate::{
-    agents::Provider,
-    icons::{icon, provider_icon},
-    state::Target,
-    terminal::Activity,
-    theme,
-    workspace_layout::{PanelPosition, WorkspaceLayout},
+use super::{
+    side_modules::{ModuleEdge, RightSidebarEdge},
+    sidebar_resize::SidebarEdge,
+    widgets::Tooltip,
+    AppMode, Superior,
 };
-use gpui::{div, prelude::*, px, AnyElement, Context, DragMoveEvent, FontWeight, Window};
+use crate::{
+    agents::Provider, icons::provider_icon, state::Target, terminal::Activity, theme,
+    workspace_layout::WorkspaceLayout,
+};
+use gpui::{div, prelude::*, AnyElement, Context, DragMoveEvent, Window};
 
 impl Superior {
     pub(super) fn workspace_panels(&self) -> &[AppMode] {
@@ -31,123 +32,60 @@ impl Superior {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if self.mode == AppMode::Files {
-            return self.render_files_view(cx);
-        }
-        let sidebar_width = if self.mode != AppMode::Agents {
-            0.0
-        } else if self.state.sidebar_collapsed {
-            52.0
-        } else {
-            self.state.sidebar_width
-        };
-        if self
-            .file_explorer
-            .as_ref()
-            .is_some_and(|tree| !tree.is_busy())
+        if self.mode != AppMode::Files
+            && self
+                .file_explorer
+                .as_ref()
+                .is_some_and(|tree| !tree.is_busy())
         {
             self.file_explorer = None;
         }
-        let waiting = self
-            .state
-            .active()
-            .map_or(PanelPosition::Disabled, |ws| ws.layout.waiting_agents());
-        let width =
-            (f32::from(window.viewport_size().width) - sidebar_width - 280.0).clamp(128.0, 224.0);
-        let separate_panel = match (self.mode, waiting) {
-            (AppMode::Agents, PanelPosition::Left) | (_, PanelPosition::Disabled) => false,
-            _ => true,
-        };
-        let mut panel = separate_panel.then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .min_h_0()
-                .w(px(width))
-                .bg(theme::panel())
-                .border_color(theme::edge())
-                .when(waiting == PanelPosition::Left, |el| el.border_r_1())
-                .when(waiting == PanelPosition::Right, |el| el.border_l_1())
-                .child(self.render_waiting_agents(false, cx))
-        });
-        let left = if waiting == PanelPosition::Left {
-            panel.take()
-        } else {
-            None
-        };
         let content = match self.mode {
             AppMode::Agents => div()
-                .id("agents-body")
                 .flex()
                 .flex_1()
                 .min_w_0()
-                .on_drag_move(cx.listener(|this, e: &DragMoveEvent<SidebarEdge>, _, cx| {
-                    this.on_sidebar_drag(e, cx)
-                }))
-                .on_drop(cx.listener(|this, _: &SidebarEdge, _, _| this.save()))
                 .child(self.render_sidebar(cx))
                 .child(self.render_main(window, cx))
                 .into_any_element(),
             AppMode::Git => self.render_git_view(window, cx),
             AppMode::Dashboard => self.render_dashboard(window, cx),
-            AppMode::Files => unreachable!("Files has its own layout"),
+            AppMode::Files => self.render_files_view(cx),
+        };
+        // The workspace sidebar holds the left modules in the Agents mode.
+        let left = if self.mode == AppMode::Agents {
+            None
+        } else {
+            self.render_left_module_column(cx)
         };
         div()
+            .id("workspace-body")
             .flex()
             .flex_1()
             .min_h_0()
+            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<SidebarEdge>, _, cx| {
+                this.on_sidebar_drag(e, cx)
+            }))
+            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<RightSidebarEdge>, _, cx| {
+                this.on_right_sidebar_drag(e, cx)
+            }))
+            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ModuleEdge>, _, cx| {
+                this.on_module_drag(e, cx)
+            }))
+            .on_drop(cx.listener(|this, _: &SidebarEdge, _, _| this.save()))
+            .on_drop(cx.listener(|this, _: &RightSidebarEdge, _, _| this.save()))
+            .on_drop(cx.listener(|this, _: &ModuleEdge, _, _| {
+                this.module_resize = None;
+                this.save();
+            }))
             .children(left)
             .child(div().flex().flex_1().min_w_0().min_h_0().child(content))
-            .children(panel)
+            .children(self.render_right_sidebar(cx))
             .into_any_element()
     }
 
-    pub(super) fn render_waiting_sidebar(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let layout = &self.state.active()?.layout;
-        if layout.waiting_agents() != PanelPosition::Left {
-            return None;
-        }
-        if !self.state.sidebar_collapsed {
-            return Some(self.render_waiting_agents(true, cx));
-        }
-
-        let count = self.waiting_sessions(cx).len();
-        let color = if count == 0 {
-            theme::fg_muted()
-        } else {
-            theme::warn()
-        };
-        Some(
-            div()
-                .id("waiting-agents-rail")
-                .flex()
-                .flex_none()
-                .relative()
-                .items_center()
-                .justify_center()
-                .size(px(32.0))
-                .rounded_md()
-                .cursor_pointer()
-                .hover(|style| style.bg(theme::hover()))
-                .tooltip(Tooltip::text(format!(
-                    "Waiting agents · {count}. Expand sidebar."
-                )))
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
-                .child(icon("bell", 15.0, color))
-                .when(count > 0, |el| {
-                    el.child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .right_0()
-                            .size(px(6.0))
-                            .rounded_full()
-                            .bg(color),
-                    )
-                })
-                .into_any_element(),
-        )
+    pub(super) fn waiting_count(&self, cx: &gpui::App) -> usize {
+        self.waiting_sessions(cx).len()
     }
 
     fn waiting_sessions<'a>(
@@ -188,10 +126,10 @@ impl Superior {
         sessions
     }
 
-    fn render_waiting_agents(&self, in_sidebar: bool, cx: &Context<Self>) -> AnyElement {
+    /// Rows of the agents that wait for input; the list fills its box.
+    pub(super) fn render_waiting_list(&self, cx: &Context<Self>) -> AnyElement {
         let sessions = self.waiting_sessions(cx);
         let empty = sessions.is_empty();
-        let count = sessions.len();
         let rows = sessions
             .into_iter()
             .map(|(destination, location, provider, session)| {
@@ -239,51 +177,24 @@ impl Superior {
             });
 
         div()
+            .id("waiting-agents-list")
             .flex()
             .flex_col()
+            .flex_1()
             .min_h_0()
-            .when(in_sidebar, |el| el.flex_none())
-            .when(!in_sidebar, |el| el.flex_1())
-            .border_t_1()
-            .border_color(theme::edge())
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap_1p5()
-                    .px_3()
-                    .py_2()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(icon("bell", 12.0, theme::fg_muted()))
-                    .child("Waiting agents")
-                    .when(!empty, |el| {
-                        el.child(div().text_color(theme::warn()).child(count.to_string()))
-                    }),
-            )
-            .child(
-                div()
-                    .id("waiting-agents-list")
-                    .flex()
-                    .flex_col()
-                    .min_h_0()
-                    .when(in_sidebar, |el| el.max_h(px(136.0)))
-                    .when(!in_sidebar, |el| el.flex_1())
-                    .overflow_y_scroll()
-                    .px_1()
-                    .when(empty, |el| {
-                        el.child(
-                            div()
-                                .px_2()
-                                .py_2()
-                                .text_xs()
-                                .text_color(theme::fg_muted())
-                                .child("No agents need input."),
-                        )
-                    })
-                    .children(rows),
-            )
+            .overflow_y_scroll()
+            .px_1()
+            .when(empty, |el| {
+                el.child(
+                    div()
+                        .px_2()
+                        .py_2()
+                        .text_xs()
+                        .text_color(theme::fg_muted())
+                        .child("No agents need input."),
+                )
+            })
+            .children(rows)
             .into_any_element()
     }
 

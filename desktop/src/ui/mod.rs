@@ -29,6 +29,7 @@ mod settings_mobile;
 mod settings_presets;
 mod settings_shortcuts;
 mod settings_terminal;
+mod side_modules;
 mod settings_integrations;
 mod sidebar;
 mod sidebar_menu;
@@ -40,6 +41,7 @@ mod tabs;
 
 pub const SIDEBAR_MIN: f32 = sidebar_resize::MIN_WIDTH;
 pub const SIDEBAR_MAX: f32 = sidebar_resize::MAX_WIDTH;
+pub use side_modules::{MODULE_MAX, MODULE_MIN, RIGHT_SIDEBAR_MAX, RIGHT_SIDEBAR_MIN};
 mod text_field;
 mod topbar;
 mod update;
@@ -144,6 +146,8 @@ pub struct Superior {
     layout_feedback: Option<Result<&'static str, &'static str>>,
     /// "Apply to all workspaces" waits for a second click.
     layout_apply_all: bool,
+    /// Pointer y and module height when a module edge drag starts.
+    module_resize: Option<(f32, f32)>,
     /// Shortcut being recorded: command id and the key it replaces (`None` adds one).
     shortcut_recording: Option<(&'static str, Option<usize>)>,
     shortcut_focus: FocusHandle,
@@ -274,6 +278,7 @@ impl Superior {
             settings_section: settings::SettingsSection::General,
             layout_feedback: None,
             layout_apply_all: false,
+            module_resize: None,
             shortcut_recording: None,
             shortcut_focus: cx.focus_handle(),
             shortcut_note: None,

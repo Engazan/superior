@@ -11,7 +11,8 @@ pub const MAX_WIDTH: f32 = 440.0;
 #[derive(Clone, Copy)]
 pub struct SidebarEdge;
 
-struct NoPreview;
+/// An empty drag preview: the resized edge shows the drag.
+pub(super) struct NoPreview;
 
 impl Render for NoPreview {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {

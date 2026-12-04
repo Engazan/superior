@@ -332,7 +332,7 @@ impl Superior {
                     ),
             )
             .children(self.render_update(true, cx))
-            .children(self.render_waiting_sidebar(cx))
+            .children(self.render_rail_modules(cx))
             .child(
                 tile("rail-settings".into(), "⚙".into(), self.view == MainView::Settings)
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx))),
@@ -402,7 +402,7 @@ impl Superior {
                     }),
             )
             .children(self.render_update(false, cx))
-            .children(self.render_waiting_sidebar(cx))
+            .children(self.render_sidebar_modules(cx))
             .child(
                 div().p_2().border_t_1().border_color(theme::edge()).child(
                     div()

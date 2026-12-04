@@ -49,12 +49,49 @@ impl PanelPosition {
     }
 }
 
+/// Small panels that the layout puts in the left or the right sidebar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SideModule {
+    WaitingAgents,
+}
+
+impl SideModule {
+    pub const ALL: [Self; 1] = [Self::WaitingAgents];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::WaitingAgents => "Waiting agents",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::WaitingAgents => "bell",
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::WaitingAgents => "Agents that need your input, in all workspaces.",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceLayout {
     #[serde(default)]
     panel_schema: u8,
     panels: Vec<AppMode>,
-    waiting_agents: PanelPosition,
+    /// Modules in the left sidebar, from top to bottom.
+    #[serde(default)]
+    left: Vec<SideModule>,
+    /// Modules in the right sidebar, from top to bottom.
+    #[serde(default)]
+    right: Vec<SideModule>,
+    /// The one side panel of older layouts. Read only to migrate.
+    #[serde(default, skip_serializing)]
+    waiting_agents: Option<PanelPosition>,
 }
 
 impl Default for WorkspaceLayout {
@@ -62,7 +99,9 @@ impl Default for WorkspaceLayout {
         Self {
             panel_schema: 1,
             panels: AppMode::ALL.to_vec(),
-            waiting_agents: PanelPosition::Disabled,
+            left: Vec::new(),
+            right: Vec::new(),
+            waiting_agents: None,
         }
     }
 }
@@ -96,12 +135,36 @@ impl WorkspaceLayout {
         self.panels.insert(to, item);
     }
 
-    pub fn waiting_agents(&self) -> PanelPosition {
-        self.waiting_agents
+    pub fn left_modules(&self) -> &[SideModule] {
+        &self.left
     }
 
-    pub fn set_waiting_agents(&mut self, position: PanelPosition) {
-        self.waiting_agents = position;
+    pub fn right_modules(&self) -> &[SideModule] {
+        &self.right
+    }
+
+    pub fn module_position(&self, module: SideModule) -> PanelPosition {
+        if self.left.contains(&module) {
+            PanelPosition::Left
+        } else if self.right.contains(&module) {
+            PanelPosition::Right
+        } else {
+            PanelPosition::Disabled
+        }
+    }
+
+    /// Put `module` at the bottom of a sidebar, or remove it.
+    pub fn set_module_position(&mut self, module: SideModule, position: PanelPosition) {
+        if self.module_position(module) == position {
+            return;
+        }
+        self.left.retain(|m| *m != module);
+        self.right.retain(|m| *m != module);
+        match position {
+            PanelPosition::Left => self.left.push(module),
+            PanelPosition::Right => self.right.push(module),
+            PanelPosition::Disabled => {}
+        }
     }
 
     pub fn export(&self) -> serde_json::Result<String> {
@@ -121,7 +184,7 @@ impl WorkspaceLayout {
             return Err("Unsupported workspace layout version.");
         }
         if !file.layout.valid() {
-            return Err("The layout must include Agents and can list each panel only once.");
+            return Err("The layout must include Agents and can list each panel and module only once.");
         }
         Ok(file.layout.migrate())
     }
@@ -133,16 +196,26 @@ impl WorkspaceLayout {
             self.set_enabled(AppMode::Files, true);
             self.panel_schema = 1;
         }
+        if let Some(position) = self.waiting_agents.take() {
+            if self.left.is_empty() && self.right.is_empty() {
+                self.set_module_position(SideModule::WaitingAgents, position);
+            }
+        }
         self
     }
 
     fn valid(&self) -> bool {
-        self.is_enabled(AppMode::Agents)
-            && self
-                .panels
+        fn unique<T: PartialEq>(items: &[T]) -> bool {
+            items
                 .iter()
                 .enumerate()
-                .all(|(index, panel)| !self.panels[..index].contains(panel))
+                .all(|(index, item)| !items[..index].contains(item))
+        }
+        self.is_enabled(AppMode::Agents)
+            && unique(&self.panels)
+            && unique(&self.left)
+            && unique(&self.right)
+            && self.left.iter().all(|m| !self.right.contains(m))
     }
 }
 
@@ -179,7 +252,7 @@ mod tests {
         layout.set_enabled(AppMode::Agents, false);
         layout.set_enabled(AppMode::Dashboard, false);
         layout.move_panel_to(AppMode::Git, AppMode::Agents);
-        layout.set_waiting_agents(PanelPosition::Right);
+        layout.set_module_position(SideModule::WaitingAgents, PanelPosition::Right);
         assert_eq!(
             layout.panels(),
             &[AppMode::Git, AppMode::Agents, AppMode::Files]
@@ -225,11 +298,11 @@ mod tests {
     fn old_hidden_positions_load_as_disabled() {
         let json = r#"{"version":1,"layout":{"panels":["agents"],"waiting_agents":"hidden"}}"#;
         let layout = WorkspaceLayout::import(json).unwrap();
-        assert_eq!(layout.waiting_agents(), PanelPosition::Disabled);
-        assert!(layout
-            .export()
-            .unwrap()
-            .contains("\"waiting_agents\": \"disabled\""));
+        assert_eq!(
+            layout.module_position(SideModule::WaitingAgents),
+            PanelPosition::Disabled
+        );
+        assert!(!layout.export().unwrap().contains("waiting_agents"));
     }
 
     #[test]
@@ -240,7 +313,7 @@ mod tests {
             layout.panels(),
             &[AppMode::Agents, AppMode::Git, AppMode::Files]
         );
-        assert_eq!(layout.waiting_agents(), PanelPosition::Right);
+        assert_eq!(layout.right_modules(), &[SideModule::WaitingAgents]);
         assert!(!layout.export().unwrap().contains("file_explorer"));
     }
 
@@ -258,6 +331,32 @@ mod tests {
         }))
         .unwrap();
         assert!(!ws.layout.is_enabled(AppMode::Files));
+    }
+
+    #[test]
+    fn old_waiting_agents_setting_becomes_a_module() {
+        let json = r#"{"version":1,"layout":{"panels":["agents"],"waiting_agents":"left"}}"#;
+        let layout = WorkspaceLayout::import(json).unwrap();
+        assert_eq!(layout.left_modules(), &[SideModule::WaitingAgents]);
+        assert!(layout.right_modules().is_empty());
+        assert_eq!(
+            WorkspaceLayout::import(&layout.export().unwrap()),
+            Ok(layout)
+        );
+    }
+
+    #[test]
+    fn a_module_is_in_one_sidebar_only() {
+        let mut layout = WorkspaceLayout::default();
+        layout.set_module_position(SideModule::WaitingAgents, PanelPosition::Left);
+        layout.set_module_position(SideModule::WaitingAgents, PanelPosition::Right);
+        assert!(layout.left_modules().is_empty());
+        assert_eq!(layout.right_modules(), &[SideModule::WaitingAgents]);
+        layout.set_module_position(SideModule::WaitingAgents, PanelPosition::Disabled);
+        assert_eq!(layout, WorkspaceLayout::default());
+
+        let json = r#"{"version":1,"layout":{"panels":["agents"],"left":["waiting_agents"],"right":["waiting_agents"]}}"#;
+        assert!(WorkspaceLayout::import(json).is_err());
     }
 
     #[test]
