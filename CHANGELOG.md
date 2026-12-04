@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.46.0] - 2026-12-04
+
+### Added
+
+- Browse project files, preview images, and edit text in the native Files view.
+- Configure and share panel layouts per workspace. Open agents that need input
+  from the optional Waiting agents panel.
+- Edit keyboard shortcuts in Settings.
+- Rename workspaces from the sidebar.
+
+### Changed
+
+- Reorder agent accounts in the footer and choose which accounts it displays.
+
 ## [0.45.2] - 2026-12-04
 
 ### Changed
