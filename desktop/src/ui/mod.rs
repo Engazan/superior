@@ -152,7 +152,7 @@ pub struct Superior {
     _usage_loop: Task<()>,
     _activity_loop: Task<()>,
     _update_loop: Task<()>,
-    available_update: Option<update::AvailableUpdate>,
+    updater: update::Updater,
     /// Last rendered activity per session, to repaint only on change.
     activity: Vec<(u64, crate::terminal::Activity)>,
     _appearance: Subscription,
@@ -201,7 +201,7 @@ impl Superior {
                 }
             }
         });
-        let update_loop = Self::check_for_updates(cx);
+        let (updater, update_loop) = update::Updater::start(cx);
         let focus = cx.focus_handle();
         window.focus(&focus);
         let appearance = cx.observe_window_appearance(window, |this, window, cx| this.apply_appearance(window, cx));
@@ -264,7 +264,7 @@ impl Superior {
             _usage_loop: usage_loop,
             _activity_loop: activity_loop,
             _update_loop: update_loop,
-            available_update: None,
+            updater,
             activity: Vec::new(),
             _appearance: appearance,
             window_active: window.is_window_active(),
