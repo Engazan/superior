@@ -128,6 +128,8 @@ pub struct Superior {
     pub tab_rename: Option<tabs::TabRename>,
     /// Right-click menu of a tab.
     pub tab_menu: Option<tab_menu::TabMenu>,
+    /// Inline "add account" form in Settings → Agents.
+    pub account_form: Option<settings_agents::AccountForm>,
     /// Welcome tour, shown at first start.
     pub onboarding: Option<onboarding::Onboarding>,
     pub settings_section: settings::SettingsSection,
@@ -239,6 +241,7 @@ impl Superior {
             tab_rename: None,
             tab_menu: None,
             onboarding: None,
+            account_form: None,
             sidebar_menu: None,
             relay: relay::RelayRuntime::new(),
             settings_section: settings::SettingsSection::General,

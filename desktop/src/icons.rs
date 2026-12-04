@@ -8,6 +8,7 @@ use std::borrow::Cow;
 const FILES: &[(&str, &[u8])] = &[
     ("icons/claude.svg", include_bytes!("../assets/icons/claude.svg")),
     ("icons/codex.svg", include_bytes!("../assets/icons/codex.svg")),
+    ("icons/gemini.svg", include_bytes!("../assets/icons/gemini.svg")),
     ("icons/terminal.svg", include_bytes!("../assets/icons/terminal.svg")),
     ("icons/incognito.svg", include_bytes!("../assets/icons/incognito.svg")),
     ("icons/branch.svg", include_bytes!("../assets/icons/branch.svg")),
@@ -49,6 +50,7 @@ pub fn provider_color(provider: Provider) -> Hsla {
     match provider {
         Provider::Claude => crate::theme::c(0xd97757),
         Provider::Codex => crate::theme::fg(),
+        Provider::Gemini => crate::theme::c(0x4285f4),
     }
 }
 
@@ -56,6 +58,7 @@ pub fn provider_icon(provider: Provider, size: f32) -> Svg {
     let path = match provider {
         Provider::Claude => "icons/claude.svg",
         Provider::Codex => "icons/codex.svg",
+        Provider::Gemini => "icons/gemini.svg",
     };
     svg().path(path).flex_none().size(px(size)).text_color(provider_color(provider))
 }

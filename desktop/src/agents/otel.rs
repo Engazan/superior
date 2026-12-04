@@ -28,6 +28,10 @@ pub fn check(profile: &AgentProfile, cwd: &Path, settings: &Settings) -> Status 
     };
     match profile.provider {
         Provider::Claude => claude_status(&dir, claude_managed_dir().as_deref()),
+        Provider::Gemini => {
+            let env = std::env::var("GEMINI_TELEMETRY_ENABLED").ok();
+            gemini_status(&profile.data_dir(), cwd, gemini_system_settings().as_deref(), env.as_deref())
+        }
         Provider::Codex => match codex_effective_config(profile, cwd, settings) {
             Some(config) if codex_otel_configured(&config) => Status::Active,
             Some(_) => Status::Off,
@@ -44,6 +48,41 @@ pub fn check(profile: &AgentProfile, cwd: &Path, settings: &Settings) -> Status 
                 }
             }
         },
+    }
+}
+
+/// Gemini CLI's system settings file, the same place the CLI reads.
+fn gemini_system_settings() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("GEMINI_CLI_SYSTEM_SETTINGS_PATH") {
+        return Some(path.into());
+    }
+    Some(if cfg!(target_os = "macos") {
+        "/Library/Application Support/GeminiCli/settings.json".into()
+    } else if cfg!(windows) {
+        r"C:\ProgramData\gemini-cli\settings.json".into()
+    } else {
+        "/etc/gemini-cli/settings.json".into()
+    })
+}
+
+/// `telemetry.enabled` of Gemini CLI: the system file wins, then the
+/// environment, then the project's `.gemini/settings.json`, then the user's.
+fn gemini_status(data_dir: &Path, cwd: &Path, system: Option<&Path>, env: Option<&str>) -> Status {
+    let enabled = |path: &Path| {
+        fs::read_to_string(path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|settings| settings.pointer("/telemetry/enabled").and_then(Value::as_bool))
+    };
+    if system.and_then(enabled) == Some(true) {
+        return Status::Managed;
+    }
+    if env.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true")) {
+        return Status::Active;
+    }
+    match enabled(&cwd.join(".gemini").join("settings.json")).or_else(|| enabled(&data_dir.join("settings.json"))) {
+        Some(true) => Status::Configured,
+        _ => Status::Off,
     }
 }
 
@@ -215,6 +254,26 @@ fn read_codex_config(command: &mut Command, cwd: &Path) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gemini_reads_system_env_project_and_user_settings() {
+        let root = std::env::temp_dir().join(format!("superior-gemini-otel-{}", uuid::Uuid::new_v4()));
+        let (data, project) = (root.join("data"), root.join("project"));
+        fs::create_dir_all(&data).unwrap();
+        fs::create_dir_all(project.join(".gemini")).unwrap();
+        let system = root.join("system.json");
+        let on = r#"{"telemetry":{"enabled":true}}"#;
+        let off = r#"{"telemetry":{"enabled":false}}"#;
+        assert_eq!(gemini_status(&data, &project, Some(&system), None), Status::Off);
+        fs::write(data.join("settings.json"), on).unwrap();
+        assert_eq!(gemini_status(&data, &project, Some(&system), None), Status::Configured);
+        fs::write(project.join(".gemini/settings.json"), off).unwrap();
+        assert_eq!(gemini_status(&data, &project, Some(&system), None), Status::Off);
+        assert_eq!(gemini_status(&data, &project, Some(&system), Some("true")), Status::Active);
+        fs::write(&system, on).unwrap();
+        assert_eq!(gemini_status(&data, &project, Some(&system), Some("0")), Status::Managed);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn claude_checks_the_profile_cache_and_managed_file_precedence() {

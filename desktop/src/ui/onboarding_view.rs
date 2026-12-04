@@ -11,7 +11,7 @@ use gpui::{div, prelude::*, px, AnyElement, Context, Div, ElementId, FontWeight,
 
 pub(super) const MAC: bool = cfg!(target_os = "macos");
 
-fn primary(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+pub(super) fn primary(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -248,7 +248,7 @@ impl Superior {
                     .flex_wrap()
                     .gap_3()
                     .child(feature(icon("branch", 16.0, accent), "Workspaces and worktrees", "Open a project folder. Each git worktree gets its own terminals, so parallel tasks never collide."))
-                    .child(feature(icon("claude", 16.0, accent), "Many AI accounts", "Run Claude Code and Codex with separate accounts. The footer shows the usage left on each."))
+                    .child(feature(icon("claude", 16.0, accent), "Many AI accounts", "Run Claude Code, Codex and Gemini CLI with separate accounts. The footer shows the usage left on each."))
                     .child(feature(icon("terminal", 16.0, accent), "Tabs and split panes", "Group terminals into tabs per worktree. Drag panes to split them, drag tabs to sort them."))
                     .child(feature(icon("merge-open", 16.0, accent), "Git and reviews", "Commit, diff and history in the Git view. Issues and merge requests in the Dashboard.")),
             )

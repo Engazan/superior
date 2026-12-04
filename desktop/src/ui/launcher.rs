@@ -31,10 +31,7 @@ fn section(choice: &Choice) -> &'static str {
     match &choice.launch {
         Launch::Shell => "Shell",
         Launch::Preset(_) => "Terminal presets",
-        Launch::Agent(profile) => match profile.provider {
-            Provider::Claude => "Claude Code",
-            Provider::Codex => "Codex",
-        },
+        Launch::Agent(profile) => profile.provider.product(),
     }
 }
 

@@ -3,7 +3,7 @@
 
 use super::super::Superior;
 use super::Watch;
-use crate::agents::{Launch, Provider};
+use crate::agents::Launch;
 use crate::chat::ChatKind;
 use crate::relay::store;
 use crate::state::Target;
@@ -142,7 +142,7 @@ impl Superior {
                 let r = self.usage.get(&p.id)?;
                 let updated = self.usage_meta.get(&p.id).and_then(|m| m.last_good).unwrap_or(0);
                 Some(json!({
-                    "id": p.id, "name": p.label(), "provider": if p.provider == Provider::Claude { "claude" } else { "codex" },
+                    "id": p.id, "name": p.label(), "provider": p.provider.key(),
                     "status": status_name(r.status), "plan": r.plan,
                     "windows": r.windows.iter().map(|w| json!({ "id": w.label, "label": w.label, "usedPercent": w.used_percent, "resetsAt": w.resets_at })).collect::<Vec<_>>(),
                     "updatedAt": updated,

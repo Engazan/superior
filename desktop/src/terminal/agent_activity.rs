@@ -125,10 +125,37 @@ pub(super) fn live_screen<T>(term: &Term<T>) -> Vec<String> {
         .collect()
 }
 
+/// Gemini CLI puts its state in the window title (`ui.dynamicWindowTitle`,
+/// on by default): ✋ Action Required, ✦ <thought> or ⏲ Working…, ◇ Ready.
+/// Without it, the screen shows the dialogs and the "(esc to cancel, 3s)" timer.
+fn detect_gemini(title: &str, lines: &[&str]) -> Observation {
+    match title.trim_start().chars().next() {
+        Some('✋') => return Observation::Waiting,
+        Some('✦' | '⏲') => return Observation::Working,
+        Some('◇') => return Observation::Ready,
+        _ => {}
+    }
+    let recent: Vec<String> = lines.iter().rev().take(14).map(|l| l.to_ascii_lowercase()).collect();
+    let has = |text: &str| recent.iter().any(|l| l.contains(text));
+    if has("waiting for user confirmation") || has("allow execution of") || has("apply this change?") || has("do you trust") {
+        Observation::Waiting
+    } else if has("(esc to cancel, ") {
+        Observation::Working
+    } else if has("type your message") {
+        Observation::Ready
+    } else {
+        Observation::Unknown
+    }
+}
+
 pub(super) fn detect(provider: Provider, title: &str, screen: &[String]) -> Observation {
     let marker = match provider {
         Provider::Claude => '❯',
         Provider::Codex => '›',
+        Provider::Gemini => {
+            let lines: Vec<&str> = screen.iter().map(|line| line.trim()).collect();
+            return detect_gemini(title, &lines);
+        }
     };
     let lines: Vec<_> = screen.iter().map(|line| line.trim()).collect();
     let end = lines
@@ -187,6 +214,7 @@ pub(super) fn detect(provider: Provider, title: &str, screen: &[String]) -> Obse
                 && has("decline");
             form || permission || mcp_question
         }
+        Provider::Gemini => false,
         Provider::Codex => {
             title.to_ascii_lowercase().contains("action required")
                 || has_control("press enter to confirm or esc to cancel")
@@ -282,6 +310,19 @@ mod tests {
             screen(Provider::Claude, "◐ Claude Code", "❯"),
             Observation::Working
         );
+    }
+
+    #[test]
+    fn gemini_reads_its_title_and_screen() {
+        assert_eq!(screen(Provider::Gemini, "✋  Action Required (superior)", ""), Observation::Waiting);
+        assert_eq!(screen(Provider::Gemini, "✦  Reading the tests (superior)", ""), Observation::Working);
+        assert_eq!(screen(Provider::Gemini, "⏲  Working… (superior)", ""), Observation::Working);
+        assert_eq!(screen(Provider::Gemini, "◇  Ready (superior)", ""), Observation::Ready);
+        let title = "Gemini CLI (superior)";
+        assert_eq!(screen(Provider::Gemini, title, "Allow execution of [Shell]?\n● 1. Allow once"), Observation::Waiting);
+        assert_eq!(screen(Provider::Gemini, title, "⠋ Thinking... (esc to cancel, 4s)"), Observation::Working);
+        assert_eq!(screen(Provider::Gemini, title, "│ >   Type your message or @path/to/file │"), Observation::Ready);
+        assert_eq!(screen(Provider::Gemini, title, "plain output"), Observation::Unknown);
     }
 
     #[test]

@@ -105,6 +105,7 @@ pub fn parse_windows(provider: Provider, data: &Value) -> Vec<UsageWindow> {
             out.sort_by_key(|w| (w.label != "5h", w.label != "7d", w.label.clone()));
             out
         }
+        Provider::Gemini => Vec::new(),
         Provider::Codex => ["primary_window", "secondary_window"]
             .iter()
             .filter_map(|id| {
@@ -184,11 +185,13 @@ pub fn credentials(profile: &AgentProfile) -> Result<Credentials, UsageReading> 
     let credentials = match profile.provider {
         Provider::Claude => keychain_credentials(profile).or_else(|| read_json(&profile.dir.join(".credentials.json"))),
         Provider::Codex => read_json(&profile.dir.join("auth.json")),
+        // No usage limits to read for Gemini (`Provider::has_usage`).
+        Provider::Gemini => return Err(UsageReading::status(UsageStatus::Unavailable)),
     };
     let Some(credentials) = credentials else { return Err(UsageReading::status(UsageStatus::NotSignedIn)) };
     let (auth_key, token_key) = match profile.provider {
         Provider::Claude => ("claudeAiOauth", "accessToken"),
-        Provider::Codex => ("tokens", "access_token"),
+        Provider::Codex | Provider::Gemini => ("tokens", "access_token"),
     };
     let auth = credentials.get(auth_key).cloned().unwrap_or(Value::Null);
     let Some(token) = auth.get(token_key).and_then(Value::as_str).filter(|t| !t.is_empty()) else {
@@ -217,10 +220,12 @@ pub fn fetch(creds: &Credentials) -> UsageReading {
     let url = match creds.provider {
         Provider::Claude => "https://api.anthropic.com/api/oauth/usage",
         Provider::Codex => "https://chatgpt.com/backend-api/wham/usage",
+        Provider::Gemini => return UsageReading::status(UsageStatus::Unavailable),
     };
     let mut request = agent.get(url).header("Authorization", &format!("Bearer {}", creds.token));
     match creds.provider {
         Provider::Claude => request = request.header("anthropic-beta", "oauth-2025-04-20"),
+        Provider::Gemini => {}
         Provider::Codex => {
             if let Some(account) = &creds.account {
                 request = request.header("ChatGPT-Account-Id", account);
@@ -252,7 +257,7 @@ pub fn fetch(creds: &Credentials) -> UsageReading {
             crate::usage_reset::fetch_credits(&creds.token, creds.account.as_deref()),
             Some(creds.account_key()),
         ),
-        Provider::Claude => (None, None),
+        Provider::Claude | Provider::Gemini => (None, None),
     };
     UsageReading {
         status: if windows.is_empty() { UsageStatus::NoData } else { UsageStatus::Ready },

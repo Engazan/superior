@@ -517,13 +517,14 @@ mod tests {
     fn profile_names_drop_the_prefix() {
         assert_eq!(profile_name(Provider::Claude, Path::new("/h/.claude-work")), "work");
         assert_eq!(profile_name(Provider::Codex, Path::new("/x/agents")), "agents");
+        assert_eq!(profile_name(Provider::Gemini, Path::new("/h/.gemini-client")), "client");
     }
 
     #[test]
     fn normalize_seeds_builtin_profiles() {
         let mut state = AppState::default();
         state.normalize();
-        assert_eq!(state.profiles.iter().filter(|p| p.builtin).count(), 2);
+        assert_eq!(state.profiles.iter().filter(|p| p.builtin).count(), 3);
         assert_eq!(state.profiles[0].provider, Provider::Claude);
     }
 }

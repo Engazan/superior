@@ -41,7 +41,7 @@ impl Superior {
             .state
             .profiles
             .iter()
-            .filter(|p| p.show_usage)
+            .filter(|p| p.show_usage && p.provider.has_usage())
             .filter(|p| self.usage_meta.get(&p.id).cloned().unwrap_or_default().wants(kind, now, interval))
             .cloned()
             .collect();

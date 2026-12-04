@@ -1,5 +1,6 @@
 //! Chat view of an agent terminal: follows the agent's own session log
-//! (Claude Code `projects/<cwd>/<session>.jsonl`, Codex `sessions/…/rollout-*.jsonl`)
+//! (Claude Code `projects/<cwd>/<session>.jsonl`, Codex `sessions/…/rollout-*.jsonl`,
+//! Gemini CLI `tmp/<project>/chats/session-*-<id>.jsonl`)
 //! and turns it into chat messages. Messages typed in the chat go to the
 //! same terminal, so the chat and the terminal show one conversation.
 
@@ -155,6 +156,42 @@ pub fn parse_codex(line: &Value) -> Vec<ChatItem> {
     }
 }
 
+/// Text of a Gemini message: a string or a list of parts with `text`.
+fn gemini_text(content: &Value) -> String {
+    match content {
+        Value::String(text) => text.clone(),
+        Value::Array(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// Messages of one Gemini CLI log record, with the message id. The CLI
+/// writes a message again (same id) when it adds tool calls to it.
+pub fn parse_gemini(line: &Value) -> Option<(String, Vec<ChatItem>)> {
+    let id = line["id"].as_str()?.to_string();
+    let items = match line["type"].as_str()? {
+        "user" => {
+            let shown = gemini_text(&line["displayContent"]);
+            let text = if shown.trim().is_empty() { gemini_text(&line["content"]) } else { shown };
+            user_text(&text).map(|t| vec![ChatItem::new(ChatKind::User, "", &t)]).unwrap_or_default()
+        }
+        "gemini" => {
+            let text = gemini_text(&line["content"]);
+            let mut items: Vec<ChatItem> = Vec::new();
+            if !text.trim().is_empty() {
+                items.push(ChatItem::new(ChatKind::Assistant, "", &text));
+            }
+            for call in line["toolCalls"].as_array().into_iter().flatten() {
+                let name = call["displayName"].as_str().or(call["name"].as_str()).unwrap_or("Tool");
+                items.push(ChatItem::new(ChatKind::Tool, name, &tool_summary(&call["args"])));
+            }
+            items
+        }
+        _ => return None,
+    };
+    Some((id, items))
+}
+
 /// Claude Code's folder name for a working directory.
 pub fn claude_project_dir(cwd: &Path) -> String {
     cwd.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
@@ -163,16 +200,18 @@ pub fn claude_project_dir(cwd: &Path) -> String {
 /// Follows one agent session log as it grows.
 pub struct ChatLog {
     provider: Provider,
-    /// CLAUDE_CONFIG_DIR / CODEX_HOME of the account.
+    /// The account's data folder (see `AgentProfile::data_dir`).
     home: PathBuf,
     cwd: PathBuf,
-    /// Claude: the id given with `--session-id`.
+    /// Claude, Gemini: the id given with `--session-id`.
     session_id: String,
     started: SystemTime,
     pub path: Option<PathBuf>,
     offset: u64,
     partial: Vec<u8>,
     pub items: Vec<ChatItem>,
+    /// Gemini: message id → (first item, item count), to replace rewrites.
+    messages: Vec<(String, usize, usize)>,
 }
 
 impl ChatLog {
@@ -187,6 +226,39 @@ impl ChatLog {
             offset: 0,
             partial: Vec::new(),
             items: Vec::new(),
+            messages: Vec::new(),
+        }
+    }
+
+    /// The Gemini log whose name ends with the first 8 characters of the session id.
+    fn find_gemini(&self) -> Option<PathBuf> {
+        let short: String = self.session_id.chars().take(8).collect();
+        if short.len() < 8 {
+            return None;
+        }
+        let suffix = format!("-{short}.jsonl");
+        std::fs::read_dir(self.home.join("tmp"))
+            .ok()?
+            .flatten()
+            .filter_map(|project| std::fs::read_dir(project.path().join("chats")).ok())
+            .flat_map(|chats| chats.flatten())
+            .map(|e| e.path())
+            .find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("session-") && n.ends_with(&suffix)))
+    }
+
+    /// Add a Gemini message, or replace its earlier version.
+    fn put_message(&mut self, id: String, items: Vec<ChatItem>) {
+        let Some(at) = self.messages.iter().position(|(known, _, _)| *known == id) else {
+            self.messages.push((id, self.items.len(), items.len()));
+            self.items.extend(items);
+            return;
+        };
+        let (_, start, len) = self.messages[at].clone();
+        let grown = items.len() as isize - len as isize;
+        self.items.splice(start..start + len, items);
+        self.messages[at].2 = (len as isize + grown) as usize;
+        for later in self.messages.iter_mut().filter(|(_, s, _)| *s > start) {
+            later.1 = (later.1 as isize + grown) as usize;
         }
     }
 
@@ -239,6 +311,7 @@ impl ChatLog {
             self.path = match self.provider {
                 Provider::Claude => self.find_claude(),
                 Provider::Codex => self.find_codex(taken),
+                Provider::Gemini => self.find_gemini(),
             };
         }
         let Some(path) = self.path.clone() else { return false };
@@ -249,6 +322,7 @@ impl ChatLog {
             self.offset = 0;
             self.partial.clear();
             self.items.clear();
+            self.messages.clear();
         }
         if len == self.offset || file.seek(SeekFrom::Start(self.offset)).is_err() {
             return false;
@@ -262,15 +336,23 @@ impl ChatLog {
         let Some(end) = self.partial.iter().rposition(|b| *b == b'\n') else { return false };
         let complete: Vec<u8> = self.partial.drain(..=end).collect();
         let before = self.items.len();
+        let mut changed = false;
         for line in complete.split(|b| *b == b'\n') {
             let Ok(value) = serde_json::from_slice::<Value>(line) else { continue };
             let items = match self.provider {
                 Provider::Claude => parse_claude(&value),
                 Provider::Codex => parse_codex(&value),
+                Provider::Gemini => {
+                    if let Some((id, items)) = parse_gemini(&value) {
+                        changed |= !items.is_empty() || self.messages.iter().any(|(known, _, _)| *known == id);
+                        self.put_message(id, items);
+                    }
+                    continue;
+                }
             };
             self.items.extend(items);
         }
-        self.items.len() != before
+        changed || self.items.len() != before
     }
 }
 
@@ -291,6 +373,50 @@ fn civil(days: i64) -> (i64, u32, u32) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn gemini_records() {
+        assert_eq!(parse_gemini(&json!({"sessionId": "s", "projectHash": "h"})), None);
+        assert_eq!(parse_gemini(&json!({"$set": {"summary": "x"}})), None);
+        let user = json!({"id": "u1", "type": "user", "content": [{"text": "Fix the login"}]});
+        assert_eq!(parse_gemini(&user), Some(("u1".into(), vec![ChatItem::new(ChatKind::User, "", "Fix the login")])));
+        let reply = json!({"id": "g1", "type": "gemini", "content": "Done.", "toolCalls": [
+            {"id": "t1", "name": "run_shell_command", "displayName": "Shell", "args": {"command": "cargo test"}}
+        ]});
+        assert_eq!(parse_gemini(&reply).unwrap().1, vec![
+            ChatItem::new(ChatKind::Assistant, "", "Done."),
+            ChatItem::new(ChatKind::Tool, "Shell", "cargo test"),
+        ]);
+        assert_eq!(parse_gemini(&json!({"id": "i1", "type": "info", "content": "x"})), None);
+    }
+
+    #[test]
+    fn gemini_log_is_found_and_rewrites_replace_messages() {
+        let home = std::env::temp_dir().join(format!("superior-gemini-chat-{}", uuid::Uuid::new_v4()));
+        let chats = home.join("tmp").join("project-hash").join("chats");
+        std::fs::create_dir_all(&chats).unwrap();
+        let file = chats.join("session-2026-12-04T09-30-0f3c9a2e.jsonl");
+        let lines = [
+            json!({"sessionId": "0f3c9a2e-1111", "projectHash": "h"}),
+            json!({"id": "u1", "type": "user", "content": "Hi"}),
+            json!({"id": "g1", "type": "gemini", "content": "Hello"}),
+            json!({"id": "g1", "type": "gemini", "content": "Hello", "toolCalls": [{"name": "read_file", "args": {"file_path": "a.rs"}}]}),
+            json!({"id": "u2", "type": "user", "content": "Thanks"}),
+        ];
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(&file, text).unwrap();
+        let mut log = ChatLog::new(Provider::Gemini, home.clone(), PathBuf::from("/p"), "0f3c9a2e-1111-2222-3333-444455556666".into());
+        assert!(log.poll(&[]));
+        std::fs::remove_dir_all(home).unwrap();
+        assert_eq!(log.path.as_deref(), Some(file.as_path()));
+        let kinds: Vec<(ChatKind, &str)> = log.items.iter().map(|i| (i.kind, i.text.as_str())).collect();
+        assert_eq!(kinds, vec![
+            (ChatKind::User, "Hi"),
+            (ChatKind::Assistant, "Hello"),
+            (ChatKind::Tool, "a.rs"),
+            (ChatKind::User, "Thanks"),
+        ]);
+    }
 
     #[test]
     fn claude_lines() {

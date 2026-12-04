@@ -96,7 +96,7 @@ impl Superior {
         let (provider, account, profile, chat) = match &launch {
             Launch::Agent(p) => {
                 let label = if p.builtin { format!("{} · default", p.provider.label()) } else { p.label() };
-                let log = ChatLog::new(p.provider, p.dir.clone(), cwd.clone(), uuid.clone());
+                let log = ChatLog::new(p.provider, p.data_dir(), cwd.clone(), uuid.clone());
                 (Some(p.provider), Some(label.into()), Some(p.id.clone()), Some(super::chat_view::ChatPane::new(log, cx)))
             }
             Launch::Preset(preset) => (None, Some(preset.name.clone().into()), None, None),
@@ -375,16 +375,27 @@ impl Session {
 /// Name to show: the account for agents, plus the process title when it
 /// says more than the agent's own name. Shells show their title.
 fn session_titles(account: Option<&SharedString>, raw: &str) -> (SharedString, Option<SharedString>) {
+    // Gemini CLI: "✦  Fixing login (folder)", "◇  Ready (folder)", "✋  Action Required (folder)".
+    let gemini = raw.trim_start().starts_with(['✦', '✋', '◇', '⏲']);
     let clean = raw
         .trim_start_matches(|c: char| {
-            ('\u{2800}'..='\u{28ff}').contains(&c) || ('\u{25d0}'..='\u{25d3}').contains(&c) || c == '\u{2733}' || c.is_whitespace()
+            ('\u{2800}'..='\u{28ff}').contains(&c)
+                || ('\u{25d0}'..='\u{25d3}').contains(&c)
+                || c == '\u{2733}'
+                || (gemini && ['✦', '✋', '◇', '⏲'].contains(&c))
+                || c.is_whitespace()
         })
         .trim();
+    let clean = match clean.rsplit_once(" (") {
+        Some((state, _)) if gemini && clean.ends_with(')') => state.trim(),
+        _ => clean,
+    };
     let Some(account) = account.cloned() else {
         return (SharedString::from(raw.to_string()), None);
     };
     let generic = clean.is_empty()
-        || ["claude", "claude code", "codex", "openai codex"].contains(&clean.to_lowercase().as_str())
+        || ["claude", "claude code", "codex", "openai codex", "ready", "working…", "action required"].contains(&clean.to_lowercase().as_str())
+        || clean.to_lowercase().starts_with("gemini cli")
         || clean == account.as_ref();
     (account, (!generic).then(|| SharedString::from(clean.to_string())))
 }
@@ -399,5 +410,9 @@ mod tests {
         assert_eq!(session_titles(Some(&work), "✳ Claude Code"), (work.clone(), None));
         assert_eq!(session_titles(Some(&work), "⠂ Fix login"), (work.clone(), Some("Fix login".into())));
         assert_eq!(session_titles(None, "zsh"), ("zsh".into(), None));
+        let gemini: SharedString = "Gemini · work".into();
+        assert_eq!(session_titles(Some(&gemini), "◇  Ready (superior)"), (gemini.clone(), None));
+        assert_eq!(session_titles(Some(&gemini), "✦  Reading the tests (superior)"), (gemini.clone(), Some("Reading the tests".into())));
+        assert_eq!(session_titles(Some(&gemini), "Gemini CLI (superior)"), (gemini, None));
     }
 }

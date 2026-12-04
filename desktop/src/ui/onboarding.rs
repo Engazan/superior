@@ -40,7 +40,7 @@ impl Step {
     pub fn note(self) -> &'static str {
         match self {
             Step::Welcome => "What Superior does",
-            Step::Accounts => "Claude and Codex folders",
+            Step::Accounts => "Claude, Codex, Gemini",
             Step::Tabs => "Tabs per worktree",
             Step::Preferences => "Theme and agent safety",
             Step::Done => "Start working",
@@ -56,7 +56,7 @@ pub struct AccountDraft {
 
 pub struct Onboarding {
     pub step: Step,
-    pub accounts: [AccountDraft; 2],
+    pub accounts: [AccountDraft; Provider::ALL.len()],
     /// The account name field that receives typing: (provider, row).
     pub editing: Option<(usize, usize)>,
     pub focus: FocusHandle,
@@ -146,6 +146,15 @@ impl Superior {
         cx.notify();
     }
 
+    /// Create `~/.<provider>-<name>` and add it as an account. Returns its label.
+    /// Check the name with `check_names` first.
+    pub(super) fn create_account_folder(&mut self, provider: Provider, name: &str) -> Result<String, String> {
+        let dir = home_dir().join(format!("{}{name}", provider.dir_prefix()));
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
+        self.state.add_profile(provider, &dir)?;
+        Ok(format!("{} · {name}", provider.label()))
+    }
+
     /// Create a folder and an agent profile for each new account.
     fn create_accounts(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         let Some(tour) = self.onboarding.as_ref() else { return Ok(()) };
@@ -160,10 +169,7 @@ impl Superior {
         let mut created = Vec::new();
         for (provider, names) in plans {
             for name in names {
-                let dir = home_dir().join(format!("{}{name}", provider.dir_prefix()));
-                std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
-                self.state.add_profile(provider, &dir)?;
-                created.push(format!("{} · {name}", provider.label()));
+                created.push(self.create_account_folder(provider, &name)?);
             }
         }
         if !created.is_empty() {

@@ -12,15 +12,17 @@ pub mod otel;
 pub enum Provider {
     Claude,
     Codex,
+    Gemini,
 }
 
 impl Provider {
-    pub const ALL: [Provider; 2] = [Provider::Claude, Provider::Codex];
+    pub const ALL: [Provider; 3] = [Provider::Claude, Provider::Codex, Provider::Gemini];
 
     pub fn key(self) -> &'static str {
         match self {
             Provider::Claude => "claude",
             Provider::Codex => "codex",
+            Provider::Gemini => "gemini",
         }
     }
 
@@ -28,6 +30,16 @@ impl Provider {
         match self {
             Provider::Claude => "Claude",
             Provider::Codex => "Codex",
+            Provider::Gemini => "Gemini",
+        }
+    }
+
+    /// Name of the CLI product, for section titles.
+    pub fn product(self) -> &'static str {
+        match self {
+            Provider::Claude => "Claude Code",
+            Provider::Codex => "Codex",
+            Provider::Gemini => "Gemini CLI",
         }
     }
 
@@ -35,6 +47,8 @@ impl Provider {
         match self {
             Provider::Claude => "CLAUDE_CONFIG_DIR",
             Provider::Codex => "CODEX_HOME",
+            // Gemini CLI uses it as the home folder and keeps its data in `.gemini` below it.
+            Provider::Gemini => "GEMINI_CLI_HOME",
         }
     }
 
@@ -42,6 +56,7 @@ impl Provider {
         match self {
             Provider::Claude => "--dangerously-skip-permissions",
             Provider::Codex => "--dangerously-bypass-approvals-and-sandbox",
+            Provider::Gemini => "--approval-mode=yolo",
         }
     }
 
@@ -49,6 +64,7 @@ impl Provider {
         match self {
             Provider::Claude => ".claude-",
             Provider::Codex => ".codex-",
+            Provider::Gemini => ".gemini-",
         }
     }
 
@@ -56,7 +72,29 @@ impl Provider {
         home_dir().join(match self {
             Provider::Claude => ".claude",
             Provider::Codex => ".codex",
+            Provider::Gemini => ".gemini",
         })
+    }
+
+    /// The footer can read this provider's usage limits.
+    pub fn has_usage(self) -> bool {
+        !matches!(self, Provider::Gemini)
+    }
+
+    /// The CLI accepts the id of a new session (`--session-id`).
+    fn takes_session_id(self) -> bool {
+        matches!(self, Provider::Claude | Provider::Gemini)
+    }
+}
+
+impl AgentProfile {
+    /// Folder with the CLI's own files (sessions, settings) for this account.
+    pub fn data_dir(&self) -> PathBuf {
+        match (self.provider, self.builtin) {
+            (_, true) => self.provider.default_dir(),
+            (Provider::Gemini, false) => self.dir.join(".gemini"),
+            (_, false) => self.dir.clone(),
+        }
     }
 }
 
@@ -133,7 +171,7 @@ pub fn process_spec(launch: &Launch, settings: &Settings, session_id: Option<&st
                 command.push(' ');
                 command.push_str(profile.provider.skip_permissions_flag());
             }
-            if let (Provider::Claude, Some(id)) = (profile.provider, session_id) {
+            if let (true, Some(id)) = (profile.provider.takes_session_id(), session_id) {
                 if id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
                     command.push_str(" --session-id ");
                     command.push_str(id);
@@ -209,6 +247,18 @@ mod tests {
         let spec = process_spec(&Launch::Agent(profile(true)), &settings, None);
         assert!(!spec.env.contains_key("CLAUDE_CONFIG_DIR"));
         assert!(spec.args[3].starts_with("claude;"));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn gemini_profile_sets_its_home_and_session() {
+        let settings = Settings { shell: Some("/bin/zsh".into()), ..Settings::default() };
+        let profile = AgentProfile { provider: Provider::Gemini, dir: PathBuf::from("/h/.gemini-work"), ..profile(false) };
+        let spec = process_spec(&Launch::Agent(profile.clone()), &settings, Some("0f3c9a2e-1111-2222-3333-444455556666"));
+        assert_eq!(spec.env.get("GEMINI_CLI_HOME").map(String::as_str), Some("/h/.gemini-work"));
+        assert!(spec.args[3].starts_with("gemini --approval-mode=yolo --session-id 0f3c9a2e-1111-2222-3333-444455556666;"));
+        assert_eq!(profile.data_dir(), PathBuf::from("/h/.gemini-work/.gemini"));
+        assert_eq!(AgentProfile { builtin: true, ..profile }.data_dir(), Provider::Gemini.default_dir());
     }
 
     #[test]

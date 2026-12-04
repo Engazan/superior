@@ -95,7 +95,7 @@ impl Superior {
     }
 
     pub(super) fn render_footer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let shown: Vec<_> = self.state.profiles.iter().filter(|p| p.show_usage).cloned().collect();
+        let shown: Vec<_> = self.state.profiles.iter().filter(|p| p.show_usage && p.provider.has_usage()).cloned().collect();
         // Show names while everything fits; otherwise only logo + 5h / 7d meters.
         let full_width: f32 = shown.iter().map(|p| chip_width(&p.label(), self.usage.get(&p.id), false)).sum();
         let compact = full_width + 160.0 > f32::from(window.viewport_size().width);
