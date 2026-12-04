@@ -5,6 +5,26 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.45.0] - 2026-12-04
+
+### Added
+
+- **Workspace and worktree tabs.** Group terminals into tabs with separate split
+  layouts. The sidebar lists terminals under their tabs.
+- **Session recovery after restart.** Offline panes stay in their saved tabs
+  and splits. Reopen Claude Code or Codex in the original worktree with the
+  saved account. Codex offers a session picker when no thread ID is available.
+- **Gemini CLI.** Launch Gemini from the terminal picker and manage its
+  accounts in Settings.
+- **Welcome tour.** Open the tour to learn the desktop controls. Turn off
+  terminal tabs in Settings if you prefer a single layout per workspace.
+
+### Fixed
+
+- Terminal colors follow the window theme.
+- Colored tabs open without a crash.
+- Git lists show full-width rows and dividers.
+
 ## [0.44.2] - 2026-12-04
 
 ### Fixed
