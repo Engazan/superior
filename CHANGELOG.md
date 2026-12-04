@@ -5,6 +5,31 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.42.0] - 2026-12-04
+
+### Changed
+
+- **New desktop app in Rust.** Superior is now a native Rust + GPUI app. It
+  starts fast and its download is about 6 MB instead of about 100 MB.
+  Electron installs offer this version as their next update.
+- **New data location.** The app keeps its data in a new folder. Add your
+  workspaces again after the update. Phones paired with the Electron app can
+  connect again from Settings → Mobile → "Use this pairing".
+
+### Added
+
+- **Workspaces and terminals.** Sort projects by drag and drop, set project
+  images, use worktrees, and split, move, resize and maximize panes.
+- **Agent accounts.** Start Claude Code and Codex with separate config folders.
+  Panes, the launcher and the footer show the usage left and the reset times.
+- **Agent chat view.** Switch an agent terminal to a chat of the same session.
+  Paste images and drop files into terminals and the chat.
+- **Git client.** Review changes, commit, browse history and diffs, and switch,
+  fetch, pull or push branches.
+- **GitHub, GitLab and Gitea.** Clone repositories when you add a project, and
+  see issues and pull or merge requests in the dashboard.
+- **Phone access.** Pair Superior Mobile with a QR code through the relay.
+
 ## [0.41.0] - 2026-12-02
 
 ### Added
