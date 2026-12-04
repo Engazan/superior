@@ -84,7 +84,7 @@ impl Superior {
             .cursor_pointer()
             .hover(|s| s.bg(theme::hover()).text_color(theme::fg()))
             .drag_over::<DraggedPane>(|s, _, _, _| s.bg(theme::accent_bg()))
-            .tooltip(Tooltip::text(if cfg!(target_os = "macos") { "New tab (⌘⇧T)" } else { "New tab (Ctrl+Alt+T)" }))
+            .tooltip(Tooltip::text(match self.key_hint("new-tab") { k if k.is_empty() => "New tab".to_string(), k => format!("New tab ({k})") }))
             .on_click(cx.listener(|this, _, window, cx| this.new_tab(window, cx)))
             .on_drop(cx.listener(|this, dragged: &DraggedPane, window, cx| {
                 this.drop_hint = None;

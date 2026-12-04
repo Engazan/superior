@@ -9,8 +9,6 @@ use crate::icons::{icon, provider_icon};
 use crate::theme;
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, ElementId, FontWeight, MouseButton, SharedString, Stateful};
 
-pub(super) const MAC: bool = cfg!(target_os = "macos");
-
 pub(super) fn primary(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
     div()
         .id(id)

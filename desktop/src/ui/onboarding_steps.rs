@@ -1,6 +1,6 @@
 //! Welcome tour, last steps: worktree tabs, preferences, summary.
 
-use super::onboarding_view::{kbd, paragraph, MAC};
+use super::onboarding_view::{kbd, paragraph};
 use super::settings_kit::{seg, segs};
 use super::tabs::TabColor;
 use super::widgets::{outlined, toggle};
@@ -62,13 +62,16 @@ impl Superior {
                     .child(pane("$ claude"))
                     .child(pane("$ codex")),
             );
-        let shortcuts: [(&str, &str); 5] = if MAC {
-            [("New tab", "⌘⇧T"), ("Close tab", "⌘⇧W"), ("Next / previous tab", "⌘⇧] / ⌘⇧["), ("Go to tab", "⌘1 … ⌘9"), ("New terminal in tab", "⌘T")]
-        } else {
-            [("New tab", "Ctrl+Alt+T"), ("Close tab", "Ctrl+Alt+W"), ("Next / previous tab", "Ctrl+Alt+] / ["), ("Go to tab", "Ctrl+Alt+1 … 9"), ("New terminal in tab", "Ctrl+Shift+T")]
-        };
+        let k = |id: &str| self.key_hint(id);
+        let shortcuts: [(&str, String); 5] = [
+            ("New tab", k("new-tab")),
+            ("Close tab", k("close-tab")),
+            ("Next / previous tab", format!("{} / {}", k("next-tab"), k("prev-tab"))),
+            ("Go to tab", format!("{} … {}", k("tab-1"), k("tab-9"))),
+            ("New terminal in tab", k("new-terminal")),
+        ];
         let keys = shortcuts.into_iter().map(|(label, keys)| {
-            div().flex().items_center().justify_between().w(px(270.0)).py_0p5().child(div().text_xs().text_color(theme::fg_dim()).child(label)).child(kbd(keys))
+            div().flex().items_center().justify_between().w(px(270.0)).py_0p5().child(div().text_xs().text_color(theme::fg_dim()).child(label)).child(kbd(&keys))
         });
         div()
             .flex()
@@ -173,8 +176,8 @@ impl Superior {
         let item = |text: String| {
             div().flex().items_center().gap_2().child(icon("check", 14.0, theme::status())).child(div().text_sm().child(text))
         };
-        let new_terminal = if MAC { "⌘T" } else { "Ctrl+Shift+T" };
-        let settings = if MAC { "⌘," } else { "Ctrl+Shift+," };
+        let new_terminal = self.key_hint("new-terminal");
+        let settings = self.key_hint("open-settings");
         let no_workspace = self.state.workspaces.is_empty();
         div()
             .flex()
@@ -199,8 +202,8 @@ impl Superior {
                     .flex_col()
                     .gap_1p5()
                     .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(theme::fg_muted()).child("NEXT"))
-                    .child(div().flex().items_center().gap_2().child(kbd(new_terminal)).child(paragraph("starts a shell or an agent account")))
-                    .child(div().flex().items_center().gap_2().child(kbd(settings)).child(paragraph("opens Settings; the tour is in General"))),
+                    .child(div().flex().items_center().gap_2().child(kbd(&new_terminal)).child(paragraph("starts a shell or an agent account")))
+                    .child(div().flex().items_center().gap_2().child(kbd(&settings)).child(paragraph("opens Settings; the tour is in General"))),
             )
             .when(no_workspace, |el| {
                 el.child(

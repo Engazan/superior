@@ -118,13 +118,13 @@ impl Superior {
         let ix = panes.tab_index(menu.tab)?;
         let current = panes.tabs[ix].color;
         let last = panes.tabs.len() - 1;
-        let items: Vec<(&'static str, &'static str, Action, bool, bool)> = vec![
-            ("Rename…", "Double-click", Action::Rename, false, true),
-            ("Move left", "", Action::MoveLeft, false, ix > 0),
-            ("Move right", "", Action::MoveRight, false, ix < last),
-            ("Close tab", if cfg!(target_os = "macos") { "⌘⇧W" } else { "Ctrl+Alt+W" }, Action::Close, true, true),
+        let items: Vec<(&'static str, String, Action, bool, bool)> = vec![
+            ("Rename…", "Double-click".into(), Action::Rename, false, true),
+            ("Move left", String::new(), Action::MoveLeft, false, ix > 0),
+            ("Move right", String::new(), Action::MoveRight, false, ix < last),
+            ("Close tab", self.key_hint("close-tab"), Action::Close, true, true),
         ];
-        let row = |n: usize, (label, hint, action, danger, enabled): (&'static str, &'static str, Action, bool, bool), cx: &mut Context<Self>| {
+        let row = |n: usize, (label, hint, action, danger, enabled): (&'static str, String, Action, bool, bool), cx: &mut Context<Self>| {
             div()
                 .id(("tab-menu", n))
                 .flex()

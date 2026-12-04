@@ -27,6 +27,7 @@ mod settings_agents;
 mod settings_kit;
 mod settings_mobile;
 mod settings_presets;
+mod settings_shortcuts;
 mod settings_terminal;
 mod settings_integrations;
 mod sidebar;
@@ -95,6 +96,7 @@ pub struct Session {
 
 pub use tabs::{SelectTab, TargetPanes};
 pub use file_editor::SaveFile;
+pub use settings_shortcuts::apply_shortcuts;
 pub use crate::workspace_layout::AppMode;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -142,6 +144,11 @@ pub struct Superior {
     layout_feedback: Option<Result<&'static str, &'static str>>,
     /// "Apply to all workspaces" waits for a second click.
     layout_apply_all: bool,
+    /// Shortcut being recorded: command id and the key it replaces (`None` adds one).
+    shortcut_recording: Option<(&'static str, Option<usize>)>,
+    shortcut_focus: FocusHandle,
+    /// Result of the last shortcut change.
+    shortcut_note: Option<Result<String, String>>,
     file_explorer: Option<file_explorer::FileExplorer>,
     file_editor: file_editor::FileEditor,
     terminal_preset_form: Option<settings_presets::TerminalPresetForm>,
@@ -267,6 +274,9 @@ impl Superior {
             settings_section: settings::SettingsSection::General,
             layout_feedback: None,
             layout_apply_all: false,
+            shortcut_recording: None,
+            shortcut_focus: cx.focus_handle(),
+            shortcut_note: None,
             file_explorer: None,
             file_editor: file_editor::FileEditor::default(),
             terminal_preset_form: None,
@@ -297,6 +307,7 @@ impl Superior {
         this.refresh_active_git(cx);
         this.resolve_forge_projects(cx);
         this.relay_start(cx);
+        apply_shortcuts(&this.state.settings.shortcuts, false, cx);
         if !this.state.onboarded {
             this.open_onboarding(window, cx);
         }
@@ -389,6 +400,8 @@ impl Superior {
 
     pub fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.terminal_preset_form = None;
+        self.stop_recording(cx);
+        self.shortcut_note = None;
         self.layout_feedback = None;
         self.layout_apply_all = false;
         self.view = if self.view == MainView::Settings { MainView::Terminals } else { MainView::Settings };

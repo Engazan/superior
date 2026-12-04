@@ -59,6 +59,7 @@ impl Superior {
             SettingsSection::Agents => self.render_agent_settings(cx),
             SettingsSection::Integrations => self.render_integration_settings(window, cx),
             SettingsSection::Mobile => self.render_mobile_settings(cx),
+            SettingsSection::Shortcuts => self.render_shortcut_settings(cx),
             SettingsSection::WorkspaceLayout => self.render_workspace_layout_settings(cx),
         };
         let nav = SettingsSection::ALL.into_iter().map(|item| {
@@ -76,6 +77,8 @@ impl Superior {
                 .when(!active, |el| el.hover(|s| s.bg(theme::hover())))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings_section = item;
+                    this.stop_recording(cx);
+                    this.shortcut_note = None;
                     cx.notify();
                 }))
                 .child(div().w(px(18.0)).flex().justify_center().text_color(if active { theme::accent() } else { theme::fg_muted() }).child(item.glyph()))
@@ -146,14 +149,16 @@ pub enum SettingsSection {
     Agents,
     Integrations,
     Mobile,
+    Shortcuts,
     WorkspaceLayout,
 }
 
 impl SettingsSection {
-    pub const ALL: [SettingsSection; 7] = [
+    pub const ALL: [SettingsSection; 8] = [
         SettingsSection::General,
         SettingsSection::Terminal,
         SettingsSection::TerminalPresets,
+        SettingsSection::Shortcuts,
         SettingsSection::Agents,
         SettingsSection::Integrations,
         SettingsSection::Mobile,
@@ -168,6 +173,7 @@ impl SettingsSection {
             SettingsSection::Agents => "Agents",
             SettingsSection::Integrations => "Integrations",
             SettingsSection::Mobile => "Mobile",
+            SettingsSection::Shortcuts => "Keyboard shortcuts",
             SettingsSection::WorkspaceLayout => "Workspace layout",
         }
     }
@@ -180,6 +186,7 @@ impl SettingsSection {
             SettingsSection::Agents => "✳",
             SettingsSection::Integrations => "⇄",
             SettingsSection::Mobile => "▯",
+            SettingsSection::Shortcuts => "⌘",
             SettingsSection::WorkspaceLayout => "◫",
         }
     }
@@ -192,6 +199,7 @@ impl SettingsSection {
             SettingsSection::Agents => "Launch, accounts",
             SettingsSection::Integrations => "GitHub, GitLab, Gitea",
             SettingsSection::Mobile => "Phone access via relay",
+            SettingsSection::Shortcuts => "Keys for commands",
             SettingsSection::WorkspaceLayout => "Panels and their placement",
         }
     }

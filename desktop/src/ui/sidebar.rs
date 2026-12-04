@@ -415,7 +415,7 @@ impl Superior {
                         .hover(|s| s.bg(theme::hover()).text_color(theme::fg()))
                         .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx)))
                         .child(div().flex().items_center().gap_2().child("⚙").child("Settings"))
-                        .child(div().text_xs().text_color(theme::fg_muted()).child("⌘,")),
+                        .child(div().text_xs().text_color(theme::fg_muted()).child(self.key_hint("open-settings"))),
                 ),
             )
             .child(self.sidebar_divider())

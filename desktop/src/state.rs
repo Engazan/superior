@@ -154,6 +154,8 @@ pub struct Settings {
     pub confirm_close_working: bool,
     /// Each workspace and worktree has tabs, each with its own panes.
     pub tabs_enabled: bool,
+    /// Keyboard shortcuts the user changed (see `shortcuts`).
+    pub shortcuts: crate::shortcuts::Overrides,
 }
 
 /// Default terminal cursor; programs may still change it.
@@ -199,6 +201,7 @@ impl Default for Settings {
             terminal_padding: 8.0,
             confirm_close_working: true,
             tabs_enabled: true,
+            shortcuts: Default::default(),
         }
     }
 }

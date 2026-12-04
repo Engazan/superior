@@ -154,22 +154,22 @@ impl Superior {
         let menu = self.sidebar_menu.as_ref()?;
         let ws = self.state.workspace(&menu.target.workspace)?;
         let worktree = menu.target.worktree.is_some();
-        let mut items: Vec<(&'static str, &'static str, Action, bool)> = vec![
-            ("New terminal here…", "⌘T", Action::NewTerminal, false),
-            ("Reveal in Finder", "", Action::Reveal, false),
-            ("Copy path", "", Action::CopyPath, false),
+        let mut items: Vec<(&'static str, String, Action, bool)> = vec![
+            ("New terminal here…", self.key_hint("new-terminal"), Action::NewTerminal, false),
+            ("Reveal in Finder", String::new(), Action::Reveal, false),
+            ("Copy path", String::new(), Action::CopyPath, false),
         ];
         if worktree {
-            items.push(("Remove worktree", "", Action::RemoveWorktree, true));
+            items.push(("Remove worktree", "".into(), Action::RemoveWorktree, true));
         } else {
-            items.insert(1, ("New worktree…", "", Action::NewWorktree, false));
-            items.insert(2, ("Rename…", "Double-click", Action::Rename, false));
-            items.push(("Workspace layout…", "", Action::Layout, false));
-            items.push(("Set image…", "", Action::SetImage, false));
+            items.insert(1, ("New worktree…", "".into(), Action::NewWorktree, false));
+            items.insert(2, ("Rename…", "Double-click".into(), Action::Rename, false));
+            items.push(("Workspace layout…", "".into(), Action::Layout, false));
+            items.push(("Set image…", "".into(), Action::SetImage, false));
             if ws.image.is_some() {
-                items.push(("Remove image", "", Action::RemoveImage, false));
+                items.push(("Remove image", "".into(), Action::RemoveImage, false));
             }
-            items.push(("Remove from profile", "", Action::RemoveWorkspace, true));
+            items.push(("Remove from profile", "".into(), Action::RemoveWorkspace, true));
         }
         let rows = items.into_iter().enumerate().map(|(ix, (label, hint, action, danger))| {
             let separator = danger;
