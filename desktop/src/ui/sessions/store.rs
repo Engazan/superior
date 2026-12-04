@@ -1,6 +1,7 @@
 use crate::agents::{otel, Launch};
 use crate::panes::PaneNode;
 use crate::state::{app_dir, Target};
+use crate::terminal::agent_activity::AgentActivity;
 use crate::terminal::daemon::Endpoint;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
@@ -8,7 +9,7 @@ use std::io::{self, Write};
 use std::path::Path;
 use uuid::Uuid;
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 pub struct Session {
     pub id: u64,
     pub uuid: String,
@@ -17,6 +18,8 @@ pub struct Session {
     pub endpoint: Endpoint,
     pub show_chat: bool,
     pub otel_status: otel::Status,
+    #[serde(default)]
+    pub agent_activity: AgentActivity,
 }
 
 #[derive(Serialize, Deserialize)]

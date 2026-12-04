@@ -1,11 +1,14 @@
 //! One terminal tab: a PTY process driven by `alacritty_terminal`, rendered with GPUI.
 
+pub(crate) mod agent_activity;
 mod colors;
 pub mod daemon;
 mod element;
 mod keys;
 mod snapshot;
 
+use crate::agents::Provider;
+use agent_activity::AgentActivity;
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point as GridPoint, Side};
@@ -33,9 +36,12 @@ const IDLE_AFTER: Duration = Duration::from_millis(600);
 /// Output this soon after a keystroke is the echo, not work.
 const ECHO_WINDOW: Duration = Duration::from_millis(150);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Activity {
     Working,
+    Waiting,
+    Done,
+    #[default]
     Idle,
     Exited,
 }
@@ -56,6 +62,7 @@ pub fn activity_from_title(title: &str) -> Option<Activity> {
 
 enum TerminalEvent {
     Vte(Event),
+    ReplayFinished,
     Exited(i32),
 }
 
@@ -112,6 +119,7 @@ pub struct Terminal {
     title_activity: Option<Activity>,
     last_output: Option<Instant>,
     last_input: Option<Instant>,
+    replay_finished: bool,
     /// Bumped on every screen change (output, resize, title).
     pub generation: u64,
     _events: Task<()>,
@@ -150,6 +158,7 @@ impl Terminal {
                     for event in batch {
                         match event {
                             TerminalEvent::Vte(event) => this.handle_event(event, cx),
+                            TerminalEvent::ReplayFinished => this.replay_finished = true,
                             TerminalEvent::Exited(code) => {
                                 this.exited = Some(code);
                                 this.generation = this.generation.wrapping_add(1);
@@ -185,6 +194,7 @@ impl Terminal {
             title_activity: None,
             last_output: None,
             last_input: None,
+            replay_finished: false,
             generation: 0,
             _events: events,
         };
@@ -208,6 +218,14 @@ impl Terminal {
             Some(t) if t.elapsed() < IDLE_AFTER => Activity::Working,
             _ => Activity::Idle,
         }
+    }
+
+    pub(crate) fn update_agent_activity(&self, provider: Provider, tracker: &mut AgentActivity) {
+        if !self.replay_finished || self.exited.is_some() || !tracker.should_inspect(self.generation) {
+            return;
+        }
+        let screen = agent_activity::live_screen(&self.term.lock());
+        tracker.observe(agent_activity::detect(provider, &self.title, &screen));
     }
 
     fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {

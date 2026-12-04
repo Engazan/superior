@@ -1,6 +1,7 @@
 import type { MobileChatSummary, MobileNativeChat } from '@shared/mobile-native-chat';
 import {
   emptyMobileCatalog,
+  isAgentState,
   type CatalogRow,
   type MobileCapabilities,
   type MobileCatalog,
@@ -219,6 +220,21 @@ export class RelayClient {
             if (message.type === 'error')
               entry.reject(new Error(String(message.code || 'request_failed')));
             else entry.resolve(message);
+          }
+          if (message.type === 'terminal.agentState') {
+            const { sessionId, agentState } = message;
+            if (typeof sessionId === 'string' && isAgentState(agentState)) {
+              const { catalog } = this.state;
+              if (catalog.sessions.some(s => s.id === sessionId && s.agentState !== agentState)) {
+                this.update({
+                  catalog: {
+                    ...catalog,
+                    sessions: catalog.sessions.map(s => s.id === sessionId ? { ...s, agentState } : s),
+                  },
+                });
+              }
+            }
+            return;
           }
           if (
             typeof message.sessionId === 'string' &&

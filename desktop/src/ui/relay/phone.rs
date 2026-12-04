@@ -15,6 +15,15 @@ use serde_json::{json, Value};
 /// Actions this desktop supports; the phone hides the others.
 const ACTIONS: &[&str] = &["catalog.get", "usage.get", "operations.get", "transcript.get", "terminals.create", "terminals.kill"];
 
+pub(super) fn agent_state_name(activity: Activity) -> &'static str {
+    match activity {
+        Activity::Working => "working",
+        Activity::Waiting => "waiting",
+        Activity::Done => "done",
+        Activity::Idle | Activity::Exited => "idle",
+    }
+}
+
 fn status_name(s: UsageStatus) -> &'static str {
     match s {
         UsageStatus::Ready => "ready",
@@ -50,16 +59,11 @@ impl Superior {
                 let t = s.term.read(cx);
                 let (cols, rows) = t.size();
                 let (title, _) = s.titles(&t.title);
-                let state = match (t.activity(), s.provider.is_some()) {
-                    (Activity::Working, _) => "working",
-                    (Activity::Idle, true) => "waiting",
-                    (Activity::Idle, false) => "idle",
-                    (Activity::Exited, _) => "idle",
-                };
                 out.push(json!({
                     "id": s.uuid, "workspaceId": workspace, "label": title.chars().take(128).collect::<String>(),
                     "cols": cols, "rows": rows, "createdAt": 0,
-                    "status": if t.exited.is_some() { "exited" } else { "running" }, "agentState": state,
+                    "status": if t.exited.is_some() { "exited" } else { "running" },
+                    "agentState": agent_state_name(s.activity(cx)),
                 }));
             }
         }

@@ -152,6 +152,9 @@ impl Superior {
 
     fn send_chat(&mut self, target: &Target, id: u64, cx: &mut Context<Self>) {
         let Some(session) = self.panes.get_mut(target).and_then(|p| p.sessions.iter_mut().find(|s| s.id == id)) else { return };
+        if session.activity(cx) == Activity::Waiting {
+            return;
+        }
         let Some(chat) = session.chat.as_mut() else { return };
         let text = chat.composer.text.trim().to_string();
         if text.is_empty() && chat.attachments.is_empty() {
@@ -218,7 +221,7 @@ impl Superior {
     pub(super) fn render_chat(&mut self, target: &Target, id: u64, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let session = self.panes.get(target)?.session(id)?;
         let chat = session.chat.as_ref()?;
-        let working = session.term.read(cx).activity() == Activity::Working;
+        let activity = session.activity(cx);
         let focused = chat.focus.is_focused(window);
         let empty = chat.log.items.is_empty();
         let waiting = chat.log.path.is_none();
@@ -246,9 +249,11 @@ impl Superior {
                         }))
                     })
                     .children(chat.log.items.iter().map(render_item))
-                    .when(working, |el| el.child(div().text_xs().text_color(theme::fg_muted()).child("Working…  Esc stops it."))),
+                    .when(activity == Activity::Working, |el| el.child(div().text_xs().text_color(theme::fg_muted()).child("Working…  Esc stops it.")))
+                    .when(activity == Activity::Waiting, |el| el.child(div().text_xs().text_color(theme::warn()).child("Switch to the terminal to answer the agent."))),
             );
-        let can_send = !chat.composer.text.trim().is_empty() || !chat.attachments.is_empty();
+        let can_send = activity != Activity::Waiting
+            && (!chat.composer.text.trim().is_empty() || !chat.attachments.is_empty());
         let chips = chat.attachments.iter().enumerate().map(|(ix, path)| {
             let remove_target = target.clone();
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

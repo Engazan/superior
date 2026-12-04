@@ -21,6 +21,12 @@ export interface MobileWorkspace {
   worktree: boolean
   setup?: 'pending' | 'running' | 'ready' | 'failed'
 }
+export type AgentState = 'working' | 'waiting' | 'done' | 'idle'
+
+export function isAgentState(value: unknown): value is AgentState {
+  return value === 'working' || value === 'waiting' || value === 'done' || value === 'idle'
+}
+
 export interface MobileSession {
   id: string
   workspaceId: string
@@ -31,7 +37,7 @@ export interface MobileSession {
   rows: number
   createdAt: number
   status: string
-  agentState: 'working' | 'waiting' | 'idle' | 'unknown'
+  agentState: AgentState | 'unknown'
 }
 export interface MobilePreset {
   id: string

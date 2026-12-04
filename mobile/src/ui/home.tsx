@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import { Pressable, Text, View } from 'react-native';
-import type { MobileSession, MobileUsage } from '@shared/mobileRelay';
+import { isAgentState, type MobileSession, type MobileUsage } from '@shared/mobileRelay';
 import { Card, IconBox, Label, SectionTitle, useError } from './components';
 import {
   Chevron,
@@ -127,8 +127,8 @@ export function SessionTile({ session: s }: { session: MobileSession }) {
   const { catalog } = useRelay();
   const workspace = catalog.workspaces.find((w) => w.id === s.workspaceId);
   const project = catalog.projects.find((p) => p.path === workspace?.folderPath);
-  const state = ['working', 'waiting', 'idle'].includes(s.agentState)
-    ? t(s.agentState as 'working' | 'waiting' | 'idle')
+  const state = isAgentState(s.agentState)
+    ? t(s.agentState)
     : s.status;
   return (
     <Tile

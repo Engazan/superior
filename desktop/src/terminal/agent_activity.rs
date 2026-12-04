@@ -1,0 +1,358 @@
+//! Agent states inferred from live terminal titles and the bottom of the screen.
+
+use super::{activity_from_title, Activity};
+use crate::agents::Provider;
+use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::index::Line;
+use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::Term;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Observation {
+    Unknown,
+    Working,
+    Waiting,
+    Ready,
+    Interrupted,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct AgentActivity {
+    state: Activity,
+    turn_started: bool,
+    #[serde(skip)]
+    inspected_generation: Option<u64>,
+}
+
+impl AgentActivity {
+    pub fn state(&self) -> Activity {
+        self.state
+    }
+
+    pub(super) fn should_inspect(&mut self, generation: u64) -> bool {
+        self.inspected_generation.replace(generation) != Some(generation)
+    }
+
+    pub(super) fn observe(&mut self, observation: Observation) {
+        self.state = match observation {
+            Observation::Unknown if self.state == Activity::Waiting => {
+                if self.turn_started {
+                    Activity::Working
+                } else {
+                    Activity::Idle
+                }
+            }
+            Observation::Unknown => return,
+            Observation::Working => {
+                self.turn_started = true;
+                Activity::Working
+            }
+            Observation::Waiting => Activity::Waiting,
+            Observation::Ready => {
+                if std::mem::take(&mut self.turn_started) || self.state == Activity::Done {
+                    Activity::Done
+                } else {
+                    Activity::Idle
+                }
+            }
+            Observation::Interrupted => {
+                self.turn_started = false;
+                Activity::Idle
+            }
+        };
+    }
+
+    pub fn mark_seen(&mut self) -> bool {
+        if self.state == Activity::Done {
+            self.state = Activity::Idle;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn prompt(line: &str, marker: char) -> bool {
+    let Some(rest) = line.strip_prefix(marker) else {
+        return false;
+    };
+    // A selected numbered option uses the same arrow as Claude's composer.
+    !rest
+        .trim_start()
+        .split_once('.')
+        .is_some_and(|(number, text)| {
+            !number.is_empty()
+                && number.bytes().all(|c| c.is_ascii_digit())
+                && text.starts_with(' ')
+        })
+}
+
+pub(super) fn live_screen<T>(term: &Term<T>) -> Vec<String> {
+    let grid = term.grid();
+    let displayable = |cell: &alacritty_terminal::term::cell::Cell| {
+        !cell
+            .flags
+            .intersects(Flags::HIDDEN | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+    };
+    let end = (0..grid.screen_lines())
+        .rfind(|row| {
+            (&grid[Line(*row as i32)])
+                .into_iter()
+                .any(|cell| displayable(cell) && cell.c != '\0' && !cell.c.is_whitespace())
+        })
+        .map_or(0, |row| row + 1);
+    (end.saturating_sub(18)..end)
+        .map(|row| {
+            (&grid[Line(row as i32)])
+                .into_iter()
+                .filter_map(|cell| {
+                    if cell
+                        .flags
+                        .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+                    {
+                        return None;
+                    }
+                    Some(if cell.c == '\0' || cell.flags.contains(Flags::HIDDEN) {
+                        ' '
+                    } else {
+                        cell.c
+                    })
+                })
+                .collect()
+        })
+        .collect()
+}
+
+pub(super) fn detect(provider: Provider, title: &str, screen: &[String]) -> Observation {
+    let marker = match provider {
+        Provider::Claude => '❯',
+        Provider::Codex => '›',
+    };
+    let lines: Vec<_> = screen.iter().map(|line| line.trim()).collect();
+    let end = lines
+        .iter()
+        .rposition(|line| !line.is_empty())
+        .map_or(0, |row| row + 1);
+    let lines = &lines[..end];
+    let last_prompt = lines.iter().rposition(|line| prompt(line, marker));
+    let after_prompt = &lines[last_prompt.map_or(0, |row| row + 1)..];
+    let live_dialog = after_prompt.join(" ").to_ascii_lowercase();
+    let has = |text| live_dialog.contains(text);
+    let footer = after_prompt
+        .iter()
+        .rev()
+        .filter(|line| !line.is_empty())
+        .take(6);
+    let has_control = |text: &str| {
+        footer.clone().any(|line| {
+            line.trim_start_matches(['│', '╰'])
+                .trim_start()
+                .to_ascii_lowercase()
+                .starts_with(text)
+        })
+    };
+    let options = after_prompt.iter().any(|line| {
+        let line = line
+            .trim_start_matches(['❯', '›', '>'])
+            .trim_start()
+            .to_ascii_lowercase();
+        line.split_once(". ").is_some_and(|(index, text)| {
+            !index.is_empty()
+                && index.bytes().all(|c| c.is_ascii_digit())
+                && (text.starts_with("yes") || text.starts_with("no"))
+        })
+    });
+    let working_title = activity_from_title(title) == Some(Activity::Working)
+        || (provider == Provider::Codex
+            && title
+                .split_whitespace()
+                .any(|word| word.chars().count() == 1 && "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".contains(word)));
+
+    let waiting = match provider {
+        Provider::Claude => {
+            let confirmation = has("do you want to proceed?")
+                || has("do you want to allow this connection?")
+                || has("run a dynamic workflow?");
+            let form = has("esc to cancel")
+                && (has_control("enter to confirm")
+                    || (has_control("enter to select") && has("to navigate")));
+            let permission = confirmation
+                && options
+                && (has("esc to cancel") || has("bash command") || has("tab to amend"));
+            let mcp_question = has("requests your input")
+                && has("esc to cancel")
+                && has("accept")
+                && has("decline");
+            form || permission || mcp_question
+        }
+        Provider::Codex => {
+            title.to_ascii_lowercase().contains("action required")
+                || has_control("press enter to confirm or esc to cancel")
+                || has_control("enter to submit answer")
+                || has_control("enter to submit all")
+                || ((has("allow command?") || has("would you like to run"))
+                    && (options || has("esc to cancel")))
+                || (has("trust this folder?") && has("trust and continue"))
+                || (has("do you trust the contents of this directory?") && options)
+        }
+    };
+    if waiting {
+        return Observation::Waiting;
+    }
+
+    let footer_working = lines.iter().rev().take(6).any(|line| {
+        let line = line.to_ascii_lowercase();
+        let interrupt_hint = line.contains("esc to interrupt")
+            && (line.starts_with("esc to interrupt")
+                || line.ends_with("to interrupt)")
+                || line.starts_with(['⏵', '⏸']));
+        let elapsed_spinner = provider == Provider::Claude
+            && line.starts_with(['✳', '✶', '✻', '✽'])
+            && line
+                .split_once("… (")
+                .is_some_and(|(_, timer)| timer.starts_with(|c: char| c.is_ascii_digit()));
+        interrupt_hint || elapsed_spinner
+    });
+    if working_title || footer_working {
+        return Observation::Working;
+    }
+
+    let interrupted = lines.iter().rev().take(8).any(|line| {
+        let line = line.trim_start_matches(['■', '•']).trim_start();
+        line.starts_with("Conversation interrupted")
+            || line.starts_with("Interrupted · What should Claude do instead?")
+    });
+    if interrupted {
+        return Observation::Interrupted;
+    }
+
+    // A composer is evidence of readiness only near the live footer.
+    let composer = last_prompt.is_some_and(|row| lines.len() - row <= 5);
+    match provider {
+        Provider::Claude if activity_from_title(title) == Some(Activity::Idle) || composer => {
+            Observation::Ready
+        }
+        Provider::Codex if composer => Observation::Ready,
+        _ => Observation::Unknown,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn screen(provider: Provider, title: &str, text: &str) -> Observation {
+        detect(
+            provider,
+            title,
+            &text.lines().map(str::to_owned).collect::<Vec<_>>(),
+        )
+    }
+
+    #[test]
+    fn recognizes_supported_dialogs_and_working_titles() {
+        assert_eq!(
+            screen(
+                Provider::Claude,
+                "✳ Claude Code",
+                "Bash command\nDo you want to proceed?\n❯ 1. Yes\n  2. No\nEsc to cancel"
+            ),
+            Observation::Waiting
+        );
+        assert_eq!(screen(Provider::Claude, "✳ Claude Code", "Choose a migration strategy\n❯ 1. Incremental\nEnter to select · Arrow keys to navigate · Esc to cancel"), Observation::Waiting);
+        assert_eq!(
+            screen(Provider::Codex, "Codex - Action Required", ""),
+            Observation::Waiting
+        );
+        assert_eq!(
+            screen(
+                Provider::Codex,
+                "Codex",
+                "Can I run the tests?\n> 1. Yes (y)\nPress Enter to confirm or Esc to cancel"
+            ),
+            Observation::Waiting
+        );
+        assert_eq!(
+            screen(Provider::Codex, "Codex ⠋", "› Explain this repository"),
+            Observation::Working
+        );
+        assert_eq!(
+            screen(Provider::Claude, "◐ Claude Code", "❯"),
+            Observation::Working
+        );
+    }
+
+    #[test]
+    fn ignores_old_dialogs_and_plain_text() {
+        assert_eq!(screen(Provider::Codex, "Codex", "Press Enter to confirm or Esc to cancel\n• Done\n› New prompt\n  Type / for commands"), Observation::Ready);
+        assert_eq!(
+            screen(
+                Provider::Claude,
+                "✳ Claude Code",
+                "Select model\nEnter to set as default · Esc to cancel\n❯ Sonnet"
+            ),
+            Observation::Ready
+        );
+        assert_eq!(
+            screen(Provider::Codex, "Codex", "I could ask: Allow command?"),
+            Observation::Unknown
+        );
+    }
+
+    #[test]
+    fn completion_requires_a_turn_and_stays_until_seen() {
+        let mut tracker = AgentActivity::default();
+        tracker.observe(Observation::Ready);
+        assert_eq!(tracker.state(), Activity::Idle);
+        tracker.observe(Observation::Waiting);
+        assert_eq!(tracker.state(), Activity::Waiting);
+        tracker.observe(Observation::Ready);
+        assert_eq!(tracker.state(), Activity::Idle);
+
+        tracker.observe(Observation::Working);
+        tracker.observe(Observation::Unknown);
+        assert_eq!(tracker.state(), Activity::Working);
+        tracker.observe(Observation::Waiting);
+        tracker.observe(Observation::Working);
+        tracker.observe(Observation::Ready);
+        tracker.observe(Observation::Ready);
+        assert_eq!(tracker.state(), Activity::Done);
+        assert!(tracker.mark_seen());
+        tracker.observe(Observation::Ready);
+        assert_eq!(tracker.state(), Activity::Idle);
+    }
+
+    #[test]
+    fn interrupted_turn_does_not_finish() {
+        let mut tracker = AgentActivity::default();
+        tracker.observe(Observation::Working);
+        tracker.observe(screen(
+            Provider::Codex,
+            "Codex",
+            "■ Conversation interrupted\n›",
+        ));
+        tracker.observe(Observation::Ready);
+        assert_eq!(tracker.state(), Activity::Idle);
+    }
+
+    #[test]
+    fn finds_dialog_above_blank_rows_in_a_live_terminal() {
+        use alacritty_terminal::event::VoidListener;
+        use alacritty_terminal::term::{test::TermSize, Config};
+        use alacritty_terminal::vte::ansi::Processor;
+
+        let mut term = Term::new(Config::default(), &TermSize::new(100, 40), VoidListener);
+        let mut parser: Processor = Processor::new();
+        parser.advance(
+            &mut term,
+            "Bash command\r\nDo you want to proceed?\r\n❯ 1. Yes\r\n2. No\r\nEsc to cancel"
+                .as_bytes(),
+        );
+        assert_eq!(
+            detect(Provider::Claude, "✳ Claude Code", &live_screen(&term)),
+            Observation::Waiting
+        );
+    }
+}

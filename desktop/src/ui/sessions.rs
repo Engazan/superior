@@ -7,7 +7,7 @@ use crate::agents::{otel, process_spec, Launch, Provider};
 use crate::chat::ChatLog;
 use crate::panes::{Direction, PaneNode};
 use crate::state::Target;
-use crate::terminal::{self, daemon, Terminal};
+use crate::terminal::{self, daemon, Activity, Terminal};
 use gpui::{App, AppContext, Context, Entity, SharedString, Window};
 
 impl Superior {
@@ -61,7 +61,10 @@ impl Superior {
             Launch::Agent(_) => otel::Status::Checking,
             Launch::Shell => otel::Status::Shell,
         };
-        let record = store::Session { id, uuid: uuid.clone(), launch, title, endpoint: spawned.endpoint(), show_chat: false, otel_status };
+        let record = store::Session {
+            id, uuid: uuid.clone(), launch, title, endpoint: spawned.endpoint(),
+            show_chat: false, otel_status, agent_activity: Default::default(),
+        };
         let session = self.bind_session(record, spawned, &target, cwd, cx);
         let term = session.term.clone();
         let split_id = self.next_id();
@@ -90,7 +93,7 @@ impl Superior {
         cwd: std::path::PathBuf,
         cx: &mut Context<Self>,
     ) -> Session {
-        let store::Session { id, uuid, launch, title, endpoint, show_chat, otel_status } = record;
+        let store::Session { id, uuid, launch, title, endpoint, show_chat, otel_status, agent_activity } = record;
         let (provider, account, profile, chat) = match &launch {
             Launch::Agent(p) => {
                 let label = if p.builtin { format!("{} · default", p.provider.label()) } else { p.label() };
@@ -102,7 +105,7 @@ impl Superior {
         let style = self.style();
         let term = cx.new(|cx| Terminal::new(spawned, style, cx));
         cx.observe(&term, |_, _, cx| cx.notify()).detach();
-        let session = Session { id, uuid, term, provider, account, profile, otel_status, chat, show_chat, launch, title, endpoint };
+        let session = Session { id, uuid, term, provider, account, profile, otel_status, chat, show_chat, agent_activity, launch, title, endpoint };
         let target = target.clone();
         if let (otel::Status::Checking, Launch::Agent(profile)) = (otel_status, &session.launch) {
             let profile = profile.clone();
@@ -195,6 +198,7 @@ impl Superior {
                     endpoint: session.endpoint.clone(),
                     show_chat: session.show_chat,
                     otel_status: session.otel_status,
+                    agent_activity: session.agent_activity.clone(),
                 }).collect(),
                 tree: panes.tree.clone(),
                 focused: panes.focused,
@@ -257,7 +261,10 @@ impl Superior {
             .panes
             .get(target)
             .and_then(|p| p.session(id))
-            .is_some_and(|s| s.provider.is_some() && s.term.read(cx).activity() == crate::terminal::Activity::Working);
+            .is_some_and(|s| {
+                s.provider.is_some()
+                    && (s.activity(cx) == Activity::Working || s.term.read(cx).activity() == Activity::Working)
+            });
         if working && self.state.settings.confirm_close_working && self.confirm_close != Some(id) {
             self.confirm_close = Some(id);
             cx.spawn(async move |this, cx| {
@@ -352,6 +359,17 @@ impl Superior {
 }
 
 impl Session {
+    pub fn activity(&self, cx: &App) -> Activity {
+        let term = self.term.read(cx);
+        if term.exited.is_some() {
+            Activity::Exited
+        } else if self.provider.is_some() {
+            self.agent_activity.state()
+        } else {
+            term.activity()
+        }
+    }
+
     pub fn titles(&self, raw: &str) -> (SharedString, Option<SharedString>) {
         session_titles(self.account.as_ref(), raw)
     }

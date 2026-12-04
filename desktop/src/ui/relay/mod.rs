@@ -31,6 +31,7 @@ enum Pending {
 #[derive(Default)]
 struct Watch {
     generation: Option<u64>,
+    agent_state: Option<&'static str>,
 }
 
 pub struct RelayRuntime {
@@ -64,6 +65,10 @@ impl RelayRuntime {
 
     pub fn running(&self) -> bool {
         self.commands.is_some()
+    }
+
+    pub(super) fn is_watched(&self, session: &str) -> bool {
+        self.connected && self.watches.values().any(|watches| watches.contains_key(session))
     }
 }
 
@@ -298,13 +303,18 @@ impl Superior {
         let mut gone: Vec<(String, String)> = Vec::new();
         for (device, watches) in &mut self.relay.watches {
             for (session, watch) in watches.iter_mut() {
-                let term = self.panes.values().flat_map(|p| p.sessions.iter()).find(|s| &s.uuid == session).map(|s| s.term.clone());
-                let Some(term) = term else {
+                let found = self.panes.values().flat_map(|p| p.sessions.iter()).find(|s| &s.uuid == session);
+                let Some(found) = found else {
                     out.push((device.clone(), json!({ "v": 1, "type": "session.exit", "sessionId": session, "exitCode": 0 })));
                     gone.push((device.clone(), session.clone()));
                     continue;
                 };
-                let t = term.read(cx);
+                let agent_state = phone::agent_state_name(found.activity(cx));
+                if watch.agent_state != Some(agent_state) {
+                    watch.agent_state = Some(agent_state);
+                    out.push((device.clone(), json!({ "v": 1, "type": "terminal.agentState", "sessionId": session, "agentState": agent_state })));
+                }
+                let t = found.term.read(cx);
                 if watch.generation == Some(t.generation) {
                     continue;
                 }

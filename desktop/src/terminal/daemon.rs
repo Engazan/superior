@@ -185,7 +185,10 @@ pub fn attach(endpoint: Endpoint, title: String, scrollback: usize) -> anyhow::R
                     }
                 }
                 Frame::Resize(size) => grid.lock().resize(term_size(size)),
-                Frame::Ready => listener.finish_replay(),
+                Frame::Ready => {
+                    listener.finish_replay();
+                    let _ = tx.unbounded_send(TerminalEvent::ReplayFinished);
+                }
                 Frame::Exit(code) => {
                     exit_code = code;
                     break;

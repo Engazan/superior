@@ -34,13 +34,18 @@ fn row_action(id: impl Into<ElementId>, glyph: &'static str, group: &'static str
         .child(glyph)
 }
 
-/// Green while the terminal works, orange while it waits, grey once it exited.
-fn activity_dot(activity: Activity) -> impl IntoElement {
-    let (color, tip) = match activity {
+pub(super) fn activity_style(activity: Activity) -> (gpui::Hsla, &'static str) {
+    match activity {
         Activity::Working => (theme::status(), "Working"),
-        Activity::Idle => (theme::c(0xf59e0b), "Idle, waiting for you"),
+        Activity::Waiting => (theme::warn(), "Waiting for you"),
+        Activity::Done => (theme::accent(), "Done"),
+        Activity::Idle => (theme::fg_muted(), "Idle"),
         Activity::Exited => (theme::fg_muted(), "Exited"),
-    };
+    }
+}
+
+fn activity_dot(activity: Activity) -> impl IntoElement {
+    let (color, tip) = activity_style(activity);
     div()
         .id(tip)
         .flex_none()
@@ -129,7 +134,7 @@ impl Superior {
                     .map(|s| {
                         let t = s.term.read(cx);
                         let (title, detail) = s.titles(&t.title);
-                        (s.id, s.provider, title, detail, p.focused == Some(s.id), t.activity())
+                        (s.id, s.provider, title, detail, p.focused == Some(s.id), s.activity(cx))
                     })
                     .collect()
             })
@@ -192,10 +197,11 @@ impl Superior {
                 .panes
                 .iter()
                 .filter(|(t, _)| t.workspace == ws.id)
-                .flat_map(|(_, p)| p.sessions.iter().map(|s| s.term.read(cx).activity()))
+                .flat_map(|(_, p)| p.sessions.iter().map(|s| s.activity(cx)))
                 .collect();
             (!activities.is_empty()).then(|| {
-                let working = activities.iter().filter(|a| **a == Activity::Working).count();
+                let active = [Activity::Waiting, Activity::Done, Activity::Working]
+                    .into_iter().find(|state| activities.contains(state));
                 div()
                     .flex()
                     .flex_none()
@@ -206,7 +212,7 @@ impl Superior {
                     .bg(theme::hover())
                     .text_xs()
                     .text_color(theme::fg_muted())
-                    .when(working > 0, |el| el.child(div().size(px(6.0)).rounded_full().bg(theme::status())))
+                    .children(active.map(activity_dot))
                     .child(activities.len().to_string())
             })
         }).flatten();

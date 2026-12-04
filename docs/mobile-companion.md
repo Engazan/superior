@@ -69,7 +69,7 @@ The desktop also sends `session.exit` with `sessionId` and `exitCode`, or `error
 
 A successful input `ok` means the bytes were accepted for writing to the local daemon, not that the CLI processed them. The desktop stores the last 256 input `requestId` values per device before sending to prevent duplicate writes after uncertain delivery. The phone must **not automatically retry** input whose acknowledgement was lost; show an uncertain result and let the user inspect the terminal. If an agent prompt needs Enter, send `\r` explicitly.
 
-The phone needs a VT/ANSI terminal renderer; parsing agent chat text out of PTY output is not part of this protocol. Agent hook state may be `working`, `waiting`, `idle`, or `unknown`. Silence alone does not establish completion.
+The phone renders the PTY output as VT/ANSI. The desktop reports agent state as `working`, `waiting`, `done`, `idle`, or `unknown`. A `terminal.agentState` message carries `sessionId` and `agentState` for a subscribed terminal. A completed turn stays `done` until the user views that terminal.
 
 ## Limits and operational behavior
 

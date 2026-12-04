@@ -128,6 +128,7 @@ impl Superior {
         let (title, detail) = session.titles(&t.title);
         let profile = session.profile.clone();
         let exited = t.exited.is_some();
+        let activity = session.provider.map(|_| super::sidebar::activity_style(session.activity(cx)));
         let profile_icon = match session.provider {
             Some(p) => provider_icon(p, 13.0),
             None => terminal_icon(13.0),
@@ -189,6 +190,9 @@ impl Superior {
                     .child(div().flex_none().font_weight(gpui::FontWeight::MEDIUM).child(title))
                     .children(detail.map(|d| div().min_w_0().truncate().text_color(theme::fg_muted()).child(format!("·  {d}")))),
             )
+            .children(activity.map(|(color, label)| {
+                div().flex_none().text_color(color).child(label)
+            }))
             .children(profile.and_then(|p| self.usage_meters(&p, ("pane-usage", id), cx)))
             .child(
                 div()

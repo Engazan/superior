@@ -41,7 +41,7 @@ use crate::agents::{otel, Launch, Provider};
 use crate::git::{self, read_branch};
 use crate::panes::{Direction, PaneNode};
 use crate::state::{AppState, Target};
-use crate::terminal::Terminal;
+use crate::terminal::{agent_activity::AgentActivity, Terminal};
 use crate::theme;
 use crate::usage::{now_ms, UsageReading};
 use crate::usage_cache::Refresh;
@@ -70,6 +70,7 @@ pub struct Session {
     pub chat: Option<chat_view::ChatPane>,
     /// The pane shows the chat instead of the terminal.
     pub show_chat: bool,
+    agent_activity: AgentActivity,
     launch: Launch,
     title: String,
     endpoint: crate::terminal::daemon::Endpoint,
@@ -148,6 +149,8 @@ pub struct Superior {
     /// Last rendered activity per session, to repaint only on change.
     activity: Vec<(u64, crate::terminal::Activity)>,
     _appearance: Subscription,
+    window_active: bool,
+    _window_activation: Subscription,
     _save_terminals_on_quit: Subscription,
 }
 
@@ -194,6 +197,9 @@ impl Superior {
         let focus = cx.focus_handle();
         window.focus(&focus);
         let appearance = cx.observe_window_appearance(window, |this, window, _| this.apply_appearance(window));
+        let window_activation = cx.observe_window_activation(window, |this, window, _| {
+            this.window_active = window.is_window_active();
+        });
         let save_terminals_on_quit = cx.on_app_quit(|this, _| {
             if this.terminal_layout_dirty {
                 this.save_terminals();
@@ -243,6 +249,8 @@ impl Superior {
             _activity_loop: activity_loop,
             activity: Vec::new(),
             _appearance: appearance,
+            window_active: window.is_window_active(),
+            _window_activation: window_activation,
             _save_terminals_on_quit: save_terminals_on_quit,
         };
         this.apply_appearance(window);
@@ -260,14 +268,29 @@ impl Superior {
     }
 
     fn check_activity(&mut self, cx: &mut Context<Self>) {
+        let active_target = (self.window_active && self.view == MainView::Terminals && self.mode == AppMode::Agents)
+            .then(|| self.state.active_target())
+            .flatten();
+        let mut now = Vec::new();
+        for (target, panes) in &mut self.panes {
+            let visible = (active_target.as_ref() == Some(target))
+                .then(|| panes.maximized.or(panes.focused))
+                .flatten();
+            for session in &mut panes.sessions {
+                if let Some(provider) = session.provider {
+                    let before = session.agent_activity.state();
+                    session.term.read(cx).update_agent_activity(provider, &mut session.agent_activity);
+                    if visible == Some(session.id) || self.relay.is_watched(&session.uuid) {
+                        session.agent_activity.mark_seen();
+                    }
+                    self.terminal_layout_dirty |= before != session.agent_activity.state();
+                }
+                now.push((session.id, session.activity(cx)));
+            }
+        }
         if self.terminal_layout_dirty {
             self.save_terminals();
         }
-        let mut now: Vec<_> = self
-            .panes
-            .values()
-            .flat_map(|p| p.sessions.iter().map(|s| (s.id, s.term.read(cx).activity())))
-            .collect();
         now.sort_by_key(|(id, _)| *id);
         self.poll_chats(cx);
         self.pump_relay(cx);

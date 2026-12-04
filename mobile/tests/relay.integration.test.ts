@@ -124,6 +124,19 @@ it('pairs through the real relay, paginates metadata, streams terminal data and 
                     kind: 'profiles',
                     value: { id: 'profile', name: 'Default' },
                   },
+                  {
+                    kind: 'sessions',
+                    value: {
+                      id: 'terminal',
+                      workspaceId: 'workspace',
+                      label: 'Codex',
+                      cols: 80,
+                      rows: 24,
+                      createdAt: 0,
+                      status: 'running',
+                      agentState: 'working',
+                    },
+                  },
                 ],
             nextOffset: m.offset ? null : 1,
           });
@@ -150,6 +163,11 @@ it('pairs through the real relay, paginates metadata, streams terminal data and 
           break;
         case 'terminal.subscribe':
           reply({ type: 'ok' });
+          reply({
+            type: 'terminal.agentState',
+            sessionId: m.sessionId,
+            agentState: 'waiting',
+          });
           reply({
             type: 'terminal.snapshot',
             sessionId: m.sessionId,
@@ -223,6 +241,7 @@ it('pairs through the real relay, paginates metadata, streams terminal data and 
     await client.watchTerminal('terminal');
     await until(() => packets.length === 2);
     expect(packets.join('')).toBe('welcome 👋$ ');
+    expect(client.state.catalog.sessions[0].agentState).toBe('waiting');
     const op = await client.mutate({ type: 'profiles.create', name: 'New' });
     expect(op.state).toBe('running');
     await client.refresh();

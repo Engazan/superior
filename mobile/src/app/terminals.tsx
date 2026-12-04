@@ -4,13 +4,13 @@ import { Card, Label } from '../ui/components';
 import { SessionTile } from '../ui/home';
 import { Segmented } from '../ui/kit';
 import { useApp, useRelay } from '../ui/provider';
-type Filter = 'all' | 'working' | 'waiting';
+type Filter = 'all' | 'working' | 'waiting' | 'done';
 export default function Terminals() {
   const params = useLocalSearchParams<{ filter?: string }>();
   const { t, colors } = useApp();
   const { catalog } = useRelay();
   const filter: Filter =
-    params.filter === 'working' || params.filter === 'waiting' ? params.filter : 'all';
+    params.filter === 'working' || params.filter === 'waiting' || params.filter === 'done' ? params.filter : 'all';
   const sessions = catalog.sessions
     .filter((s) => filter === 'all' || s.agentState === filter)
     .sort((a, b) => b.createdAt - a.createdAt);
@@ -33,6 +33,10 @@ export default function Terminals() {
           {
             value: 'waiting',
             label: `${t('waiting')} · ${catalog.sessions.filter((s) => s.agentState === 'waiting').length}`,
+          },
+          {
+            value: 'done',
+            label: `${t('done')} · ${catalog.sessions.filter((s) => s.agentState === 'done').length}`,
           },
         ]}
       />

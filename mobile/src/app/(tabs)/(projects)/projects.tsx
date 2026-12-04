@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { router, Stack } from 'expo-router';
 import { Pressable, ScrollView, Text, View } from 'react-native';
-import type { MobileProject, MobileSession, MobileWorkspace } from '@shared/mobileRelay';
+import { isAgentState, type MobileProject, type MobileSession, type MobileWorkspace } from '@shared/mobileRelay';
 import {
   Card,
   IconBox,
@@ -100,7 +100,6 @@ function Profiles({
 function Session({ session }: { session: MobileSession }) {
   const { colors, t } = useApp();
   const { catalog } = useRelay();
-  const known = ['working', 'waiting', 'idle'].includes(session.agentState);
   const tab = session.tabId && catalog.tabs.find((x) => x.id === session.tabId);
   return (
     <Pressable
@@ -125,7 +124,9 @@ function Session({ session }: { session: MobileSession }) {
             ? green
             : session.agentState === 'waiting'
               ? amber
-              : colors.muted
+              : session.agentState === 'done'
+                ? colors.accent
+                : colors.muted
         }
       />
       <View style={{ flex: 1 }}>
@@ -137,8 +138,8 @@ function Session({ session }: { session: MobileSession }) {
         )}
       </View>
       <Label muted style={{ fontSize: 13 }}>
-        {known
-          ? t(session.agentState as 'working' | 'waiting' | 'idle')
+        {isAgentState(session.agentState)
+          ? t(session.agentState)
           : session.status}
       </Label>
       <Chevron />
