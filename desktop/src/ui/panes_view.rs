@@ -130,6 +130,7 @@ impl Superior {
         let (title, detail) = session.titles(&t.title);
         let profile = session.profile.clone();
         let exited = t.exited.is_some();
+        let offline = session.offline;
         let activity = session.provider.map(|_| super::sidebar::activity_style(session.activity(cx)));
         let profile_icon = match session.provider {
             Some(p) => provider_icon(p, 13.0),
@@ -151,10 +152,28 @@ impl Superior {
         let close_target = target.clone();
         let max_target = target.clone();
         let chat_target = target.clone();
-        let has_chat = session.chat.is_some();
+        let has_chat = !offline && session.chat.is_some();
         let show_chat = has_chat && session.show_chat;
+        let recovery = offline.then(|| {
+            let recovery_target = target.clone();
+            let shell_target = target.clone();
+            div().size_full().flex().flex_col().items_center().justify_center().gap_2()
+                .child(div().text_sm().text_color(theme::fg_muted()).child("Terminal session is offline"))
+                .child(div().flex().items_center().gap_2()
+                    .child(super::widgets::outlined(("recover-pane", id), session.recovery_label())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.recover_pane(&recovery_target, id, false, window, cx);
+                        })))
+                    .when(session.recovery_label() != "Open shell", |el| {
+                        el.child(super::widgets::button(("recover-pane-shell", id), "Open shell")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.recover_pane(&shell_target, id, true, window, cx);
+                            })))
+                    }))
+                .into_any_element()
+        });
         let chat = if show_chat { self.render_chat(target, id, window, cx) } else { None };
-        let body = chat.unwrap_or_else(|| term.into_any_element());
+        let body = recovery.or(chat).unwrap_or_else(|| term.into_any_element());
 
         let header = div()
             .id(("pane-header", id))

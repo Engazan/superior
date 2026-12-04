@@ -10,6 +10,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
+use uuid::Uuid;
 
 /// Read at most this much of a log per poll, so one poll stays short.
 const CHUNK: u64 = 4 * 1024 * 1024;
@@ -197,6 +198,26 @@ pub fn claude_project_dir(cwd: &Path) -> String {
     cwd.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
 }
 
+fn codex_rollout_matches(path: &Path, id: Uuid) -> bool {
+    let suffix = format!("-{id}.jsonl");
+    path.file_name().and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("rollout-") && name.ends_with(&suffix))
+}
+
+fn rollout_in(dir: &Path, thread: Uuid, depth: u8) -> Option<PathBuf> {
+    std::fs::read_dir(dir).ok()?.flatten().find_map(|entry| {
+        let kind = entry.file_type().ok()?;
+        let path = entry.path();
+        if depth == 0 {
+            (kind.is_file() && codex_rollout_matches(&path, thread)).then_some(path)
+        } else if kind.is_dir() {
+            rollout_in(&path, thread, depth - 1)
+        } else {
+            None
+        }
+    })
+}
+
 /// Follows one agent session log as it grows.
 pub struct ChatLog {
     provider: Provider,
@@ -205,6 +226,7 @@ pub struct ChatLog {
     cwd: PathBuf,
     /// Claude, Gemini: the id given with `--session-id`.
     session_id: String,
+    codex_thread: Option<Uuid>,
     started: SystemTime,
     pub path: Option<PathBuf>,
     offset: u64,
@@ -221,6 +243,7 @@ impl ChatLog {
             home,
             cwd,
             session_id,
+            codex_thread: None,
             started: SystemTime::now(),
             path: None,
             offset: 0,
@@ -262,15 +285,29 @@ impl ChatLog {
         }
     }
 
-    fn find_claude(&self) -> Option<PathBuf> {
-        let projects = self.home.join("projects");
-        let file = format!("{}.jsonl", self.session_id);
-        let direct = projects.join(claude_project_dir(&self.cwd)).join(&file);
+    pub fn claude_transcript(home: &Path, cwd: &Path, session_id: &str) -> Option<PathBuf> {
+        if session_id.is_empty() || !session_id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-') {
+            return None;
+        }
+        let projects = home.join("projects");
+        let file = format!("{session_id}.jsonl");
+        let direct = projects.join(claude_project_dir(cwd)).join(&file);
         if direct.is_file() {
             return Some(direct);
         }
         // Long paths get a shortened folder name: look in every project folder.
         std::fs::read_dir(&projects).ok()?.flatten().map(|e| e.path().join(&file)).find(|p| p.is_file())
+    }
+
+    pub fn set_codex_thread(&mut self, thread: Uuid) {
+        self.codex_thread = Some(thread);
+        if self.path.as_deref().is_some_and(|path| codex_rollout_matches(path, thread)) {
+            return;
+        }
+        self.path = rollout_in(&self.home.join("sessions"), thread, 3);
+        self.offset = 0;
+        self.partial.clear();
+        self.items.clear();
     }
 
     /// The newest rollout started after the terminal for this folder, not taken by another terminal.
@@ -289,14 +326,17 @@ impl ChatLog {
             for e in entries.flatten() {
                 let path = e.path();
                 let Ok(created) = e.metadata().and_then(|m| m.created().or_else(|_| m.modified())) else { continue };
-                if created < since || taken.contains(&path) || path.extension().is_none_or(|x| x != "jsonl") {
+                if self.codex_thread.is_some_and(|id| !codex_rollout_matches(&path, id))
+                    || (self.codex_thread.is_none() && (created < since || taken.contains(&path)))
+                    || path.extension().is_none_or(|x| x != "jsonl")
+                {
                     continue;
                 }
                 let mut head = String::new();
                 let _ = File::open(&path).and_then(|f| f.take(64 * 1024).read_to_string(&mut head));
                 let meta = head.lines().next().and_then(|l| serde_json::from_str::<Value>(l).ok());
                 let cwd = meta.as_ref().and_then(|m| m["payload"]["cwd"].as_str()).map(PathBuf::from);
-                if cwd.is_some_and(|c| c == self.cwd || c.canonicalize().ok() == self.cwd.canonicalize().ok()) {
+                if self.codex_thread.is_some() || cwd.is_some_and(|c| c == self.cwd || c.canonicalize().ok() == self.cwd.canonicalize().ok()) {
                     found.push((created, path));
                 }
             }
@@ -309,7 +349,7 @@ impl ChatLog {
     pub fn poll(&mut self, taken: &[PathBuf]) -> bool {
         if self.path.is_none() {
             self.path = match self.provider {
-                Provider::Claude => self.find_claude(),
+                Provider::Claude => Self::claude_transcript(&self.home, &self.cwd, &self.session_id),
                 Provider::Codex => self.find_codex(taken),
                 Provider::Gemini => self.find_gemini(),
             };

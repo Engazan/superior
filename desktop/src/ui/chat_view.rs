@@ -116,6 +116,9 @@ impl Superior {
         let mut changed = false;
         for panes in self.panes.values_mut() {
             for session in &mut panes.sessions {
+                if session.offline {
+                    continue;
+                }
                 let showing = session.show_chat;
                 let Some(chat) = session.chat.as_mut() else { continue };
                 let follow = chat.near_bottom();

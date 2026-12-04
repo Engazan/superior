@@ -274,6 +274,18 @@ mobile/                      # Expo / React Native iOS and Android companion
 server/                      # encrypted mobile relay and Dokploy deployment
 ```
 
+## Recover terminal sessions after a restart
+
+Superior reconnects to terminals that are still running. After a computer
+restart, offline panels stay in their original tabs and splits. Click
+**Reopen Claude Code** to resume a saved conversation or start Claude Code if
+the conversation has no transcript. Click **Resume session** for a Codex panel
+with a recorded thread ID. **Choose Codex session** opens the Codex session
+picker when the ID is unavailable. Each agent opens in its original workspace
+or worktree with its saved account. You can also open a shell in the panel.
+Superior asks Codex to include its thread label in the terminal title for
+sessions it launches. This setting applies to the launch only.
+
 ## Mobile relay
 
 Superior's terminal daemon keeps PTY sessions and recent scrollback alive across

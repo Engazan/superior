@@ -255,7 +255,8 @@ impl Superior {
             "sessions.list" => json!({ "type": "sessions", "list": self.mobile_sessions(cx) }),
             "terminal.subscribe" | "terminal.unsubscribe" | "terminal.input" => {
                 let session = msg["sessionId"].as_str().filter(|s| uuid_like(s)).ok_or("invalid_session")?.to_string();
-                let term = self.panes.values().flat_map(|p| p.sessions.iter()).find(|s| s.uuid == session).map(|s| s.term.clone());
+                let term = self.panes.values().flat_map(|p| p.sessions.iter())
+                    .find(|s| s.uuid == session && !s.offline).map(|s| s.term.clone());
                 match kind {
                     "terminal.unsubscribe" => {
                         if let Some(w) = self.relay.watches.get_mut(device) {

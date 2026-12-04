@@ -3,13 +3,14 @@
 pub mod store;
 
 use super::{MainView, Session, Superior, TargetPanes};
-use crate::agents::{otel, process_spec, Launch, Provider};
+use crate::agents::{otel, process_spec, resume_spec, Launch, Provider};
 use crate::chat::ChatLog;
 use super::tabs::Tab;
 use crate::panes::Direction;
 use crate::state::Target;
 use crate::terminal::{self, daemon, Activity, Terminal};
 use gpui::{App, AppContext, Context, Entity, SharedString, Window};
+use uuid::Uuid;
 
 impl Superior {
     pub fn active_panes(&self) -> Option<&TargetPanes> {
@@ -19,7 +20,9 @@ impl Superior {
     pub fn focus_active(&self, window: &mut Window, cx: &mut App) {
         if self.view == MainView::Terminals {
             if let Some(session) = self.active_panes().and_then(|panes| panes.session(panes.focused()?)) {
-                if let Some(chat) = session.chat.as_ref().filter(|_| session.show_chat) {
+                if session.offline {
+                    window.focus(&self.focus);
+                } else if let Some(chat) = session.chat.as_ref().filter(|_| session.show_chat) {
                     window.focus(&chat.focus);
                 } else {
                     terminal::focus(&session.term, window, cx);
@@ -52,7 +55,7 @@ impl Superior {
     /// paired phones). Returns the session id and its terminal.
     pub fn launch_at(&mut self, target: Target, launch: Launch, cx: &mut Context<Self>) -> Result<(String, Entity<Terminal>), String> {
         let cwd = self.state.target_path(&target).ok_or("Unknown workspace.")?;
-        let uuid = uuid::Uuid::new_v4().to_string();
+        let uuid = Uuid::new_v4().to_string();
         let spec = process_spec(&launch, &self.state.settings, Some(&uuid));
         let title = spec.title.clone();
         let spawned = daemon::start(spec, cwd.clone(), self.state.settings.scrollback)
@@ -63,7 +66,7 @@ impl Superior {
             Launch::Shell | Launch::Preset(_) => otel::Status::Shell,
         };
         let record = store::Session {
-            id, uuid: uuid.clone(), launch, title, endpoint: spawned.endpoint(),
+            id, uuid: uuid.clone(), launch, title, endpoint: spawned.endpoint(), codex_thread: None,
             show_chat: false, otel_status, agent_activity: Default::default(),
         };
         let session = self.bind_session(record, spawned, &target, cwd, cx);
@@ -92,11 +95,15 @@ impl Superior {
         cwd: std::path::PathBuf,
         cx: &mut Context<Self>,
     ) -> Session {
-        let store::Session { id, uuid, launch, title, endpoint, show_chat, otel_status, agent_activity } = record;
+        let store::Session { id, uuid, launch, title, endpoint, codex_thread, show_chat, otel_status, agent_activity } = record;
+        let offline = spawned.endpoint().is_none();
         let (provider, account, profile, chat) = match &launch {
             Launch::Agent(p) => {
                 let label = if p.builtin { format!("{} · default", p.provider.label()) } else { p.label() };
-                let log = ChatLog::new(p.provider, p.data_dir(), cwd.clone(), uuid.clone());
+                let mut log = ChatLog::new(p.provider, p.data_dir(), cwd.clone(), uuid.clone());
+                if let Some(thread) = codex_thread.filter(|_| p.provider == Provider::Codex) {
+                    log.set_codex_thread(thread);
+                }
                 (Some(p.provider), Some(label.into()), Some(p.id.clone()), Some(super::chat_view::ChatPane::new(log, cx)))
             }
             Launch::Preset(preset) => (None, Some(preset.name.clone().into()), None, None),
@@ -105,9 +112,9 @@ impl Superior {
         let style = self.style();
         let term = cx.new(|cx| Terminal::new(spawned, style, cx));
         cx.observe(&term, |_, _, cx| cx.notify()).detach();
-        let session = Session { id, uuid, term, provider, account, profile, otel_status, chat, show_chat, agent_activity, launch, title, endpoint };
+        let session = Session { id, uuid, term, provider, account, profile, otel_status, chat, show_chat, agent_activity, launch, title, endpoint, offline, codex_thread };
         let target = target.clone();
-        if let (otel::Status::Checking, Launch::Agent(profile)) = (otel_status, &session.launch) {
+        if let (false, otel::Status::Checking, Launch::Agent(profile)) = (offline, otel_status, &session.launch) {
             let profile = profile.clone();
             let id = session.id;
             let settings = self.state.settings.clone();
@@ -151,53 +158,108 @@ impl Superior {
                 return;
             }
         };
-        let mut missing = 0;
         // New ids (tabs of old files, splits) must not reuse saved ones.
         self.next_id = layouts.iter().map(store::Layout::max_id).fold(self.next_id, u64::max);
         for mut layout in layouts {
             let tabs = layout.take_tabs(|| self.next_id());
             let store::Layout { target, sessions, active_tab, .. } = layout;
-            let cwd = self.state.target_path(&target);
-            let mut attached = Vec::new();
-            for record in sessions {
-                let spawned = daemon::attach(record.endpoint.clone(), record.title.clone(), self.state.settings.scrollback);
-                match (spawned, &cwd) {
-                    (Ok(spawned), Some(cwd)) => attached.push(self.bind_session(record, spawned, &target, cwd.clone(), cx)),
-                    (spawned, _) => {
-                        if let Ok(spawned) = spawned {
-                            spawned.stop();
-                        }
-                        missing += 1;
+            let Some(cwd) = self.state.target_path(&target) else {
+                for record in sessions {
+                    if let Some(spawned) = self.attach_saved(&record) {
+                        spawned.stop();
                     }
                 }
-            }
-            if attached.is_empty() {
+                continue;
+            };
+            if sessions.is_empty() {
                 continue;
             }
-            let mut panes = TargetPanes { sessions: attached, tabs, active_tab };
+            let sessions = sessions.into_iter().map(|record| {
+                let spawned = self.attach_saved(&record).unwrap_or_else(|| {
+                    terminal::Spawned::offline(record.title.clone(), self.state.settings.scrollback)
+                });
+                self.bind_session(record, spawned, &target, cwd.clone(), cx)
+            }).collect();
+            let mut panes = TargetPanes { sessions, tabs, active_tab };
             panes.repair(|| self.next_id());
             self.panes.insert(target, panes);
         }
-        if missing > 0 {
-            self.notice = Some(format!("Could not reconnect to {missing} saved terminal(s)."));
-            self.save_terminals();
+    }
+
+    fn attach_saved(&self, record: &store::Session) -> Option<terminal::Spawned> {
+        daemon::attach(record.endpoint.clone()?, record.title.clone(), self.state.settings.scrollback).ok()
+    }
+
+    pub(super) fn recover_pane(
+        &mut self, target: &Target, id: u64, open_shell: bool, window: &mut Window, cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.panes.get(target).and_then(|panes| panes.session(id)).filter(|s| s.offline) else { return };
+        let Some(cwd) = self.state.target_path(target) else { return };
+        let mut record = session.record();
+        let spawned = match self.attach_saved(&record) {
+            Some(spawned) => spawned,
+            None => {
+                let settings = &self.state.settings;
+                let spec = if open_shell {
+                    record.launch = Launch::Shell;
+                    record.codex_thread = None;
+                    process_spec(&record.launch, settings, None)
+                } else {
+                    match &record.launch {
+                        Launch::Agent(profile) if profile.provider == Provider::Claude => {
+                            let id = Uuid::parse_str(&record.uuid).ok()
+                                .filter(|_| ChatLog::claude_transcript(&profile.data_dir(), &cwd, &record.uuid).is_some());
+                            match id {
+                                Some(id) => resume_spec(profile, settings, Some(id)),
+                                None => process_spec(&record.launch, settings, Some(&record.uuid)),
+                            }
+                        }
+                        Launch::Agent(profile) if profile.provider == Provider::Codex => {
+                            resume_spec(profile, settings, record.codex_thread)
+                        }
+                        Launch::Agent(_) => {
+                            record.launch = Launch::Shell;
+                            process_spec(&record.launch, settings, None)
+                        }
+                        _ => process_spec(&record.launch, settings, Some(&record.uuid)),
+                    }
+                };
+                let title = spec.title.clone();
+                match daemon::start(spec, cwd.clone(), settings.scrollback) {
+                    Ok(spawned) => {
+                        record.title = title;
+                        record.endpoint = spawned.endpoint();
+                        // Show the CLI's resume picker or any startup error first.
+                        record.show_chat = false;
+                        record.agent_activity = Default::default();
+                        record.otel_status = if matches!(record.launch, Launch::Agent(_)) {
+                            otel::Status::Checking
+                        } else {
+                            otel::Status::Shell
+                        };
+                        spawned
+                    }
+                    Err(error) => {
+                        self.notice = Some(format!("Cannot reopen terminal: {error}"));
+                        cx.notify();
+                        return;
+                    }
+                }
+            }
+        };
+        let restored = self.bind_session(record, spawned, target, cwd, cx);
+        if let Some(session) = self.panes.get_mut(target).and_then(|p| p.sessions.iter_mut().find(|s| s.id == id)) {
+            *session = restored;
         }
+        self.notice = None;
+        self.focus_pane(target, id, window, cx);
     }
 
     pub(super) fn save_terminals(&mut self) {
         let layouts = self.panes.iter().filter(|(_, panes)| !panes.sessions.is_empty())
             .map(|(target, panes)| store::Layout {
                 target: target.clone(),
-                sessions: panes.sessions.iter().map(|session| store::Session {
-                    id: session.id,
-                    uuid: session.uuid.clone(),
-                    launch: session.launch.clone(),
-                    title: session.title.clone(),
-                    endpoint: session.endpoint.clone(),
-                    show_chat: session.show_chat,
-                    otel_status: session.otel_status,
-                    agent_activity: session.agent_activity.clone(),
-                }).collect(),
+                sessions: panes.sessions.iter().map(Session::record).collect(),
                 tabs: panes.tabs.clone(),
                 active_tab: panes.active_tab,
                 tree: panes.tab().and_then(|t| t.tree.clone()),
@@ -356,6 +418,31 @@ impl Superior {
 }
 
 impl Session {
+    fn record(&self) -> store::Session {
+        store::Session {
+            id: self.id,
+            uuid: self.uuid.clone(),
+            launch: self.launch.clone(),
+            title: self.title.clone(),
+            endpoint: self.endpoint.clone(),
+            codex_thread: self.codex_thread,
+            show_chat: self.show_chat,
+            otel_status: self.otel_status,
+            agent_activity: self.agent_activity.clone(),
+        }
+    }
+
+    pub(super) fn recovery_label(&self) -> &'static str {
+        match &self.launch {
+            Launch::Agent(p) if p.provider == Provider::Claude => "Reopen Claude Code",
+            Launch::Agent(p) if p.provider == Provider::Codex && self.codex_thread.is_some() => "Resume session",
+            Launch::Agent(p) if p.provider == Provider::Codex => "Choose Codex session",
+            Launch::Agent(_) => "Open shell",
+            Launch::Preset(p) if !p.command.trim().is_empty() => "Run preset",
+            _ => "Open shell",
+        }
+    }
+
     pub fn activity(&self, cx: &App) -> Activity {
         let term = self.term.read(cx);
         if term.exited.is_some() {

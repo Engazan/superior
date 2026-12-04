@@ -16,7 +16,9 @@ pub struct Session {
     pub uuid: String,
     pub launch: Launch,
     pub title: String,
-    pub endpoint: Endpoint,
+    pub endpoint: Option<Endpoint>,
+    #[serde(default)]
+    pub codex_thread: Option<Uuid>,
     pub show_chat: bool,
     pub otel_status: otel::Status,
     #[serde(default)]
@@ -168,5 +170,29 @@ mod tests {
         let tabs = layout.take_tabs(|| 9);
         assert_eq!(tabs, vec![Tab { id: 9, name: None, tree: Some(tree), focused: Some(4), maximized: None, color: None }]);
         assert_eq!(layout.active_tab, 0);
+    }
+
+    #[test]
+    fn saved_pane_accepts_legacy_endpoints_and_persists_offline_thread_identity() {
+        let thread = Uuid::new_v4();
+        let mut saved = serde_json::json!({
+            "id": 4,
+            "uuid": Uuid::new_v4().to_string(),
+            "launch": "Shell",
+            "title": "Saved pane",
+            "endpoint": { "port": 1234, "token": vec![0; 32] },
+            "show_chat": false,
+            "otel_status": "Shell",
+        });
+        let legacy: Session = serde_json::from_value(saved.clone()).unwrap();
+        assert!(legacy.endpoint.is_some());
+        assert_eq!(legacy.codex_thread, None);
+
+        saved["endpoint"] = serde_json::Value::Null;
+        saved["codex_thread"] = serde_json::json!(thread);
+        let offline: Session = serde_json::from_value(saved).unwrap();
+        let serialized = serde_json::to_value(offline).unwrap();
+        assert!(serialized["endpoint"].is_null());
+        assert_eq!(serialized["codex_thread"], serde_json::json!(thread));
     }
 }

@@ -4,6 +4,7 @@ use crate::state::{home_dir, AgentProfile, Settings, TerminalPreset};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use uuid::Uuid;
 
 pub mod otel;
 
@@ -139,6 +140,18 @@ pub fn default_shell(settings: &Settings) -> String {
 
 /// `session_id`: Claude Code session to create, so its log can be found.
 pub fn process_spec(launch: &Launch, settings: &Settings, session_id: Option<&str>) -> ProcessSpec {
+    build_process_spec(launch, settings, session_id, false)
+}
+
+/// Codex can open its session picker when the pane predates thread tracking.
+pub fn resume_spec(profile: &AgentProfile, settings: &Settings, id: Option<Uuid>) -> ProcessSpec {
+    let id = id.map(|id| id.to_string());
+    build_process_spec(&Launch::Agent(profile.clone()), settings, id.as_deref(), true)
+}
+
+fn build_process_spec(
+    launch: &Launch, settings: &Settings, session_id: Option<&str>, resume: bool,
+) -> ProcessSpec {
     let shell = default_shell(settings);
     let mut env = HashMap::from([
         ("TERM".to_string(), "xterm-256color".to_string()),
@@ -167,11 +180,27 @@ pub fn process_spec(launch: &Launch, settings: &Settings, session_id: Option<&st
                 env.insert(profile.provider.env_var().into(), profile.dir.display().to_string());
             }
             let mut command = profile.provider.key().to_string();
+            if resume {
+                match profile.provider {
+                    Provider::Claude => command.push_str(" --resume"),
+                    Provider::Codex => command.push_str(" resume"),
+                    Provider::Gemini => unreachable!("Gemini resume is not supported"),
+                }
+                if let Some(id) = session_id {
+                    command.push(' ');
+                    command.push_str(id);
+                }
+            }
             if settings.skip_permissions {
                 command.push(' ');
                 command.push_str(profile.provider.skip_permissions_flag());
             }
-            if let (true, Some(id)) = (profile.provider.takes_session_id(), session_id) {
+            if profile.provider == Provider::Codex {
+                // Ask the TUI to include its thread label so panes in the
+                // same directory can be identified without guessing by time.
+                command.push_str(r#" -c 'tui.terminal_title=["spinner","app-name","thread"]'"#);
+            }
+            if let (true, Some(id)) = (!resume && profile.provider.takes_session_id(), session_id) {
                 if id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
                     command.push_str(" --session-id ");
                     command.push_str(id);
@@ -259,6 +288,24 @@ mod tests {
         assert!(spec.args[3].starts_with("gemini --approval-mode=yolo --session-id 0f3c9a2e-1111-2222-3333-444455556666;"));
         assert_eq!(profile.data_dir(), PathBuf::from("/h/.gemini-work/.gemini"));
         assert_eq!(AgentProfile { builtin: true, ..profile }.data_dir(), Provider::Gemini.default_dir());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn resume_uses_the_saved_provider_account_and_exact_id() {
+        let settings = Settings { shell: Some("/bin/zsh".into()), skip_permissions: false, ..Settings::default() };
+        let id = Uuid::new_v4();
+        let claude = profile(false);
+        let spec = resume_spec(&claude, &settings, Some(id));
+        assert!(spec.args[3].starts_with(&format!("claude --resume {id};")));
+        assert_eq!(spec.env["CLAUDE_CONFIG_DIR"], "/h/.claude-work");
+
+        let codex = AgentProfile { provider: Provider::Codex, dir: "/h/.codex-work".into(), ..claude };
+        let spec = resume_spec(&codex, &settings, Some(id));
+        assert!(spec.args[3].starts_with(&format!("codex resume {id} -c ")));
+        assert_eq!(spec.env["CODEX_HOME"], "/h/.codex-work");
+        let picker = resume_spec(&codex, &settings, None);
+        assert!(picker.args[3].starts_with("codex resume -c "));
     }
 
     #[test]

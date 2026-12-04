@@ -193,15 +193,7 @@ pub fn attach(endpoint: Endpoint, title: String, scrollback: usize) -> anyhow::R
     });
     let (tx, events) = unbounded();
     let listener = Listener::new(tx.clone());
-    let config = Config {
-        scrolling_history: scrollback,
-        ..Config::default()
-    };
-    let term = Arc::new(FairMutex::new(Term::new(
-        config,
-        &term_size(INITIAL_SIZE),
-        listener.clone(),
-    )));
+    let term = client_grid(scrollback, listener.clone());
     let grid = term.clone();
     thread::spawn(move || {
         let mut parser: Processor = Processor::new();
@@ -234,14 +226,19 @@ pub fn attach(endpoint: Endpoint, title: String, scrollback: usize) -> anyhow::R
     });
     Ok(Spawned {
         term,
-        connection: Connection {
+        connection: Some(Connection {
             endpoint,
             socket,
             commands,
-        },
+        }),
         events,
         title,
     })
+}
+
+pub(super) fn client_grid(scrollback: usize, listener: Listener) -> Arc<FairMutex<Term<Listener>>> {
+    let config = Config { scrolling_history: scrollback, ..Config::default() };
+    Arc::new(FairMutex::new(Term::new(config, &term_size(INITIAL_SIZE), listener)))
 }
 
 fn term_size(size: WindowSize) -> TermSize {

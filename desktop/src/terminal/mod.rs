@@ -29,6 +29,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use uuid::Uuid;
 
 pub use element::{Clear, Copy, Paste, TerminalStyle};
 
@@ -59,6 +60,13 @@ pub fn activity_from_title(title: &str) -> Option<Activity> {
     } else {
         None
     }
+}
+
+fn codex_thread_from_title(title: &str) -> Option<Uuid> {
+    let mut parts = title.rsplit(|c: char| c.is_whitespace() || matches!(c, '·' | '—' | '|'))
+        .filter(|part| !part.is_empty());
+    let id = Uuid::parse_str(parts.next()?).ok()?;
+    (parts.next() == Some("codex")).then_some(id)
 }
 
 enum TerminalEvent {
@@ -109,9 +117,10 @@ pub struct Layout {
 pub struct Terminal {
     pub title: SharedString,
     pub exited: Option<i32>,
+    pub codex_thread: Option<Uuid>,
     pub style: TerminalStyle,
     term: Arc<FairMutex<Term<Listener>>>,
-    connection: daemon::Connection,
+    connection: Option<daemon::Connection>,
     requested_size: Option<WindowSize>,
     initial_title: SharedString,
     layout: Rc<RefCell<Layout>>,
@@ -130,18 +139,26 @@ pub struct Terminal {
 /// A connected terminal before it is bound to a GPUI entity.
 pub struct Spawned {
     term: Arc<FairMutex<Term<Listener>>>,
-    connection: daemon::Connection,
+    connection: Option<daemon::Connection>,
     events: UnboundedReceiver<TerminalEvent>,
     title: String,
 }
 
 impl Spawned {
-    pub fn endpoint(&self) -> daemon::Endpoint {
-        self.connection.endpoint.clone()
+    pub fn offline(title: String, scrollback: usize) -> Self {
+        let (tx, events) = futures::channel::mpsc::unbounded();
+        let term = daemon::client_grid(scrollback, Listener::new(tx));
+        Self { term, connection: None, events, title }
+    }
+
+    pub fn endpoint(&self) -> Option<daemon::Endpoint> {
+        self.connection.as_ref().map(|connection| connection.endpoint.clone())
     }
 
     pub fn stop(&self) {
-        self.connection.stop();
+        if let Some(connection) = &self.connection {
+            connection.stop();
+        }
     }
 }
 
@@ -179,7 +196,8 @@ impl Terminal {
         let mut this = Self {
             title: initial_title.clone(),
             initial_title,
-            exited: None,
+            exited: connection.is_none().then_some(-1),
+            codex_thread: None,
             style,
             term,
             connection,
@@ -233,8 +251,8 @@ impl Terminal {
 
     fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
         let bytes = bytes.into();
-        if !bytes.is_empty() {
-            self.connection.input(bytes);
+        if let Some(connection) = self.connection.as_ref().filter(|_| !bytes.is_empty()) {
+            connection.input(bytes);
         }
     }
 
@@ -253,6 +271,9 @@ impl Terminal {
         match event {
             Event::Title(title) => {
                 self.title_activity = activity_from_title(&title);
+                if let Some(id) = codex_thread_from_title(&title) {
+                    self.codex_thread = Some(id);
+                }
                 self.title = title.into();
             }
             Event::Wakeup => {
@@ -283,16 +304,22 @@ impl Terminal {
                 != (size.num_cols, size.num_lines, size.cell_width, size.cell_height)
         }) {
             self.requested_size = Some(size);
-            self.connection.resize(size);
+            if let Some(connection) = &self.connection {
+                connection.resize(size);
+            }
         }
     }
 
     pub fn stop(&self) {
-        self.connection.stop();
+        if let Some(connection) = &self.connection {
+            connection.stop();
+        }
     }
 
     pub(crate) fn set_dark(&self, dark: bool) {
-        self.connection.set_dark(dark);
+        if let Some(connection) = &self.connection {
+            connection.set_dark(dark);
+        }
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -506,6 +533,14 @@ mod tests {
         assert_eq!(activity_from_title("✳ Claude Code"), Some(Activity::Idle));
         assert_eq!(activity_from_title("zsh"), None);
         assert_eq!(activity_from_title(""), None);
+    }
+
+    #[test]
+    fn codex_title_reports_an_exact_thread_id() {
+        let id = Uuid::new_v4();
+        assert_eq!(codex_thread_from_title(&format!("⠋ codex | {id}")), Some(id));
+        assert_eq!(codex_thread_from_title(&format!("shell | {id}")), None);
+        assert_eq!(codex_thread_from_title("codex | Named conversation"), None);
     }
 }
 

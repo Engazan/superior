@@ -82,7 +82,9 @@ pub struct Session {
     agent_activity: AgentActivity,
     launch: Launch,
     title: String,
-    endpoint: crate::terminal::daemon::Endpoint,
+    endpoint: Option<crate::terminal::daemon::Endpoint>,
+    offline: bool,
+    codex_thread: Option<uuid::Uuid>,
 }
 
 pub use tabs::{SelectTab, TargetPanes};
@@ -294,6 +296,18 @@ impl Superior {
                 .flatten()
                 .and_then(|tab| tab.maximized.or(tab.focused));
             for session in &mut panes.sessions {
+                if session.provider == Some(Provider::Codex) && !session.offline {
+                    if let Some(thread) = session.term.read(cx).codex_thread {
+                        if session.codex_thread != Some(thread) {
+                            session.codex_thread = Some(thread);
+                            if let Some(chat) = &mut session.chat {
+                                chat.log.set_codex_thread(thread);
+                            }
+                            self.terminal_layout_dirty = true;
+                            cx.notify();
+                        }
+                    }
+                }
                 if let Some(provider) = session.provider {
                     let before = session.agent_activity.state();
                     session.term.read(cx).update_agent_activity(provider, &mut session.agent_activity);
