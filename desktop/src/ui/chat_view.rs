@@ -4,11 +4,11 @@
 
 use super::text_field::TextField;
 use super::Superior;
-use crate::chat::{ChatItem, ChatKind, ChatLog};
+use crate::chat::ChatLog;
 use crate::state::Target;
 use crate::terminal::Activity;
 use crate::theme;
-use gpui::{div, prelude::*, px, AnyElement, Context, Div, FocusHandle, FontWeight, KeyDownEvent, ScrollHandle, Window};
+use gpui::{div, prelude::*, px, AnyElement, Context, FocusHandle, FontWeight, KeyDownEvent, ScrollHandle, Window};
 use std::path::PathBuf;
 
 pub struct ChatPane {
@@ -18,91 +18,19 @@ pub struct ChatPane {
     pub composer: TextField,
     pub focus: FocusHandle,
     pub scroll: ScrollHandle,
+    /// Tool groups shown in full, by the index of their first item.
+    pub expanded: std::collections::HashSet<usize>,
 }
 
 impl ChatPane {
     pub fn new(log: ChatLog, cx: &mut Context<Superior>) -> Self {
-        Self { log, attachments: Vec::new(), composer: TextField::multiline(), focus: cx.focus_handle(), scroll: ScrollHandle::new() }
+        Self { log, attachments: Vec::new(), composer: TextField::multiline(), focus: cx.focus_handle(), scroll: ScrollHandle::new(), expanded: Default::default() }
     }
 
     fn near_bottom(&self) -> bool {
         let max = self.scroll.max_offset().height;
         max - (-self.scroll.offset().y) < px(80.0)
     }
-}
-
-/// Assistant text: fenced code blocks in the monospace font, the rest as lines.
-fn assistant_body(text: &str) -> Div {
-    let mut out = div().flex().flex_col().gap_0p5();
-    let mut code: Option<Vec<String>> = None;
-    for line in text.lines() {
-        if line.trim_start().starts_with("```") {
-            match code.take() {
-                Some(lines) => {
-                    out = out.child(
-                        div()
-                            .my_1()
-                            .px_3()
-                            .py_2()
-                            .rounded_md()
-                            .bg(theme::bar())
-                            .font_family(theme::mono())
-                            .text_xs()
-                            .children(lines.into_iter().map(|l| div().child(if l.is_empty() { " ".to_string() } else { l }))),
-                    );
-                }
-                None => code = Some(Vec::new()),
-            }
-            continue;
-        }
-        match code.as_mut() {
-            Some(lines) => lines.push(line.to_string()),
-            None if line.trim().is_empty() => out = out.child(div().h(px(6.0))),
-            None => out = out.child(div().child(line.to_string())),
-        }
-    }
-    if let Some(lines) = code {
-        out = out.child(div().font_family(theme::mono()).text_xs().children(lines.into_iter().map(|l| div().child(l))));
-    }
-    out
-}
-
-fn render_item(item: &ChatItem) -> Div {
-    match item.kind {
-        ChatKind::User => div().flex().justify_end().child(
-            div()
-                .max_w(relative_width())
-                .px_3()
-                .py_2()
-                .rounded_lg()
-                .bg(theme::accent_bg())
-                .children(item.text.lines().map(|l| div().child(l.to_string()))),
-        ),
-        ChatKind::Assistant => div().flex().justify_start().child(
-            div()
-                .max_w(gpui::relative(0.9))
-                .px_3()
-                .py_2()
-                .rounded_lg()
-                .bg(theme::panel())
-                .border_1()
-                .border_color(theme::edge())
-                .child(assistant_body(&item.text)),
-        ),
-        ChatKind::Tool => div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .text_xs()
-            .text_color(theme::fg_muted())
-            .child(div().flex_none().size(px(6.0)).rounded_full().bg(theme::fg_muted()))
-            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(item.title.clone()))
-            .child(div().min_w_0().truncate().font_family(theme::mono()).child(item.text.clone())),
-    }
-}
-
-fn relative_width() -> gpui::DefiniteLength {
-    gpui::relative(0.8)
 }
 
 impl Superior {
@@ -241,9 +169,9 @@ impl Superior {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_3()
-                    .px_4()
-                    .py_3()
+                    .gap_4()
+                    .px_5()
+                    .py_4()
                     .when(empty, |el| {
                         el.child(div().py_8().flex().justify_center().text_color(theme::fg_muted()).child(if waiting {
                             "Waiting for the agent's session. Send the first message."
@@ -251,8 +179,25 @@ impl Superior {
                             "No messages yet."
                         }))
                     })
-                    .children(chat.log.items.iter().map(render_item))
-                    .when(activity == Activity::Working, |el| el.child(div().text_xs().text_color(theme::fg_muted()).child("Working…  Esc stops it.")))
+                    .children(self.render_chat_items(target, id, cx))
+                    .when(activity == Activity::Working, |el| {
+                        el.child(
+                            div().flex().child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .px_2p5()
+                                    .py_1()
+                                    .rounded_full()
+                                    .bg(theme::hover())
+                                    .text_xs()
+                                    .text_color(theme::fg_dim())
+                                    .child(div().size(px(6.0)).rounded_full().bg(theme::status()))
+                                    .child("Working…  Esc stops it"),
+                            ),
+                        )
+                    })
                     .when(activity == Activity::Waiting, |el| el.child(div().text_xs().text_color(theme::warn()).child("Switch to the terminal to answer the agent."))),
             );
         let can_send = activity != Activity::Waiting

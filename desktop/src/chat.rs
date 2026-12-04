@@ -4,7 +4,10 @@
 //! and turns it into chat messages. Messages typed in the chat go to the
 //! same terminal, so the chat and the terminal show one conversation.
 
+mod tools;
+
 use crate::agents::Provider;
+use tools::{codex_exec_actions, tool_summary, tool_verb};
 use serde_json::Value;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -44,23 +47,6 @@ impl ChatItem {
         }
         Self { kind, title: title.to_string(), text }
     }
-}
-
-/// One line of a tool's input: the command, the file, or the pattern.
-fn tool_summary(input: &Value) -> String {
-    for key in ["command", "cmd", "file_path", "path", "pattern", "url", "query", "description", "prompt"] {
-        let value = &input[key];
-        if let Some(s) = value.as_str() {
-            return s.lines().next().unwrap_or("").to_string();
-        }
-        if let Some(parts) = value.as_array() {
-            let joined: Vec<&str> = parts.iter().filter_map(Value::as_str).collect();
-            if !joined.is_empty() {
-                return joined.join(" ");
-            }
-        }
-    }
-    String::new()
 }
 
 /// Text the user typed, without the CLI's own wrappers. `None` hides the message.
@@ -113,7 +99,7 @@ pub fn parse_claude(line: &Value) -> Vec<ChatItem> {
                         Some("text") => b["text"].as_str().filter(|t| !t.trim().is_empty()).map(|t| ChatItem::new(ChatKind::Assistant, "", t)),
                         Some("tool_use") => {
                             let name = b["name"].as_str().unwrap_or("Tool");
-                            Some(ChatItem::new(ChatKind::Tool, name, &tool_summary(&b["input"])))
+                            Some(ChatItem::new(ChatKind::Tool, &tool_verb(name), &tool_summary(&b["input"])))
                         }
                         _ => None,
                     })
@@ -142,6 +128,11 @@ pub fn parse_codex(line: &Value) -> Vec<ChatItem> {
             let t = texts();
             if t.trim().is_empty() { Vec::new() } else { vec![ChatItem::new(ChatKind::Assistant, "", &t)] }
         }
+        // New Codex versions run tools from JavaScript in one `exec` call.
+        (Some("custom_tool_call"), _) if p["name"] == "exec" => codex_exec_actions(p["input"].as_str().unwrap_or(""))
+            .into_iter()
+            .map(|(verb, detail)| ChatItem::new(ChatKind::Tool, &verb, &detail))
+            .collect(),
         (Some("function_call"), _) | (Some("custom_tool_call"), _) | (Some("local_shell_call"), _) => {
             let name = p["name"].as_str().unwrap_or("shell");
             let input = p["arguments"]
@@ -151,7 +142,7 @@ pub fn parse_codex(line: &Value) -> Vec<ChatItem> {
                 .or_else(|| p["input"].as_str().map(|s| s.lines().next().unwrap_or("").to_string()))
                 .or_else(|| Some(tool_summary(&p["action"])))
                 .unwrap_or_default();
-            vec![ChatItem::new(ChatKind::Tool, name, &input)]
+            vec![ChatItem::new(ChatKind::Tool, &tool_verb(name), &input)]
         }
         _ => Vec::new(),
     }
@@ -183,8 +174,8 @@ pub fn parse_gemini(line: &Value) -> Option<(String, Vec<ChatItem>)> {
                 items.push(ChatItem::new(ChatKind::Assistant, "", &text));
             }
             for call in line["toolCalls"].as_array().into_iter().flatten() {
-                let name = call["displayName"].as_str().or(call["name"].as_str()).unwrap_or("Tool");
-                items.push(ChatItem::new(ChatKind::Tool, name, &tool_summary(&call["args"])));
+                let name = call["name"].as_str().or(call["displayName"].as_str()).unwrap_or("Tool");
+                items.push(ChatItem::new(ChatKind::Tool, &tool_verb(name), &tool_summary(&call["args"])));
             }
             items
         }
@@ -425,7 +416,7 @@ mod tests {
         ]});
         assert_eq!(parse_gemini(&reply).unwrap().1, vec![
             ChatItem::new(ChatKind::Assistant, "", "Done."),
-            ChatItem::new(ChatKind::Tool, "Shell", "cargo test"),
+            ChatItem::new(ChatKind::Tool, "Ran", "cargo test"),
         ]);
         assert_eq!(parse_gemini(&json!({"id": "i1", "type": "info", "content": "x"})), None);
     }
@@ -474,7 +465,7 @@ mod tests {
             {"type": "tool_use", "name": "Bash", "input": {"command": "git status\nmore"}}]}});
         let items = parse_claude(&answer);
         assert_eq!(items.len(), 2);
-        assert_eq!((items[1].title.as_str(), items[1].text.as_str()), ("Bash", "git status"));
+        assert_eq!((items[1].title.as_str(), items[1].text.as_str()), ("Ran", "git status"));
         assert!(parse_claude(&json!({"type": "assistant", "isSidechain": true, "message": {"content": [{"type": "text", "text": "x"}]}})).is_empty());
     }
 
