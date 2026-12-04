@@ -11,6 +11,9 @@ mod git_bar;
 mod git_view;
 mod launcher;
 mod main_area;
+mod onboarding;
+mod onboarding_steps;
+mod onboarding_view;
 mod panes_view;
 mod relay;
 mod profile_menu;
@@ -125,6 +128,8 @@ pub struct Superior {
     pub tab_rename: Option<tabs::TabRename>,
     /// Right-click menu of a tab.
     pub tab_menu: Option<tab_menu::TabMenu>,
+    /// Welcome tour, shown at first start.
+    pub onboarding: Option<onboarding::Onboarding>,
     pub settings_section: settings::SettingsSection,
     terminal_preset_form: Option<settings_presets::TerminalPresetForm>,
     pub integration_form: Option<settings_integrations::IntegrationForm>,
@@ -233,6 +238,7 @@ impl Superior {
             confirm_close: None,
             tab_rename: None,
             tab_menu: None,
+            onboarding: None,
             sidebar_menu: None,
             relay: relay::RelayRuntime::new(),
             settings_section: settings::SettingsSection::General,
@@ -263,6 +269,9 @@ impl Superior {
         this.refresh_active_git(cx);
         this.resolve_forge_projects(cx);
         this.relay_start(cx);
+        if !this.state.onboarded {
+            this.open_onboarding(window, cx);
+        }
         let ids: Vec<String> = this.state.workspaces.iter().map(|w| w.id.clone()).collect();
         for id in ids {
             this.sync_worktrees(&id, cx);
@@ -525,5 +534,6 @@ impl Render for Superior {
             .children(self.render_terminal_preset_form(window, cx))
             .children(self.render_sidebar_menu(cx))
             .children(self.render_tab_menu(cx))
+            .children(self.render_onboarding(cx))
     }
 }

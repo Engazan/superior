@@ -165,6 +165,14 @@ impl Superior {
                     toggle("option-meta", s.option_as_meta).on_click(cx.listener(|this, _, _, cx| this.set_terminal(|s| s.option_as_meta ^= true, cx))),
                 ),
                 setting(
+                    "Tabs in workspaces and worktrees",
+                    "Each tab has its own panes. Off puts all panes into one tab.",
+                    toggle("tabs-enabled", s.tabs_enabled).on_click(cx.listener(|this, _, _, cx| {
+                        let on = !this.state.settings.tabs_enabled;
+                        this.set_tabs_enabled(on, cx);
+                    })),
+                ),
+                setting(
                     "Confirm closing a working agent",
                     "A second click on × is needed while the agent works.",
                     toggle("confirm-close", s.confirm_close_working)

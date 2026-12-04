@@ -26,6 +26,15 @@ impl Superior {
         vec![
             group("Appearance", None, vec![setting("Theme", "System follows the light or dark mode of the OS.", modes)]),
             group(
+                "Welcome tour",
+                None,
+                vec![setting(
+                    "Show the tour again",
+                    "Features, AI accounts, worktree tabs and preferences.",
+                    outlined("open-tour", "Start tour").on_click(cx.listener(|this, _, window, cx| this.open_onboarding(window, cx))),
+                )],
+            ),
+            group(
                 "Account usage",
                 Some("Read with the agents' own sign-in. Tokens stay on this machine, except for the provider's request."),
                 vec![

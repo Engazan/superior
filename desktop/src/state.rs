@@ -149,6 +149,8 @@ pub struct Settings {
     pub terminal_padding: f32,
     /// Closing a working agent needs a second click.
     pub confirm_close_working: bool,
+    /// Each workspace and worktree has tabs, each with its own panes.
+    pub tabs_enabled: bool,
 }
 
 /// Default terminal cursor; programs may still change it.
@@ -193,6 +195,7 @@ impl Default for Settings {
             copy_on_select: false,
             terminal_padding: 8.0,
             confirm_close_working: true,
+            tabs_enabled: true,
         }
     }
 }
@@ -236,6 +239,8 @@ pub struct AppState {
     pub active_profile: Option<String>,
     /// GitHub / GitLab / Gitea connections; tokens are in the keychain.
     pub integrations: Vec<crate::forge::Integration>,
+    /// The welcome tour was finished or skipped.
+    pub onboarded: bool,
 }
 
 pub fn home_dir() -> PathBuf {
@@ -262,6 +267,10 @@ impl AppState {
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default();
         state.normalize();
+        // People who used the app before the tour need not see it.
+        if !state.workspaces.is_empty() {
+            state.onboarded = true;
+        }
         if state.profiles.iter().all(|p| p.builtin) {
             state.discover_profiles();
         }
@@ -476,7 +485,7 @@ impl AppState {
     }
 }
 
-fn valid_alias_dir(name: &str, prefix: &str) -> bool {
+pub(crate) fn valid_alias_dir(name: &str, prefix: &str) -> bool {
     name.strip_prefix(prefix).is_some_and(|rest| {
         rest.chars().next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
             && rest.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')

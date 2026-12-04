@@ -28,7 +28,29 @@ struct TabView {
 }
 
 impl Superior {
+    /// Turn tabs on or off. Off puts the panes of all tabs into one tab.
+    pub fn set_tabs_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.state.settings.tabs_enabled = on;
+        if !on {
+            let next_id = &mut self.next_id;
+            for panes in self.panes.values_mut() {
+                panes.merge_tabs(|| {
+                    *next_id += 1;
+                    *next_id
+                });
+            }
+            self.tab_rename = None;
+            self.tab_menu = None;
+            self.save_terminals();
+        }
+        self.save();
+        cx.notify();
+    }
+
     pub(super) fn render_tab_bar(&mut self, target: &Target, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.state.settings.tabs_enabled {
+            return None;
+        }
         let panes = self.panes.get(target)?;
         if panes.tabs.is_empty() {
             return None;

@@ -135,6 +135,19 @@ impl TargetPanes {
         self.active_tab = active.and_then(|id| self.tab_index(id)).unwrap_or(0);
     }
 
+    /// Put the panes of every tab into the first tab (tabs turned off).
+    pub fn merge_tabs(&mut self, mut next_id: impl FnMut() -> u64) {
+        if self.tabs.len() < 2 {
+            return;
+        }
+        let rest: Vec<Tab> = self.tabs.drain(1..).collect();
+        let first = &mut self.tabs[0];
+        for id in rest.iter().flat_map(Tab::ids) {
+            first.add(id, next_id());
+        }
+        self.active_tab = 0;
+    }
+
     /// Remove a tab and keep the selection on a neighbour.
     pub fn remove_tab_at(&mut self, ix: usize) {
         if ix >= self.tabs.len() {
@@ -200,6 +213,9 @@ impl Superior {
             self.add_workspace_dialog(window, cx);
             return;
         };
+        if !self.state.settings.tabs_enabled {
+            return self.open_launcher(window, cx);
+        }
         let id = self.next_id();
         let panes = self.panes.entry(target).or_default();
         // An empty active tab is already a new tab.
@@ -234,7 +250,7 @@ impl Superior {
         let Some(target) = self.state.active_target() else { return };
         let Some(panes) = self.panes.get(&target) else { return };
         let len = panes.tabs.len() as isize;
-        if len < 2 {
+        if len < 2 || !self.state.settings.tabs_enabled {
             // One tab: Ctrl+Tab keeps moving between its panes.
             return self.cycle_pane(step, window, cx);
         }
@@ -439,6 +455,19 @@ mod tests {
         panes.move_tab(1, 0);
         assert_eq!(panes.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), vec![5, 3, 1]);
         assert_eq!(panes.active_tab, 2);
+    }
+
+    #[test]
+    fn merging_keeps_every_pane_in_one_tab() {
+        let mut panes = TargetPanes { tabs: vec![tab(1, &[2, 3]), tab(4, &[5])], active_tab: 1, ..Default::default() };
+        let mut n = 50;
+        panes.merge_tabs(|| {
+            n += 1;
+            n
+        });
+        assert_eq!(panes.tabs.len(), 1);
+        assert_eq!(panes.tabs[0].ids(), vec![2, 3, 5]);
+        assert_eq!(panes.active_tab, 0);
     }
 
     #[test]
