@@ -186,8 +186,14 @@ impl Superior {
             .border_color(theme::edge())
             .cursor_pointer()
             .when(active, |el| el.bg(theme::c(theme::term_bg())).text_color(theme::fg()))
-            .when(!active, |el| el.text_color(theme::fg_dim()).hover(|s| s.bg(theme::hover())))
-            .when_some(color, |el, c| el.bg(c.background(active)).hover(move |s| s.bg(c.background(true))))
+            .when(!active, |el| el.text_color(theme::fg_dim()))
+            .when_some(color, |el, c| el.bg(c.background(active)))
+            // One hover style only: GPUI panics when a second one is set.
+            .hover(move |s| match color {
+                Some(c) => s.bg(c.background(true)),
+                None if !active => s.bg(theme::hover()),
+                None => s,
+            })
             .drag_over::<DraggedPane>(|s, _, _, _| s.bg(theme::accent_bg()))
             .drag_over::<DraggedTab>(move |s, d, _, _| if d.id == id { s } else { s.bg(theme::accent_bg()) })
             .on_drag(DraggedTab { id, label: label.clone() }, |d, _, _, cx| {

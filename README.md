@@ -2,7 +2,7 @@
 
 # Superior
 
-A minimal desktop core. Open a local or SSH-backed project folder and run agent CLIs (`claude`, `codex`) inside it, with live output in an embedded, tabbed terminal.
+A minimal desktop core. Open a local or SSH-backed project folder and run agent CLIs (`claude`, `codex`, `gemini`) inside it, with live output in an embedded, tabbed terminal.
 
 [![Download](https://img.shields.io/github/v/release/Engazan/superior?label=Download&style=for-the-badge&logo=github)](https://github.com/Engazan/superior/releases)
 [![License](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](#license)
@@ -85,27 +85,75 @@ existing Electron installs offer the Rust app as their next update.
 - **Remote SSH workspace** → stores an SSH host/alias plus remote path and launches
   terminals through the system `ssh` client in that directory. Credentials, keys
   and passphrases stay owned by your normal SSH config/agent.
-- **Open Claude / Open Codex** → spawns the CLI through the host shell with `cwd`
+- **Open Claude / Codex / Gemini** → spawns the CLI through the host shell with `cwd`
   set to the workspace. On macOS/Linux that's a *login shell* (`$SHELL -l -c <cmd>`,
   falling back to `/bin/bash`) so your real `PATH` (e.g. `~/.local/bin`, nvm) is
   available even when launched from Finder; on Windows it's `cmd.exe /c <cmd>`
   (and a plain terminal opens PowerShell).
-- Each launched agent gets its own terminal pane; Claude, Codex and custom
-  presets can run side by side on the same workspace surface, without new tabs.
+- Each launched agent gets its own terminal pane; Claude, Codex, Gemini and custom
+  presets can run side by side in the same tab.
 
-### Splitting and moving terminals
+### Tabs and split panes
 
-- Click **SPLIT** in a terminal's top-right corner, choose a preset from the
-  same picker as **+**, then choose left, right, above or below.
-- Drag a terminal by its header onto another terminal. The nearest edge selects
-  its placement, and the highlighted area previews the resulting position.
-  This moves the existing terminal; it does not merge shell input or restart it.
-- Drag a divider to resize its split. Hold Alt to bypass snapping. Escape,
-  pointer cancellation or losing window focus cancels an in-progress drag.
-- Closing a pane gives its space back to its sibling. Layouts are saved per
-  workspace, and restarting a terminal retains its position. Existing grid
-  layouts migrate with their cell sizes intact. The existing 12-pane limit,
-  maximize/restore and broadcast features remain available.
+Each workspace and each worktree has its own tabs, and each tab has its own split
+panes. Use tabs to keep agents, a dev server and reviews apart in one worktree.
+
+| Action | macOS | Windows / Linux |
+|---|---|---|
+| New tab | ⌘⇧T | Ctrl+Alt+T |
+| Close tab (and its terminals) | ⌘⇧W | Ctrl+Alt+W |
+| Next / previous tab | ⌘⇧] / ⌘⇧[ or Ctrl+Tab | Ctrl+Alt+] / [ or Ctrl+Tab |
+| Go to tab 1–9 | ⌘1 … ⌘9 | Ctrl+Alt+1 … 9 |
+| New terminal in the tab | ⌘T | Ctrl+Shift+T |
+| Next / previous pane | ⌘] / ⌘[ | Ctrl+Shift+] / [ |
+
+- Click a tab to show it. Double-click it to rename it; an empty name shows the
+  focused terminal's title again. Middle-click or **×** closes it.
+- Drag a tab to sort it. Right-click it to rename, move or close it, or to give
+  it a background colour.
+- A dot on the tab shows when one of its agents works, waits for you or is done.
+- A new terminal opens next to the focused pane. Drag a pane by its header onto
+  another pane: the nearest edge selects where it goes. Drop it on a tab to move
+  it to that tab, or on **+** to give it a tab of its own.
+- Drag a divider to resize a split. **Maximize** shows one pane alone.
+- Closing the last pane of a tab closes the tab. Tabs, names, colours and
+  layouts are saved and come back after a restart.
+- **Settings → Terminal → Tabs in workspaces and worktrees** turns tabs off.
+  Turning them off moves the panes of all tabs into one tab.
+
+### Agents and accounts
+
+Superior runs Claude Code, Codex and Gemini CLI. Each CLI can have several
+accounts. An account is a folder with its own sign-in, history and settings:
+
+| CLI | Default folder | Extra accounts | Set to the account folder |
+|---|---|---|---|
+| Claude Code | `~/.claude` | `~/.claude-<name>` | `CLAUDE_CONFIG_DIR` |
+| Codex | `~/.codex` | `~/.codex-<name>` | `CODEX_HOME` |
+| Gemini CLI | `~/.gemini` | `~/.gemini-<name>` | `GEMINI_CLI_HOME` (data in `<folder>/.gemini`) |
+
+Open **Settings → Agents** to manage them. Each CLI has a card with its
+accounts. **Add account** creates `~/.<cli>-<name>` and adds it.
+**Use existing folder…** adds a folder that you already use, and
+**Find existing folders** adds all matching folders from your home folder.
+**Remove** only removes the account from Superior; the folder stays on disk.
+The first start of a new account asks you to sign in.
+
+With **Skip permission prompts** on, agents start with
+`--dangerously-skip-permissions` (Claude), `--dangerously-bypass-approvals-and-sandbox`
+(Codex) or `--approval-mode=yolo` (Gemini).
+
+Superior reads each agent's state (working, waiting for you, done) from its
+terminal. For Gemini CLI it uses the window title that the CLI sets by default
+(`ui.dynamicWindowTitle`). The chat view follows the agent's own session log.
+
+### Welcome tour
+
+The first start opens a short tour. It shows the main features, asks how many
+Claude, Codex and Gemini accounts you use and creates a folder for each extra
+account, turns worktree tabs on or off, and sets the theme and permission
+options. **Skip tour** closes it at any step. Open it again from
+**Settings → General → Start tour**.
 
 ### Code and terminals
 
@@ -190,7 +238,8 @@ custom memory profiles. Failed ticket lookups are shown as unknown, not zero.
 Ambiguous network results can be retried with the same request ID during the
 current app session; reset requests are never retried automatically.
 
-The footer shows Claude and Codex subscription limits. Open **Profiles & options**
+The footer shows Claude and Codex subscription limits. Gemini CLI has no public
+usage API, so Gemini accounts show no usage. Open **Profiles & options**
 to pin default or custom-memory profiles, inspect each limit and reset time,
 refresh usage, and choose used/remaining percentages or compact details. Choices
 are saved. Custom profiles come from **Custom memory terminal presets**; selecting
@@ -211,11 +260,16 @@ share an account also share its quota, so percentages are never summed.
 ## Source layout
 
 ```
-desktop/src/shared/          # domain types, typed IPC contract, daemon protocol
-desktop/src/main/            # Electron main process: services + IPC handlers
-desktop/src/daemon/          # persistent PTY process and scrollback buffer
-desktop/src/preload/index.ts # explicit contextBridge capabilities
-desktop/src/renderer/src/    # React UI, hooks, terminal and file/git views
+desktop/src/main.rs          # app start, menus and key bindings
+desktop/src/state.rs         # saved state: workspaces, accounts, settings
+desktop/src/agents.rs        # agent CLIs (Claude, Codex, Gemini) and how they start
+desktop/src/chat.rs          # follows the agents' session logs for the chat view
+desktop/src/usage.rs         # account usage limits for the footer
+desktop/src/panes.rs         # split-pane tree
+desktop/src/terminal/        # terminal emulation, PTY daemon, agent activity
+desktop/src/ui/              # GPUI views: sidebar, tabs, panes, git, settings, tour
+desktop/src/forge/           # GitHub / GitLab / Gitea integration
+desktop/src/relay/           # encrypted connection to the mobile relay
 mobile/                      # Expo / React Native iOS and Android companion
 server/                      # encrypted mobile relay and Dokploy deployment
 ```
