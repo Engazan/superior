@@ -2,7 +2,8 @@
 //! dividers between panes drag to resize.
 
 use super::Superior;
-use crate::icons::{provider_icon, terminal_icon};
+use crate::agents::{otel, Provider};
+use crate::icons::{icon, provider_icon, terminal_icon};
 use crate::panes::{Axis, Direction, PaneNode};
 use crate::state::Target;
 use crate::theme;
@@ -127,9 +128,21 @@ impl Superior {
         let (title, detail) = session.titles(&t.title);
         let profile = session.profile.clone();
         let exited = t.exited.is_some();
-        let icon = match session.provider {
+        let profile_icon = match session.provider {
             Some(p) => provider_icon(p, 13.0),
             None => terminal_icon(13.0),
+        };
+        let (otel_color, otel_tooltip) = match session.otel_status {
+            otel::Status::Active => (theme::danger(), "OpenTelemetry is active"),
+            otel::Status::Managed => (theme::danger(), "OpenTelemetry is active in managed settings"),
+            otel::Status::Configured => (theme::danger(), "OpenTelemetry is configured in this profile"),
+            otel::Status::Off => (theme::fg_muted(), "No OpenTelemetry exporter configured"),
+            otel::Status::Checking => (theme::fg_muted(), "Checking OpenTelemetry settings…"),
+            otel::Status::Unknown if session.provider == Some(Provider::Claude) => {
+                (theme::fg_muted(), "OpenTelemetry status unknown. Run /status to check for an organization collector.")
+            }
+            otel::Status::Unknown => (theme::fg_muted(), "Could not verify OpenTelemetry settings"),
+            otel::Status::Shell => (theme::fg_muted(), "No agent profile"),
         };
         let hint = self.drop_hint.filter(|(pane, _)| *pane == id).map(|(_, side)| side);
         let close_target = target.clone();
@@ -158,7 +171,7 @@ impl Superior {
                 let title = d.title.clone();
                 cx.new(|_| DragPreview(title))
             })
-            .child(icon)
+            .child(profile_icon)
             .child(
                 div()
                     .flex()
@@ -177,6 +190,14 @@ impl Superior {
                     .children(detail.map(|d| div().min_w_0().truncate().text_color(theme::fg_muted()).child(format!("·  {d}")))),
             )
             .children(profile.and_then(|p| self.usage_meters(&p, ("pane-usage", id), cx)))
+            .child(
+                div()
+                    .id(("pane-otel", id))
+                    .flex_none()
+                    .p_1()
+                    .tooltip(super::widgets::Tooltip::text(otel_tooltip))
+                    .child(icon("incognito", 14.0, otel_color)),
+            )
             .when(several, |el| {
                 el.child(
                     div()

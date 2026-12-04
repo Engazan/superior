@@ -1,7 +1,7 @@
 //! Terminal sessions per target: start, focus, close, move and resize panes.
 
 use super::{MainView, Session, Superior, TargetPanes};
-use crate::agents::{process_spec, Launch};
+use crate::agents::{otel, process_spec, Launch, Provider};
 use crate::chat::ChatLog;
 use crate::panes::{Direction, PaneNode};
 use crate::state::Target;
@@ -57,6 +57,7 @@ impl Superior {
             Launch::Shell => (None, None),
         };
         let session_id = uuid::Uuid::new_v4().to_string();
+        let otel_status = if provider.is_some() { otel::Status::Checking } else { otel::Status::Shell };
         let spec = process_spec(&launch, &self.state.settings, Some(&session_id));
         let chat_log = match &launch {
             Launch::Agent(p) => Some(ChatLog::new(p.provider, p.dir.clone(), cwd.clone(), session_id.clone())),
@@ -69,7 +70,7 @@ impl Superior {
         let chat = chat_log.map(|log| super::chat_view::ChatPane::new(log, cx));
         let id = self.next_id();
         let split_id = self.next_id();
-        let panes = self.panes.entry(target).or_default();
+        let panes = self.panes.entry(target.clone()).or_default();
         panes.tree = Some(match (panes.tree.take(), panes.focused) {
             (Some(tree), Some(focused)) if tree.contains(focused) => tree.insert(focused, id, Direction::Right, split_id),
             (Some(tree), _) => {
@@ -78,9 +79,39 @@ impl Superior {
             }
             (None, _) => PaneNode::Leaf(id),
         });
-        panes.sessions.push(Session { id, uuid: session_id.clone(), term: term.clone(), provider, account, profile, chat, show_chat: false });
+        panes.sessions.push(Session { id, uuid: session_id.clone(), term: term.clone(), provider, account, profile, otel_status, chat, show_chat: false });
         panes.maximized = None;
         panes.focused = Some(id);
+        if let Launch::Agent(profile) = launch {
+            let settings = self.state.settings.clone();
+            cx.spawn(async move |this, cx| {
+                let background = cx.background_executor().clone();
+                // Claude may populate the policy cache after the terminal starts.
+                for delay in [0, 6] {
+                    if delay > 0 {
+                        if profile.provider != Provider::Claude {
+                            break;
+                        }
+                        background.timer(std::time::Duration::from_secs(delay)).await;
+                    }
+                    let (profile, cwd, settings) = (profile.clone(), cwd.clone(), settings.clone());
+                    let status = background.spawn(async move { otel::check(&profile, &cwd, &settings) }).await;
+                    let present = this.update(cx, |this, cx| {
+                        let Some(session) = this.panes.get_mut(&target)
+                            .and_then(|panes| panes.sessions.iter_mut().find(|session| session.id == id))
+                        else { return false };
+                        if session.otel_status != status {
+                            session.otel_status = status;
+                            cx.notify();
+                        }
+                        true
+                    });
+                    if !matches!(present, Ok(true)) {
+                        break;
+                    }
+                }
+            }).detach();
+        }
         cx.notify();
         Ok((session_id, term))
     }

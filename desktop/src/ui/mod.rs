@@ -35,7 +35,7 @@ mod widgets;
 mod workspace_drag;
 mod worktree_dialog;
 
-use crate::agents::Provider;
+use crate::agents::{otel, Provider};
 use crate::git::{self, read_branch};
 use crate::panes::{Direction, PaneNode};
 use crate::state::{AppState, Target};
@@ -63,6 +63,7 @@ pub struct Session {
     pub account: Option<SharedString>,
     /// Agent profile id, for its usage (read from the footer's data).
     pub profile: Option<String>,
+    pub otel_status: otel::Status,
     /// Chat layer of an agent terminal; kept up to date while hidden.
     pub chat: Option<chat_view::ChatPane>,
     /// The pane shows the chat instead of the terminal.
