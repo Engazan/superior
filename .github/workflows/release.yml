@@ -109,7 +109,16 @@ jobs:
         env:
           # linuxdeploy runs without FUSE on CI runners.
           APPIMAGE_EXTRACT_AND_RUN: '1'
-        run: cargo packager --release --formats deb,appimage
+        run: |
+          # cargo-packager 0.11.8 downloads AppRun with mode 0764.
+          # appimagetool requires the packaged launcher to be executable by all users.
+          app_run="AppRun-$(uname -m)"
+          curl --fail --location --silent --show-error --retry 3 \
+            --output "$RUNNER_TEMP/$app_run" \
+            "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/$app_run"
+          install -Dm755 "$RUNNER_TEMP/$app_run" "${XDG_CACHE_HOME:-$HOME/.cache}/.cargo-packager/AppImage/$app_run"
+          umask 022
+          cargo packager --release --formats deb,appimage
 
       - name: Release names and updater metadata
         run: |
