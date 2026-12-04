@@ -307,11 +307,10 @@ impl Superior {
         }
     }
 
-    /// Move a pane into another tab of the active target (`None`: a new tab).
-    pub fn move_pane_to_tab(&mut self, pane: u64, tab: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(target) = self.state.active_target() else { return };
+    /// Move a pane into another tab of `target` (`None`: a new tab).
+    pub fn move_pane_to_tab(&mut self, target: &Target, pane: u64, tab: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
         let (new_id, split_id) = (self.next_id(), self.next_id());
-        let Some(panes) = self.panes.get_mut(&target) else { return };
+        let Some(panes) = self.panes.get_mut(target) else { return };
         let Some(from) = panes.tab_of(pane) else { return };
         if tab.is_some_and(|t| panes.tabs[from].id == t) || (tab.is_none() && panes.tabs[from].ids().len() < 2) {
             return;

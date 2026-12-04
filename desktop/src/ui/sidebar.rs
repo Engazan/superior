@@ -3,7 +3,7 @@
 use super::widgets::{button, section_title, Tooltip};
 use super::workspace_drag::{avatar, drag_payload, drag_preview, DraggedWorkspace};
 use super::{MainView, Superior};
-use crate::icons::{icon, provider_icon, terminal_icon};
+use crate::icons::icon;
 use crate::state::{home_dir, Target, Workspace};
 use crate::terminal::Activity;
 use crate::theme;
@@ -21,7 +21,7 @@ pub fn tilde(path: &Path) -> String {
 }
 
 /// A small action that shows on row hover.
-fn row_action(id: impl Into<ElementId>, glyph: &'static str, group: &'static str) -> Stateful<Div> {
+pub(super) fn row_action(id: impl Into<ElementId>, glyph: &'static str, group: &'static str) -> Stateful<Div> {
     div()
         .id(id)
         .px_1()
@@ -44,7 +44,7 @@ pub(super) fn activity_style(activity: Activity) -> (gpui::Hsla, &'static str) {
     }
 }
 
-fn activity_dot(activity: Activity) -> impl IntoElement {
+pub(super) fn activity_dot(activity: Activity) -> impl IntoElement {
     let (color, tip) = activity_style(activity);
     div()
         .id(tip)
@@ -125,63 +125,7 @@ impl Superior {
                     })),
             );
 
-        let sessions: Vec<_> = self
-            .panes
-            .get(&target)
-            .map(|p| {
-                let focused = p.focused();
-                p.sessions
-                    .iter()
-                    .map(|s| {
-                        let t = s.term.read(cx);
-                        let (title, detail) = s.titles(&t.title);
-                        (s.id, s.provider, title, detail, focused == Some(s.id), s.activity(cx))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let terminals = sessions.into_iter().map(|(id, provider, title, detail, focused, activity)| {
-            let focus_target = target.clone();
-            let close_target = target.clone();
-            let active = is_active && focused;
-            div()
-                .id(("sidebar-terminal", id))
-                .group("terminal-row")
-                .flex()
-                .items_center()
-                .gap_2()
-                .ml(px(38.0))
-                .mr_2()
-                .pl_2()
-                .pr_1()
-                .py(px(3.0))
-                .rounded_md()
-                .cursor_pointer()
-                .text_xs()
-                .text_color(if active { theme::fg() } else { theme::fg_dim() })
-                .hover(|s| s.bg(theme::hover()))
-                .on_click(cx.listener(move |this, _, window, cx| this.focus_pane(&focus_target, id, window, cx)))
-                .child(match provider {
-                    Some(p) => provider_icon(p, 12.0),
-                    None => terminal_icon(12.0),
-                })
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().truncate().child(title))
-                        .children(detail.map(|d| div().truncate().text_color(theme::fg_muted()).child(d))),
-                )
-                .child(activity_dot(activity))
-                .child(row_action(("sidebar-terminal-close", id), "×", "terminal-row").on_click(cx.listener(
-                    move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.request_close(&close_target, id, window, cx);
-                    },
-                )))
-        });
+        let terminals = self.render_target_terminals(&target, is_active, cx);
         div().flex().flex_col().gap_0p5().child(row).children(terminals)
     }
 

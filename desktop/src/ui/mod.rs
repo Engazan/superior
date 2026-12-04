@@ -28,6 +28,7 @@ mod settings_integrations;
 mod sidebar;
 mod sidebar_menu;
 mod sidebar_resize;
+mod sidebar_terminals;
 mod tab_bar;
 mod tab_menu;
 mod tabs;

@@ -88,7 +88,9 @@ impl Superior {
             .on_click(cx.listener(|this, _, window, cx| this.new_tab(window, cx)))
             .on_drop(cx.listener(|this, dragged: &DraggedPane, window, cx| {
                 this.drop_hint = None;
-                this.move_pane_to_tab(dragged.id, None, window, cx);
+                if let Some(target) = this.state.active_target() {
+                    this.move_pane_to_tab(&target, dragged.id, None, window, cx);
+                }
             }))
             .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| this.move_tab(&end_target, dragged.id, usize::MAX, cx)))
             .child("+");
@@ -222,7 +224,7 @@ impl Superior {
             .on_drop(cx.listener(move |this, dragged: &DraggedPane, window, cx| {
                 this.drop_hint = None;
                 if this.state.active_target().as_ref() == Some(&drop_target) {
-                    this.move_pane_to_tab(dragged.id, Some(id), window, cx);
+                    this.move_pane_to_tab(&drop_target, dragged.id, Some(id), window, cx);
                 }
             }))
             .when(active, |el| el.child(div().absolute().top_0().left_0().right_0().h(px(2.0)).bg(theme::accent())))
