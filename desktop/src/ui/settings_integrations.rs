@@ -1,5 +1,6 @@
 //! Settings → Integrations: GitHub, GitLab and Gitea connections. The token
-//! is checked against the server, then kept in the keychain.
+//! is checked against the server, then kept in the keychain. SSH host
+//! aliases let remotes such as `git@github-work:org/app.git` match too.
 
 use super::text_field::TextField;
 use super::settings_kit::{block, group};
@@ -15,6 +16,7 @@ use gpui::{div, prelude::*, AnyElement, Context, FocusHandle, KeyDownEvent, Mous
 pub enum FormField {
     Name,
     Url,
+    Aliases,
     Token,
 }
 
@@ -22,7 +24,10 @@ pub struct IntegrationForm {
     pub forge: Forge,
     pub name: TextField,
     pub url: TextField,
+    pub aliases: TextField,
     pub token: TextField,
+    /// The integration being changed; `None` adds a new one.
+    pub editing: Option<String>,
     pub field: FormField,
     pub focus: FocusHandle,
     pub busy: bool,
@@ -46,15 +51,19 @@ fn url_placeholder(forge: Forge) -> &'static str {
 }
 
 impl Superior {
-    fn open_integration_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Open the form for a new integration, or to change `existing`.
+    fn open_integration_form(&mut self, existing: Option<&Integration>, window: &mut Window, cx: &mut Context<Self>) {
         let focus = cx.focus_handle();
         window.focus(&focus);
+        let text = |text: &str| TextField { text: text.to_string(), ..TextField::default() };
         self.integration_form = Some(IntegrationForm {
-            forge: Forge::Github,
-            name: TextField::default(),
-            url: TextField::default(),
+            forge: existing.map_or(Forge::Github, |i| i.forge),
+            name: text(existing.map_or("", |i| i.name.as_str())),
+            url: text(existing.map_or("", |i| i.base_url.as_str())),
+            aliases: text(&existing.map(|i| i.ssh_aliases.join(", ")).unwrap_or_default()),
             token: TextField::secret(),
-            field: FormField::Token,
+            editing: existing.map(|i| i.id.clone()),
+            field: if existing.is_some() { FormField::Aliases } else { FormField::Token },
             focus,
             busy: false,
             error: None,
@@ -81,6 +90,15 @@ impl Superior {
             cx.notify();
             return;
         }
+        let ssh_aliases = match forge::parse_aliases(&form.aliases.text) {
+            Ok(aliases) => aliases,
+            Err(error) => {
+                form.error = Some(error.into());
+                cx.notify();
+                return;
+            }
+        };
+        let editing = form.editing.clone();
         let name = match form.name.text.trim() {
             "" => forge.label().to_string(),
             n => n.chars().take(60).collect(),
@@ -89,17 +107,26 @@ impl Superior {
         form.error = None;
         cx.notify();
         let task = cx.background_executor().spawn(async move {
+            // An empty token keeps the one in the keychain when you change an integration.
+            let token = match (&editing, token.is_empty()) {
+                (Some(id), true) => secrets::load(id).unwrap_or_default(),
+                _ => token,
+            };
             let username = forge::test_connection(forge, &base_url, &token).map_err(|e| e.to_string())?;
-            let id = new_id();
+            let id = editing.unwrap_or_else(new_id);
             secrets::store(&id, &token)?;
-            Ok::<_, String>(Integration { id, forge, name, base_url, username: Some(username).filter(|u| !u.is_empty()) })
+            let username = Some(username).filter(|u| !u.is_empty());
+            Ok::<_, String>(Integration { id, forge, name, base_url, username, ssh_aliases })
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(integration) => {
-                        this.state.integrations.push(integration);
+                        match this.state.integrations.iter_mut().find(|i| i.id == integration.id) {
+                            Some(existing) => *existing = integration,
+                            None => this.state.integrations.push(integration),
+                        }
                         this.save();
                         this.integration_form = None;
                         this.resolve_forge_projects(cx);
@@ -142,8 +169,9 @@ impl Superior {
             "tab" => {
                 if let Some(form) = self.integration_form.as_mut() {
                     form.field = match (form.field, k.modifiers.shift) {
-                        (FormField::Name, false) | (FormField::Token, true) => FormField::Url,
-                        (FormField::Url, false) | (FormField::Name, true) => FormField::Token,
+                        (FormField::Name, false) | (FormField::Aliases, true) => FormField::Url,
+                        (FormField::Url, false) | (FormField::Token, true) => FormField::Aliases,
+                        (FormField::Aliases, false) | (FormField::Name, true) => FormField::Token,
                         (FormField::Token, false) | (FormField::Url, true) => FormField::Name,
                     };
                 }
@@ -157,6 +185,7 @@ impl Superior {
         let field = match form.field {
             FormField::Name => &mut form.name,
             FormField::Url => &mut form.url,
+            FormField::Aliases => &mut form.aliases,
             FormField::Token => &mut form.token,
         };
         if field.key(k, || cx.read_from_clipboard().and_then(|c| c.text())) {
@@ -227,11 +256,22 @@ impl Superior {
             .track_focus(&form.focus)
             .on_key_down(cx.listener(Self::integration_key))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("New integration"))
+            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(if form.editing.is_some() { "Edit integration" } else { "New integration" }))
             .child(div().flex().gap_2().children(forges))
             .child(field("int-name", "Name", &form.name, FormField::Name, selected.label(), focused))
             .child(field("int-url", "Server URL", &form.url, FormField::Url, url_placeholder(selected), focused))
-            .child(field("int-token", "Access token", &form.token, FormField::Token, "Paste the token", focused))
+            .child(field("int-aliases", "SSH host aliases (optional)", &form.aliases, FormField::Aliases, "github-work, gitlab-company", focused))
+            .child(div().text_xs().text_color(theme::fg_muted()).child(
+                "Host names from ~/.ssh/config that remotes use in place of the server, as in git@github-work:org/app.git. Aliases with a matching HostName are found without this.",
+            ))
+            .child(field(
+                "int-token",
+                "Access token",
+                &form.token,
+                FormField::Token,
+                if form.editing.is_some() { "Leave empty to keep the saved token" } else { "Paste the token" },
+                focused,
+            ))
             .child(div().text_xs().text_color(theme::fg_muted()).child(format!(
                 "{} The token is kept in the macOS keychain.",
                 token_hint(selected)
@@ -259,6 +299,8 @@ impl Superior {
         let rows = self.state.integrations.clone().into_iter().enumerate().map(|(ix, i)| {
             let id = i.id.clone();
             let user = i.username.clone().map(|u| format!("@{u}")).unwrap_or_default();
+            let aliases = if i.ssh_aliases.is_empty() { String::new() } else { format!("  ·  SSH: {}", i.ssh_aliases.join(", ")) };
+            let edit = i.clone();
             div()
                 .flex()
                 .items_center()
@@ -274,11 +316,14 @@ impl Superior {
                         .min_w_0()
                         .child(div().flex().gap_2().child(i.name.clone()).child(div().text_color(theme::fg_muted()).child(user)))
                         .child(div().truncate().text_xs().text_color(theme::fg_muted()).child(format!(
-                            "{}  ·  {}",
+                            "{}  ·  {}{aliases}",
                             i.forge.label(),
                             if i.base_url.is_empty() { i.forge.default_url().to_string() } else { i.base_url.clone() }
                         ))),
                 )
+                .child(button(("int-edit", ix), "Edit").on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_integration_form(Some(&edit), window, cx)
+                })))
                 .child(button(("int-remove", ix), "Remove").on_click(cx.listener(move |this, _, _, cx| this.remove_integration(&id, cx))))
                 .into_any_element()
         });
@@ -289,7 +334,7 @@ impl Superior {
         if self.integration_form.is_none() {
             items.push(block(
                 div().flex().child(
-                    outlined("int-add", "+ Add integration…").on_click(cx.listener(|this, _, window, cx| this.open_integration_form(window, cx))),
+                    outlined("int-add", "+ Add integration…").on_click(cx.listener(|this, _, window, cx| this.open_integration_form(None, window, cx))),
                 ),
             ));
         }

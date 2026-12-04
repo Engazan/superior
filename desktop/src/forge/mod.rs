@@ -76,6 +76,31 @@ pub struct Integration {
     /// Login of the token owner, from the connection test.
     #[serde(default)]
     pub username: Option<String>,
+    /// SSH host aliases (`Host` names in ~/.ssh/config) that remotes use
+    /// in place of the server's host, such as `github-work`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ssh_aliases: Vec<String>,
+}
+
+/// Read a comma or space separated list of SSH host aliases.
+pub fn parse_aliases(text: &str) -> Result<Vec<String>, &'static str> {
+    let mut aliases: Vec<String> = Vec::new();
+    for alias in text.split([',', ' ']).map(str::trim).filter(|a| !a.is_empty()) {
+        let valid = alias.len() <= 253
+            && !alias.starts_with(['-', '.'])
+            && alias.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+        if !valid {
+            return Err("An SSH alias can contain only letters, digits, dots, dashes and underscores.");
+        }
+        let alias = alias.to_ascii_lowercase();
+        if !aliases.contains(&alias) {
+            aliases.push(alias);
+        }
+    }
+    if aliases.len() > 16 {
+        return Err("Add at most 16 SSH aliases.");
+    }
+    Ok(aliases)
 }
 
 /// Which forge repository a workspace belongs to.
@@ -229,45 +254,94 @@ fn repository_name(value: &str) -> Option<String> {
     ok.then(|| value.to_string())
 }
 
-/// The repository path of `origin` when it is hosted on the integration's server.
-pub fn repo_from_origin(origin: &str, integration: &Integration) -> Option<String> {
+/// Host, path, and whether git reaches the remote over SSH.
+fn parse_origin(origin: &str) -> Option<(String, String, bool)> {
     let origin = origin.trim();
-    let (host, path) = if origin.contains("://") {
+    if origin.contains("://") {
         let url = Url::parse(origin).ok()?;
         if !["https", "http", "ssh"].contains(&url.scheme()) || url.query().is_some() || url.fragment().is_some() {
             return None;
         }
-        (url.host_str()?.to_lowercase(), url.path().to_string())
+        Some((url.host_str()?.to_lowercase(), url.path().to_string(), url.scheme() == "ssh"))
     } else {
         // scp-like: git@host:owner/repo.git
         let rest = origin.split_once('@').map_or(origin, |(_, r)| r);
         let (host, path) = rest.split_once(':')?;
-        (host.to_lowercase(), path.to_string())
-    };
+        Some((host.to_lowercase(), path.to_string(), true))
+    }
+}
+
+/// The repository path when `host` is the integration's server, or one of
+/// its SSH aliases for an SSH remote.
+fn repo_on_host(host: &str, path: &str, ssh: bool, integration: &Integration) -> Option<String> {
     let base_raw = if integration.base_url.trim().is_empty() { integration.forge.default_url() } else { integration.base_url.trim() };
     let base = Url::parse(base_raw).ok()?;
     let base_host = base.host_str()?.to_lowercase();
     let public_github = integration.forge == Forge::Github
         && ["github.com", "www.github.com", "api.github.com"].contains(&base_host.as_str());
-    let matches = if public_github { ["github.com", "www.github.com"].contains(&host.as_str()) } else { host == base_host };
+    let alias = ssh && integration.ssh_aliases.iter().any(|a| a.eq_ignore_ascii_case(host));
+    let matches = alias
+        || if public_github {
+            ["github.com", "www.github.com"].contains(&host) || (ssh && host == "ssh.github.com")
+        } else {
+            host == base_host
+        };
     if !matches {
         return None;
     }
     let path = path.trim_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
-    let prefix = if public_github { "" } else { base.path().trim_matches('/') };
+    let prefix = if public_github || alias { "" } else { base.path().trim_matches('/') };
     let path = if prefix.is_empty() { path } else { path.strip_prefix(prefix)?.strip_prefix('/')? };
     repository_name(path)
 }
 
-/// Read `remote.origin.url` and find the one integration that hosts it.
-pub fn match_project(folder: &Path, integrations: &[Integration]) -> Option<ForgeBinding> {
-    let origin = crate::git::run(folder, &["config", "--get", "remote.origin.url"]).ok()?;
-    let mut found = integrations
-        .iter()
-        .filter_map(|i| repo_from_origin(&origin, i).map(|full_name| ForgeBinding { integration: i.id.clone(), full_name }));
+/// The repository path of `origin` when it is hosted on the integration's server.
+pub fn repo_from_origin(origin: &str, integration: &Integration) -> Option<String> {
+    let (host, path, ssh) = parse_origin(origin)?;
+    repo_on_host(&host, &path, ssh, integration)
+}
+
+/// The real host name of an SSH alias, as ssh reads it from its config
+/// (with `Include` and `Match`). `ssh -G` prints the config; it does not connect.
+fn ssh_hostname(alias: &str) -> Option<String> {
+    if alias.starts_with('-') || !alias.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) {
+        return None;
+    }
+    let out = std::process::Command::new("ssh")
+        .args(["-G", "--", alias])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|line| line.strip_prefix("hostname "))
+        .map(|host| host.trim().to_lowercase())
+        .filter(|host| host != alias)
+}
+
+/// The one integration that hosts `host`; `None` when none or several do.
+fn unique_match(host: &str, path: &str, ssh: bool, integrations: &[Integration]) -> Option<ForgeBinding> {
+    let mut found = integrations.iter().filter_map(|i| {
+        repo_on_host(host, path, ssh, i).map(|full_name| ForgeBinding { integration: i.id.clone(), full_name })
+    });
     let first = found.next()?;
     found.next().is_none().then_some(first)
+}
+
+/// Read `remote.origin.url` and find the one integration that hosts it. An
+/// SSH host that no integration knows is looked up in the SSH config.
+pub fn match_project(folder: &Path, integrations: &[Integration]) -> Option<ForgeBinding> {
+    let origin = crate::git::run(folder, &["config", "--get", "remote.origin.url"]).ok()?;
+    let (host, path, ssh) = parse_origin(&origin)?;
+    let known = integrations.iter().any(|i| repo_on_host(&host, &path, ssh, i).is_some());
+    if known || !ssh {
+        return unique_match(&host, &path, ssh, integrations);
+    }
+    unique_match(&ssh_hostname(&host)?, &path, ssh, integrations)
 }
 
 /// Clone over HTTPS into `parent/<repo>`. The token goes in an ephemeral
@@ -334,7 +408,27 @@ mod tests {
     use super::*;
 
     fn integration(forge: Forge, base: &str) -> Integration {
-        Integration { id: "i".into(), forge, name: "x".into(), base_url: base.into(), username: None }
+        Integration { id: "i".into(), forge, name: "x".into(), base_url: base.into(), username: None, ssh_aliases: Vec::new() }
+    }
+
+    #[test]
+    fn ssh_aliases_match_only_ssh_remotes() {
+        let mut gl = integration(Forge::Gitlab, "https://git.acme.io/gitlab");
+        gl.ssh_aliases = vec!["acme-work".into()];
+        assert_eq!(repo_from_origin("git@acme-work:grp/app.git", &gl).as_deref(), Some("grp/app"));
+        assert_eq!(repo_from_origin("ssh://git@ACME-WORK:2222/grp/app.git", &gl).as_deref(), Some("grp/app"));
+        assert_eq!(repo_from_origin("https://acme-work/grp/app.git", &gl), None);
+        assert_eq!(repo_from_origin("git@other:grp/app.git", &gl), None);
+        let gh = integration(Forge::Github, "https://github.com");
+        assert_eq!(repo_from_origin("ssh://git@ssh.github.com:443/acme/app.git", &gh).as_deref(), Some("acme/app"));
+    }
+
+    #[test]
+    fn aliases_are_validated() {
+        assert_eq!(parse_aliases(" github-work, GH_2 github-work ").unwrap(), vec!["github-work", "gh_2"]);
+        assert!(parse_aliases("").unwrap().is_empty());
+        assert!(parse_aliases("-oProxyCommand=x").is_err());
+        assert!(parse_aliases("host;rm").is_err());
     }
 
     #[test]
