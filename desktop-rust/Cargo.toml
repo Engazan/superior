@@ -23,6 +23,10 @@ sha2 = "0.10"
 anyhow = "1"
 url = "2"
 base64 = "0.22"
+tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+aes-gcm = "0.10"
+hkdf = "0.12"
+qrcode = { version = "0.14", default-features = false }
 
 [profile.release]
 lto = "thin"

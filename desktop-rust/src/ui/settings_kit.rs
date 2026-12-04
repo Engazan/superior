@@ -10,17 +10,19 @@ pub fn group(title: &str, note: Option<&str>, rows: Vec<AnyElement>) -> AnyEleme
     let card = div()
         .flex()
         .flex_col()
+        .flex_none()
         .rounded_lg()
         .border_1()
         .border_color(theme::edge())
         .bg(theme::panel())
         .overflow_hidden()
         .children(rows.into_iter().enumerate().map(move |(ix, row)| {
-            div().flex().flex_col().w_full().when(ix > 0 && ix < count, |el| el.border_t_1().border_color(theme::edge())).child(row)
+            div().flex().flex_col().flex_none().w_full().when(ix > 0 && ix < count, |el| el.border_t_1().border_color(theme::edge())).child(row)
         }));
     div()
         .flex()
         .flex_col()
+        .flex_none()
         .gap_2()
         .child(
             div()

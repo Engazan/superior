@@ -8,6 +8,7 @@ mod git;
 mod gitdata;
 mod panes;
 mod profiles;
+mod relay;
 mod icons;
 mod usage;
 mod usage_cache;

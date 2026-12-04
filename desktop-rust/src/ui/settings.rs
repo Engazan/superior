@@ -48,6 +48,7 @@ impl Superior {
             SettingsSection::Terminal => self.render_terminal_settings(cx),
             SettingsSection::Agents => self.render_agent_settings(cx),
             SettingsSection::Integrations => self.render_integration_settings(window, cx),
+            SettingsSection::Mobile => self.render_mobile_settings(cx),
         };
         let nav = SettingsSection::ALL.into_iter().map(|item| {
             let active = item == section;
@@ -132,11 +133,17 @@ pub enum SettingsSection {
     Terminal,
     Agents,
     Integrations,
+    Mobile,
 }
 
 impl SettingsSection {
-    pub const ALL: [SettingsSection; 4] =
-        [SettingsSection::General, SettingsSection::Terminal, SettingsSection::Agents, SettingsSection::Integrations];
+    pub const ALL: [SettingsSection; 5] = [
+        SettingsSection::General,
+        SettingsSection::Terminal,
+        SettingsSection::Agents,
+        SettingsSection::Integrations,
+        SettingsSection::Mobile,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -144,6 +151,7 @@ impl SettingsSection {
             SettingsSection::Terminal => "Terminal",
             SettingsSection::Agents => "Agents",
             SettingsSection::Integrations => "Integrations",
+            SettingsSection::Mobile => "Mobile",
         }
     }
 
@@ -153,6 +161,7 @@ impl SettingsSection {
             SettingsSection::Terminal => "›_",
             SettingsSection::Agents => "✳",
             SettingsSection::Integrations => "⇄",
+            SettingsSection::Mobile => "▯",
         }
     }
 
@@ -162,6 +171,7 @@ impl SettingsSection {
             SettingsSection::Terminal => "Font, cursor, shell",
             SettingsSection::Agents => "Launch, accounts",
             SettingsSection::Integrations => "GitHub, GitLab, Gitea",
+            SettingsSection::Mobile => "Phone access via relay",
         }
     }
 }

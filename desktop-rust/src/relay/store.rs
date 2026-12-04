@@ -1,0 +1,136 @@
+//! Relay settings and paired phones, in the same JSON shape as the
+//! Electron app's `mobile-relay.json` (so its pairing can be imported).
+//! The file holds secrets: it is written with mode 0600.
+
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+pub const DEFAULT_RELAY: &str = "wss://superior-relay.engazan.eu";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Device {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub master: String,
+    pub created_at: i64,
+    #[serde(default)]
+    pub paired: bool,
+    #[serde(default)]
+    pub processed_inputs: Vec<String>,
+    #[serde(default)]
+    pub last_phone_seq: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RelayConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub url: String,
+    pub host_id: String,
+    pub host_token: String,
+    #[serde(default)]
+    pub devices: Vec<Device>,
+}
+
+impl RelayConfig {
+    fn fresh() -> Self {
+        Self {
+            enabled: false,
+            url: String::new(),
+            host_id: uuid::Uuid::new_v4().to_string(),
+            host_token: super::crypto::random_secret(),
+            devices: Vec::new(),
+        }
+    }
+
+    pub fn url(&self) -> &str {
+        if self.url.is_empty() { DEFAULT_RELAY } else { &self.url }
+    }
+
+    pub fn device(&self, id: &str) -> Option<&Device> {
+        self.devices.iter().find(|d| d.id == id)
+    }
+
+    pub fn device_mut(&mut self, id: &str) -> Option<&mut Device> {
+        self.devices.iter_mut().find(|d| d.id == id)
+    }
+}
+
+fn path() -> PathBuf {
+    crate::state::app_dir().join("mobile-relay.json")
+}
+
+/// The Electron app's file (macOS: ~/Library/Application Support/Superior).
+pub fn electron_path() -> PathBuf {
+    dirs::config_dir().unwrap_or_else(crate::state::home_dir).join("Superior").join("mobile-relay.json")
+}
+
+fn read(path: &PathBuf) -> Option<RelayConfig> {
+    let config: RelayConfig = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let valid = uuid::Uuid::parse_str(&config.host_id).is_ok() && config.host_token.len() >= 40;
+    valid.then_some(config)
+}
+
+pub fn load() -> RelayConfig {
+    read(&path()).unwrap_or_else(RelayConfig::fresh)
+}
+
+/// The Electron app's host identity and paired phones, when it has any.
+pub fn load_electron() -> Option<RelayConfig> {
+    read(&electron_path()).filter(|c| !c.devices.is_empty())
+}
+
+pub fn save(config: &RelayConfig) {
+    let target = path();
+    if let Some(dir) = target.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let Ok(data) = serde_json::to_vec(config) else { return };
+    let tmp = target.with_extension("json.tmp");
+    if std::fs::write(&tmp, data).is_err() {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    let _ = std::fs::rename(&tmp, &target);
+}
+
+/// `wss://host` (or local `ws://`) → the relay's `/ws` endpoint.
+pub fn socket_url(value: &str) -> Result<String, String> {
+    let mut url = url::Url::parse(value).map_err(|_| "Invalid relay URL.")?;
+    let local = url.scheme() == "ws" && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    if (!local && url.scheme() != "wss") || !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.path() != "/" {
+        return Err("Relay URL must be a wss:// origin without a path or credentials.".into());
+    }
+    url.set_path("/ws");
+    Ok(url.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_electron_shape() {
+        let raw = r#"{"enabled":true,"url":"","hostId":"11111111-1111-4111-8111-111111111111","hostToken":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","devices":[{"id":"d","master":"m","createdAt":1,"paired":true,"processedInputs":[],"lastPhoneSeq":3}]}"#;
+        let c: RelayConfig = serde_json::from_str(raw).unwrap();
+        assert_eq!((c.devices[0].last_phone_seq, c.url()), (3, DEFAULT_RELAY));
+        let back = serde_json::to_string(&c).unwrap();
+        assert!(back.contains("\"hostToken\"") && back.contains("\"lastPhoneSeq\":3"));
+    }
+
+    #[test]
+    fn socket_urls() {
+        assert_eq!(socket_url("wss://relay.example.com").unwrap(), "wss://relay.example.com/ws");
+        assert!(socket_url("ws://relay.example.com").is_err());
+        assert!(socket_url("wss://relay.example.com/x").is_err());
+        assert_eq!(socket_url("ws://localhost:8787").unwrap(), "ws://localhost:8787/ws");
+    }
+}

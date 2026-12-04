@@ -3,6 +3,7 @@
 mod colors;
 mod element;
 mod keys;
+mod snapshot;
 
 use crate::agents::ProcessSpec;
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
@@ -86,6 +87,8 @@ pub struct Terminal {
     title_activity: Option<Activity>,
     last_output: Option<Instant>,
     last_input: Option<Instant>,
+    /// Bumped on every screen change (output, resize, title).
+    pub generation: u64,
     _events: Task<()>,
 }
 
@@ -164,6 +167,7 @@ impl Terminal {
             title_activity: None,
             last_output: None,
             last_input: None,
+            generation: 0,
             _events: events,
         };
         this.set_style(style_for_options);
@@ -206,6 +210,7 @@ impl Terminal {
     }
 
     fn handle_event(&mut self, event: Event, cx: &mut Context<Self>) {
+        self.generation = self.generation.wrapping_add(1);
         match event {
             Event::Title(title) => {
                 self.title_activity = activity_from_title(&title);
@@ -313,6 +318,23 @@ impl Terminal {
             let _ = this.update(cx, |this, _| this.write(&b"\r"[..]));
         })
         .detach();
+    }
+
+    /// Text typed on a paired phone.
+    pub fn input(&mut self, text: &str) {
+        self.last_input = Some(Instant::now());
+        self.write(text.as_bytes().to_vec());
+    }
+
+    /// Grid size: (columns, rows).
+    pub fn size(&self) -> (usize, usize) {
+        let l = self.layout.borrow();
+        (l.cols, l.rows)
+    }
+
+    /// The visible screen as ANSI text, for a phone to redraw.
+    pub fn snapshot(&self) -> String {
+        snapshot::render(&self.term.lock())
     }
 
     /// Esc: stops the agent's current turn.

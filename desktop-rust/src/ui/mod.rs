@@ -2,6 +2,7 @@
 //! terminals), split terminal panes (or settings) and the status footer.
 
 mod add_project;
+mod appearance;
 mod branch_picker;
 mod chat_view;
 mod dashboard;
@@ -11,11 +12,13 @@ mod git_view;
 mod launcher;
 mod main_area;
 mod panes_view;
+mod relay;
 mod profile_menu;
 mod sessions;
 mod settings;
 mod settings_agents;
 mod settings_kit;
+mod settings_mobile;
 mod settings_terminal;
 mod settings_integrations;
 mod sidebar;
@@ -35,12 +38,12 @@ mod worktree_dialog;
 use crate::agents::Provider;
 use crate::git::{self, read_branch};
 use crate::panes::{Direction, PaneNode};
-use crate::state::{AppState, Appearance, Target};
-use crate::terminal::{Terminal, TerminalStyle};
+use crate::state::{AppState, Target};
+use crate::terminal::Terminal;
 use crate::theme;
 use crate::usage::{now_ms, UsageReading};
 use crate::usage_cache::Refresh;
-use gpui::{div, prelude::*, Context, Entity, SharedString, FocusHandle, PathPromptOptions, Subscription, Task, Window, WindowAppearance};
+use gpui::{div, prelude::*, Context, Entity, SharedString, FocusHandle, PathPromptOptions, Subscription, Task, Window};
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -51,6 +54,8 @@ gpui::actions!(
 
 pub struct Session {
     pub id: u64,
+    /// Stable id for paired phones (also the Claude Code session id).
+    pub uuid: String,
     pub term: Entity<Terminal>,
     /// `None` for a plain shell.
     pub provider: Option<Provider>,
@@ -116,6 +121,7 @@ pub struct Superior {
     /// Pane under the cursor while a pane header is dragged, and the drop side.
     pub drop_hint: Option<(u64, Direction)>,
     pub sidebar_menu: Option<sidebar_menu::SidebarMenu>,
+    pub relay: relay::RelayRuntime,
     /// Pane whose × was clicked once while its agent works.
     pub confirm_close: Option<u64>,
     pub settings_section: settings::SettingsSection,
@@ -189,6 +195,7 @@ impl Superior {
             drop_hint: None,
             confirm_close: None,
             sidebar_menu: None,
+            relay: relay::RelayRuntime::new(),
             settings_section: settings::SettingsSection::General,
             integration_form: None,
             forge_projects: HashMap::new(),
@@ -207,6 +214,7 @@ impl Superior {
         this.load_usage_cache();
         this.refresh_active_git(cx);
         this.resolve_forge_projects(cx);
+        this.relay_start(cx);
         let ids: Vec<String> = this.state.workspaces.iter().map(|w| w.id.clone()).collect();
         for id in ids {
             this.sync_worktrees(&id, cx);
@@ -222,6 +230,7 @@ impl Superior {
             .collect();
         now.sort_by_key(|(id, _)| *id);
         self.poll_chats(cx);
+        self.pump_relay(cx);
         if now != self.activity {
             self.activity = now;
             cx.notify();
@@ -235,63 +244,6 @@ impl Superior {
     pub fn next_id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
-    }
-
-    fn style(&self) -> TerminalStyle {
-        let s = &self.state.settings;
-        TerminalStyle {
-            font_family: s.font_family.clone().into(),
-            font_size: s.font_size,
-            option_as_meta: s.option_as_meta,
-            line_height: s.line_height,
-            cursor: match s.cursor {
-                crate::state::CursorChoice::Block => alacritty_terminal::vte::ansi::CursorShape::Block,
-                crate::state::CursorChoice::Bar => alacritty_terminal::vte::ansi::CursorShape::Beam,
-                crate::state::CursorChoice::Underline => alacritty_terminal::vte::ansi::CursorShape::Underline,
-            },
-            scrollback: s.scrollback,
-            copy_on_select: s.copy_on_select,
-            padding: s.terminal_padding,
-        }
-    }
-
-    /// Push changed font/keyboard settings to every open terminal.
-    pub fn apply_settings(&mut self, cx: &mut Context<Self>) {
-        let style = self.style();
-        for panes in self.panes.values() {
-            for s in &panes.sessions {
-                s.term.update(cx, |t, cx| {
-                    t.set_style(style.clone());
-                    cx.notify();
-                });
-            }
-        }
-        self.save();
-        cx.notify();
-    }
-
-    pub fn change_font_size(&mut self, delta: f32, cx: &mut Context<Self>) {
-        let size = &mut self.state.settings.font_size;
-        *size = (*size + delta).clamp(8.0, 32.0);
-        self.apply_settings(cx);
-    }
-
-    /// Light or dark, from the setting or the system appearance.
-    pub fn apply_appearance(&mut self, window: &mut Window) {
-        let dark = match self.state.settings.appearance {
-            Appearance::Dark => true,
-            Appearance::Light => false,
-            Appearance::System => matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark),
-        };
-        theme::set_dark(dark);
-        window.refresh();
-    }
-
-    pub fn set_appearance(&mut self, appearance: Appearance, window: &mut Window, cx: &mut Context<Self>) {
-        self.state.settings.appearance = appearance;
-        self.save();
-        self.apply_appearance(window);
-        cx.notify();
     }
 
     pub fn set_mode(&mut self, mode: AppMode, window: &mut Window, cx: &mut Context<Self>) {

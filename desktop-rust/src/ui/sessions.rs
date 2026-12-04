@@ -32,7 +32,21 @@ impl Superior {
             self.add_workspace_dialog(window, cx);
             return;
         };
-        let Some(cwd) = self.state.target_path(&target) else { return };
+        match self.launch_at(target, launch, cx) {
+            Ok((_, term)) => {
+                self.view = MainView::Terminals;
+                self.notice = None;
+                terminal::focus(&term, window, cx);
+            }
+            Err(err) => self.notice = Some(err),
+        }
+        cx.notify();
+    }
+
+    /// Start a terminal in `target` without moving focus (also used by
+    /// paired phones). Returns the session id and its terminal.
+    pub fn launch_at(&mut self, target: Target, launch: Launch, cx: &mut Context<Self>) -> Result<(String, Entity<Terminal>), String> {
+        let cwd = self.state.target_path(&target).ok_or("Unknown workspace.")?;
         let profile = match &launch {
             Launch::Agent(p) => Some(p.id.clone()),
             Launch::Shell => None,
@@ -45,17 +59,10 @@ impl Superior {
         let session_id = uuid::Uuid::new_v4().to_string();
         let spec = process_spec(&launch, &self.state.settings, Some(&session_id));
         let chat_log = match &launch {
-            Launch::Agent(p) => Some(ChatLog::new(p.provider, p.dir.clone(), cwd.clone(), session_id)),
+            Launch::Agent(p) => Some(ChatLog::new(p.provider, p.dir.clone(), cwd.clone(), session_id.clone())),
             Launch::Shell => None,
         };
-        let spawned = match terminal::spawn(spec, cwd.clone()) {
-            Ok(spawned) => spawned,
-            Err(err) => {
-                self.notice = Some(format!("Cannot start terminal: {err}"));
-                cx.notify();
-                return;
-            }
-        };
+        let spawned = terminal::spawn(spec, cwd.clone()).map_err(|err| format!("Cannot start terminal: {err}"))?;
         let style = self.style();
         let term = cx.new(|cx| Terminal::new(spawned, style, cx));
         cx.observe(&term, |_, _, cx| cx.notify()).detach();
@@ -71,13 +78,11 @@ impl Superior {
             }
             (None, _) => PaneNode::Leaf(id),
         });
-        panes.sessions.push(Session { id, term: term.clone(), provider, account, profile, chat, show_chat: false });
+        panes.sessions.push(Session { id, uuid: session_id.clone(), term: term.clone(), provider, account, profile, chat, show_chat: false });
         panes.maximized = None;
         panes.focused = Some(id);
-        self.view = MainView::Terminals;
-        self.notice = None;
-        terminal::focus(&term, window, cx);
         cx.notify();
+        Ok((session_id, term))
     }
 
     pub fn focus_pane(&mut self, target: &Target, id: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -133,6 +138,12 @@ impl Superior {
     }
 
     pub fn close_pane(&mut self, target: &Target, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.remove_session(target, id, cx);
+        self.focus_active(window, cx);
+    }
+
+    /// Stop a session and drop its pane; keyboard focus is not touched.
+    pub fn remove_session(&mut self, target: &Target, id: u64, cx: &mut Context<Self>) {
         if let Some(panes) = self.panes.get_mut(target) {
             // Dropping the entity shuts the process down.
             panes.sessions.retain(|s| s.id != id);
@@ -144,7 +155,6 @@ impl Superior {
                 panes.maximized = None;
             }
         }
-        self.focus_active(window, cx);
         cx.notify();
     }
 
