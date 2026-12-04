@@ -47,20 +47,27 @@ impl Superior {
     }
 
     /// Light or dark, from the setting or the system appearance.
-    pub fn apply_appearance(&mut self, window: &mut Window) {
+    pub fn apply_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dark = match self.state.settings.appearance {
             Appearance::Dark => true,
             Appearance::Light => false,
             Appearance::System => matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark),
         };
-        theme::set_dark(dark);
+        if theme::is_dark() != dark {
+            theme::set_dark(dark);
+            for panes in self.panes.values() {
+                for session in &panes.sessions {
+                    session.term.read(cx).set_dark(dark);
+                }
+            }
+        }
         window.refresh();
     }
 
     pub fn set_appearance(&mut self, appearance: Appearance, window: &mut Window, cx: &mut Context<Self>) {
         self.state.settings.appearance = appearance;
         self.save();
-        self.apply_appearance(window);
+        self.apply_appearance(window, cx);
         cx.notify();
     }
 

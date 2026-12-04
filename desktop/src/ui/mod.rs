@@ -202,7 +202,7 @@ impl Superior {
         let update_loop = Self::check_for_updates(cx);
         let focus = cx.focus_handle();
         window.focus(&focus);
-        let appearance = cx.observe_window_appearance(window, |this, window, _| this.apply_appearance(window));
+        let appearance = cx.observe_window_appearance(window, |this, window, cx| this.apply_appearance(window, cx));
         let window_activation = cx.observe_window_activation(window, |this, window, _| {
             this.window_active = window.is_window_active();
         });
@@ -262,7 +262,7 @@ impl Superior {
             _window_activation: window_activation,
             _save_terminals_on_quit: save_terminals_on_quit,
         };
-        this.apply_appearance(window);
+        this.apply_appearance(window, cx);
         this.restore_terminals(cx);
         this.focus_active(window, cx);
         this.load_usage_cache();

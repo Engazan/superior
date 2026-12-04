@@ -38,7 +38,12 @@ fn output_until(socket: &mut TcpStream, find: impl Fn(&str) -> bool) -> String {
     panic!("expected terminal output did not arrive");
 }
 
-fn start_daemon(token: [u8; 32], cwd: &std::path::Path, spec: serde_json::Value) -> (Daemon, u16) {
+fn start_daemon(
+    token: [u8; 32],
+    cwd: &std::path::Path,
+    spec: serde_json::Value,
+    dark: bool,
+) -> (Daemon, u16) {
     let mut daemon = Daemon(
         Command::new(env!("CARGO_BIN_EXE_superior"))
             .arg("--terminal-daemon")
@@ -49,7 +54,7 @@ fn start_daemon(token: [u8; 32], cwd: &std::path::Path, spec: serde_json::Value)
     );
     serde_json::to_writer(
         daemon.0.stdin.take().unwrap(),
-        &json!({ "token": token, "cwd": cwd, "spec": spec }),
+        &json!({ "token": token, "cwd": cwd, "spec": spec, "dark": dark }),
     )
     .unwrap();
     let mut ready = String::new();
@@ -93,6 +98,7 @@ fn reconnects_to_the_same_shell_and_stops_it_explicitly() {
             "env": {},
             "title": "test shell"
         }),
+        true,
     );
     assert!(wire::connect(port, &[7; 32]).is_err());
 
@@ -150,6 +156,54 @@ fn reconnects_to_the_same_shell_and_stops_it_explicitly() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn terminal_color_queries_use_the_current_window_appearance() {
+    let token = [25; 32];
+    let (_daemon, port) = start_daemon(
+        token,
+        &std::env::temp_dir(),
+        json!({
+            "program": "/bin/sh",
+            "args": ["-c", r#"
+                stty -echo -icanon
+                query() {
+                    printf '\033]%s;?\007' "$1"
+                    reply=$(dd bs=1 count=24 2>/dev/null)
+                    printf 'reply=%s\n' "$reply"
+                }
+                query 10
+                query 11
+                while IFS= read -r line; do
+                    case "$line" in
+                        override) printf '\033]11;#abcdef\007' ;;
+                        reset) printf '\033]111\007' ;;
+                    esac
+                    query 11
+                done
+            "#],
+            "env": {},
+            "title": "Color query test"
+        }),
+        false,
+    );
+    let mut socket = connect(port, &token);
+    let light = output_until(&mut socket, |text| {
+        text.contains("reply=\x1b]11;rgb:ffff/ffff/ffff\x07")
+    });
+    assert!(light.contains("reply=\x1b]10;rgb:1717/1b1b/2222\x07"));
+
+    Frame::Appearance(true).write_to(&mut socket).unwrap();
+    Frame::write_input(&mut socket, b"override\n").unwrap();
+    output_until(&mut socket, |text| {
+        text.contains("reply=\x1b]11;rgb:abab/cdcd/efef\x07")
+    });
+    Frame::write_input(&mut socket, b"reset\n").unwrap();
+    output_until(&mut socket, |text| {
+        text.contains("reply=\x1b]11;rgb:1212/1717/1f1f\x07")
+    });
+}
+
 #[test]
 fn a_short_preset_keeps_output_available_until_the_window_attaches() {
     let dir = std::env::temp_dir().join(format!("superior preset {}", uuid::Uuid::new_v4()));
@@ -172,7 +226,7 @@ fn a_short_preset_keeps_output_available_until_the_window_attaches() {
         })
     };
     let token = [24; 32];
-    let (_daemon, port) = start_daemon(token, &dir, spec);
+    let (_daemon, port) = start_daemon(token, &dir, spec, true);
     std::thread::sleep(Duration::from_millis(350));
 
     let mut socket = connect(port, &token);

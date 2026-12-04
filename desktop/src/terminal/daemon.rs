@@ -3,6 +3,7 @@ mod wire;
 
 use super::{colors, Listener, Spawned, TerminalEvent};
 use crate::agents::ProcessSpec;
+use crate::theme;
 use alacritty_terminal::event::{Event, EventListener, OnResize, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
 use alacritty_terminal::sync::FairMutex;
@@ -41,6 +42,9 @@ pub const ARG: &str = "--terminal-daemon";
 pub struct Endpoint {
     port: u16,
     token: [u8; 32],
+    // Older daemons disconnect when they receive an unknown frame.
+    #[serde(default)]
+    supports_appearance: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -48,6 +52,8 @@ struct Start {
     spec: ProcessSpec,
     cwd: PathBuf,
     token: [u8; 32],
+    #[serde(default = "theme::is_dark")]
+    dark: bool,
 }
 
 pub fn start(spec: ProcessSpec, cwd: PathBuf, scrollback: usize) -> anyhow::Result<Spawned> {
@@ -55,7 +61,12 @@ pub fn start(spec: ProcessSpec, cwd: PathBuf, scrollback: usize) -> anyhow::Resu
     let mut token = [0; 32];
     token[..16].copy_from_slice(Uuid::new_v4().as_bytes());
     token[16..].copy_from_slice(Uuid::new_v4().as_bytes());
-    let request = serde_json::to_vec(&Start { spec, cwd, token })?;
+    let request = serde_json::to_vec(&Start {
+        spec,
+        cwd,
+        token,
+        dark: theme::is_dark(),
+    })?;
     let mut command = Command::new(std::env::current_exe()?);
     #[cfg(unix)]
     {
@@ -91,7 +102,15 @@ pub fn start(spec: ProcessSpec, cwd: PathBuf, scrollback: usize) -> anyhow::Resu
         let ready = receive.recv_timeout(wire::TIMEOUT)??;
         let port =
             serde_json::from_str::<Result<u16, String>>(&ready)?.map_err(|error| anyhow!(error))?;
-        attach(Endpoint { port, token }, title, scrollback)
+        attach(
+            Endpoint {
+                port,
+                token,
+                supports_appearance: true,
+            },
+            title,
+            scrollback,
+        )
     })();
     if attached.is_err() {
         let _ = child.kill();
@@ -107,6 +126,7 @@ pub fn start(spec: ProcessSpec, cwd: PathBuf, scrollback: usize) -> anyhow::Resu
 enum CommandToDaemon {
     Input(Cow<'static, [u8]>),
     Resize(WindowSize),
+    Appearance(bool),
     Stop(mpsc::SyncSender<()>),
 }
 
@@ -123,6 +143,12 @@ impl Connection {
 
     pub(super) fn resize(&self, size: WindowSize) {
         let _ = self.commands.send(CommandToDaemon::Resize(size));
+    }
+
+    pub(super) fn set_dark(&self, dark: bool) {
+        if self.endpoint.supports_appearance {
+            let _ = self.commands.send(CommandToDaemon::Appearance(dark));
+        }
     }
 
     pub(super) fn stop(&self) {
@@ -143,12 +169,16 @@ pub fn attach(endpoint: Endpoint, title: String, scrollback: usize) -> anyhow::R
     let socket = wire::connect(endpoint.port, &endpoint.token)?;
     let mut input = socket.try_clone()?;
     let mut output = socket.try_clone()?;
+    if endpoint.supports_appearance {
+        Frame::Appearance(theme::is_dark()).write_to(&mut input)?;
+    }
     let (commands, requests) = mpsc::channel();
     thread::spawn(move || {
         for command in requests {
             let result = match command {
                 CommandToDaemon::Input(bytes) => Frame::write_input(&mut input, &bytes),
                 CommandToDaemon::Resize(size) => Frame::Resize(size).write_to(&mut input),
+                CommandToDaemon::Appearance(dark) => Frame::Appearance(dark).write_to(&mut input),
                 CommandToDaemon::Stop(done) => {
                     let _ = Frame::Stop.write_to(&mut input);
                     let _ = done.send(());
@@ -452,6 +482,13 @@ fn serve_client(
         let message = match frame {
             Frame::Input(input) => Msg::Input(input.to_vec().into()),
             Frame::Resize(size) => Msg::Resize(size),
+            Frame::Appearance(dark) => {
+                let replay = replay.lock().unwrap();
+                if replay.client.as_ref().is_some_and(|client| client.id == id) {
+                    theme::set_dark(dark);
+                }
+                continue;
+            }
             Frame::Stop => Msg::Shutdown,
             _ => break,
         };
@@ -477,6 +514,8 @@ fn serve_client(
 
 pub fn run() -> anyhow::Result<()> {
     let start: Start = serde_json::from_reader(io::stdin().lock())?;
+    // The PTY can query its colors before a window attaches.
+    theme::set_dark(start.dark);
     let replay = Arc::new(Mutex::new(Replay::new()));
     let size = Arc::new(Mutex::new(INITIAL_SIZE));
     let (sender, events) = mpsc::channel();

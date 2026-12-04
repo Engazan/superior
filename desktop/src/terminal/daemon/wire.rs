@@ -19,6 +19,7 @@ pub(super) enum Frame {
     Exit(i32),
     Input(Arc<[u8]>),
     Stop,
+    Appearance(bool),
 }
 
 impl Frame {
@@ -44,6 +45,7 @@ impl Frame {
             }
             Self::Input(data) => (5, data),
             Self::Stop => (6, &[]),
+            Self::Appearance(dark) => (7, if *dark { &[1] } else { &[0] }),
         };
         let mut header = [tag; 5];
         header[1..].copy_from_slice(&(data.len() as u32).to_be_bytes());
@@ -75,6 +77,8 @@ impl Frame {
             (4, [a, b, c, d]) => Ok(Self::Exit(i32::from_be_bytes([*a, *b, *c, *d]))),
             (5, _) => Ok(Self::Input(data.into())),
             (6, []) => Ok(Self::Stop),
+            (7, [0]) => Ok(Self::Appearance(false)),
+            (7, [1]) => Ok(Self::Appearance(true)),
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "invalid terminal frame",

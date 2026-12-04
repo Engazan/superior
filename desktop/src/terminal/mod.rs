@@ -291,6 +291,10 @@ impl Terminal {
         self.connection.stop();
     }
 
+    pub(crate) fn set_dark(&self, dark: bool) {
+        self.connection.set_dark(dark);
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let mode = *self.term.lock().mode();
         if let Some(bytes) = keys::to_esc(&event.keystroke, mode, self.style.option_as_meta) {
