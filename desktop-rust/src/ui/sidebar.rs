@@ -68,7 +68,7 @@ impl Superior {
         let key = format!("{}:{}", ws.id, target.worktree.clone().unwrap_or_default());
         let group: &'static str = if worktree.is_some() { "worktree-row" } else { "default-row" };
         let select = target.clone();
-        let remove = target.clone();
+        let (menu_target, more_target, launch_target) = (target.clone(), target.clone(), target.clone());
 
         let row = div()
             .id(ElementId::Name(format!("target-{key}").into()))
@@ -83,10 +83,16 @@ impl Superior {
             .py_1()
             .rounded_md()
             .cursor_pointer()
-            .when(is_active, |el| el.bg(theme::hover()))
-            .hover(|s| s.bg(theme::hover()))
+            .border_l_2()
+            .border_color(if is_active { theme::accent() } else { gpui::transparent_black() })
+            .when(is_active, |el| el.bg(theme::accent_bg()))
+            .when(!is_active, |el| el.hover(|s| s.bg(theme::hover())))
             .on_click(cx.listener(move |this, _, window, cx| this.select_target(&select, window, cx)))
-            .child(div().text_color(if is_active { theme::accent() } else { theme::fg_muted() }).child("⎇"))
+            .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                this.open_sidebar_menu(menu_target.clone(), e.position, window, cx);
+            }))
+            .child(icon("branch", 13.0, if is_active { theme::accent() } else { theme::fg_muted() }))
             .child(
                 div()
                     .flex_1()
@@ -96,15 +102,23 @@ impl Superior {
                     .child(label),
             )
             .children(detail.map(|b| div().flex_none().max_w(px(90.0)).truncate().text_xs().text_color(theme::fg_muted()).child(b)))
-            .when(worktree.is_some(), |el| {
-                el.child(
-                    row_action(ElementId::Name(format!("remove-wt-{key}").into()), "×", group)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.remove_worktree(&remove, cx);
-                        })),
-                )
-            });
+            .child(
+                row_action(ElementId::Name(format!("new-term-{key}").into()), "+", group)
+                    .tooltip(Tooltip::text("New terminal here"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.select_target(&launch_target, window, cx);
+                        this.open_launcher(window, cx);
+                    })),
+            )
+            .child(
+                row_action(ElementId::Name(format!("menu-{key}").into()), "⋯", group)
+                    .tooltip(Tooltip::text("More actions"))
+                    .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.open_sidebar_menu(more_target.clone(), e.position(), window, cx);
+                    })),
+            );
 
         let sessions: Vec<_> = self
             .panes
@@ -167,8 +181,10 @@ impl Superior {
 
     fn render_workspace(&mut self, ix: usize, ws: Workspace, cx: &mut Context<Self>) -> Div {
         let is_active = self.state.active_workspace.as_deref() == Some(ws.id.as_str());
-        let (toggle_id, add_id, remove_id) = (ws.id.clone(), ws.id.clone(), ws.id.clone());
-        let (image_id, clear_id, drop_id) = (ws.id.clone(), ws.id.clone(), ws.id.clone());
+        let (toggle_id, add_id) = (ws.id.clone(), ws.id.clone());
+        let (image_id, drop_id) = (ws.id.clone(), ws.id.clone());
+        let ws_target = Target { workspace: ws.id.clone(), worktree: None };
+        let (menu_a, menu_b, menu_c) = (ws_target.clone(), ws_target.clone(), ws_target);
         let has_image = ws.image.is_some();
         // Collapsed: how many terminals run inside, and whether one works.
         let summary = ws.collapsed.then(|| {
@@ -200,11 +216,11 @@ impl Superior {
             .cursor_pointer()
             .rounded_md()
             .hover(|s| s.opacity(0.8))
-            .tooltip(Tooltip::text(if has_image { "Click to change the image. Right-click to remove it." } else { "Click to set an image." }))
+            .tooltip(Tooltip::text(if has_image { "Click to change the image. Right-click for more." } else { "Click to set an image." }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Right, cx.listener(move |this, _, _, cx| {
+            .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
                 cx.stop_propagation();
-                this.clear_workspace_image(&clear_id, cx);
+                this.open_sidebar_menu(menu_a.clone(), e.position, window, cx);
             }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
@@ -224,6 +240,10 @@ impl Superior {
             .cursor_pointer()
             .hover(|s| s.bg(theme::hover()))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_collapsed(&toggle_id, cx)))
+            .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                this.open_sidebar_menu(menu_b.clone(), e.position, window, cx);
+            }))
             .on_drag(drag_payload(&ws), |drag, _, _, cx| drag_preview(drag, cx))
             .child(div().w(px(14.0)).text_xs().text_color(theme::fg_muted()).child(if ws.collapsed { "▸" } else { "▾" }))
             .child(picture)
@@ -236,16 +256,16 @@ impl Superior {
                     .child(ws.name.clone()),
             )
             .children(summary)
-            .child(row_action(("add-worktree", ix), "⎇+", "workspace-row").on_click(cx.listener(
+            .child(row_action(("add-worktree", ix), "+", "workspace-row").tooltip(Tooltip::text("New worktree")).on_click(cx.listener(
                 move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.open_worktree_dialog(&add_id, window, cx);
                 },
             )))
-            .child(row_action(("remove-workspace", ix), "×", "workspace-row").on_click(cx.listener(
-                move |this, _, window, cx| {
+            .child(row_action(("workspace-menu", ix), "⋯", "workspace-row").tooltip(Tooltip::text("More actions")).on_click(cx.listener(
+                move |this, e: &gpui::ClickEvent, window, cx| {
                     cx.stop_propagation();
-                    this.remove_workspace(&remove_id, window, cx);
+                    this.open_sidebar_menu(menu_c.clone(), e.position(), window, cx);
                 },
             )));
         let mut col = div()
@@ -374,13 +394,15 @@ impl Superior {
         }
         let workspaces = self.state.visible_workspaces();
         let empty = workspaces.is_empty();
+        let count = workspaces.len();
         let rows: Vec<Div> = workspaces.into_iter().enumerate().map(|(ix, ws)| self.render_workspace(ix, ws, cx)).collect();
 
         div()
             .flex()
             .flex_col()
-            .w(px(260.0))
+            .w(px(self.state.sidebar_width))
             .flex_none()
+            .relative()
             .bg(theme::panel())
             .border_r_1()
             .border_color(theme::edge())
@@ -392,8 +414,19 @@ impl Superior {
                     .px_4()
                     .pt_3()
                     .pb_2()
-                    .child(section_title("Workspaces"))
-                    .child(button("add-workspace", "+").on_click(cx.listener(|this, _, window, cx| this.add_workspace_dialog(window, cx)))),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(section_title("Workspaces"))
+                            .when(count > 0, |el| el.child(div().px_1p5().rounded_full().bg(theme::hover()).text_xs().text_color(theme::fg_muted()).child(count.to_string()))),
+                    )
+                    .child(
+                        button("add-workspace", "+")
+                            .tooltip(Tooltip::text("Add project (open a folder or clone)"))
+                            .on_click(cx.listener(|this, _, window, cx| this.add_workspace_dialog(window, cx))),
+                    ),
             )
             .child(
                 div()
@@ -417,13 +450,23 @@ impl Superior {
             )
             .child(
                 div().p_2().border_t_1().border_color(theme::edge()).child(
-                    button(
-                        "open-settings",
-                        if self.view == MainView::Settings { "← Back to terminals" } else { "⚙  Settings" },
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx))),
+                    div()
+                        .id("open-settings")
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .px_2()
+                        .py_1p5()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .text_color(theme::fg_dim())
+                        .hover(|s| s.bg(theme::hover()).text_color(theme::fg()))
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx)))
+                        .child(div().flex().items_center().gap_2().child("⚙").child("Settings"))
+                        .child(div().text_xs().text_color(theme::fg_muted()).child("⌘,")),
                 ),
             )
+            .child(self.sidebar_divider())
             .into_any_element()
     }
 }

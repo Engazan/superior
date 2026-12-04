@@ -19,6 +19,11 @@ mod settings_kit;
 mod settings_terminal;
 mod settings_integrations;
 mod sidebar;
+mod sidebar_menu;
+mod sidebar_resize;
+
+pub const SIDEBAR_MIN: f32 = sidebar_resize::MIN_WIDTH;
+pub const SIDEBAR_MAX: f32 = sidebar_resize::MAX_WIDTH;
 mod text_field;
 mod topbar;
 mod usage_refresh;
@@ -108,6 +113,7 @@ pub struct Superior {
     pub git: HashMap<Target, git_bar::GitState>,
     /// Pane under the cursor while a pane header is dragged, and the drop side.
     pub drop_hint: Option<(u64, Direction)>,
+    pub sidebar_menu: Option<sidebar_menu::SidebarMenu>,
     /// Pane whose × was clicked once while its agent works.
     pub confirm_close: Option<u64>,
     pub settings_section: settings::SettingsSection,
@@ -180,6 +186,7 @@ impl Superior {
             git: HashMap::new(),
             drop_hint: None,
             confirm_close: None,
+            sidebar_menu: None,
             settings_section: settings::SettingsSection::General,
             integration_form: None,
             forge_projects: HashMap::new(),
@@ -462,18 +469,22 @@ impl Render for Superior {
             .relative()
             .child(self.render_topbar(cx))
             .child(if self.view == MainView::Settings {
-                div().flex().flex_1().min_h_0().child(self.render_settings(window, cx))
+                div().flex().flex_1().min_h_0().child(self.render_settings(window, cx)).into_any_element()
             } else if self.mode == AppMode::Git {
-                div().flex().flex_1().min_h_0().child(self.render_git_view(window, cx))
+                div().flex().flex_1().min_h_0().child(self.render_git_view(window, cx)).into_any_element()
             } else if self.mode == AppMode::Dashboard {
-                div().flex().flex_1().min_h_0().child(self.render_dashboard(window, cx))
+                div().flex().flex_1().min_h_0().child(self.render_dashboard(window, cx)).into_any_element()
             } else {
                 div()
+                    .id("agents-body")
                     .flex()
                     .flex_1()
                     .min_h_0()
+                    .on_drag_move(cx.listener(|this, e: &gpui::DragMoveEvent<sidebar_resize::SidebarEdge>, _, cx| this.on_sidebar_drag(e, cx)))
+                    .on_drop(cx.listener(|this, _: &sidebar_resize::SidebarEdge, _, _| this.save()))
                     .child(self.render_sidebar(cx))
                     .child(self.render_main(window, cx))
+                    .into_any_element()
             })
             .when(self.view != MainView::Settings, |el| el.child(self.render_footer(window, cx)))
             .children(self.render_launcher(cx))
@@ -481,5 +492,6 @@ impl Render for Superior {
             .children(self.render_branch_picker(cx))
             .children(self.render_profile_menu(cx))
             .children(self.render_add_project(cx))
+            .children(self.render_sidebar_menu(cx))
     }
 }

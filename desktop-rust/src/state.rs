@@ -196,6 +196,8 @@ pub struct AppState {
     pub active_worktree: Option<String>,
     /// Sidebar shows only a narrow rail with workspace initials.
     pub sidebar_collapsed: bool,
+    /// Width of the open sidebar in pixels.
+    pub sidebar_width: f32,
     pub profiles: Vec<AgentProfile>,
     pub settings: Settings,
     /// Named groups of workspaces; a workspace may be in several.
@@ -252,6 +254,9 @@ impl AppState {
     }
 
     pub(crate) fn normalize(&mut self) {
+        if !(crate::ui::SIDEBAR_MIN..=crate::ui::SIDEBAR_MAX).contains(&self.sidebar_width) {
+            self.sidebar_width = 260.0;
+        }
         for provider in Provider::ALL {
             if !self.profiles.iter().any(|p| p.builtin && p.provider == provider) {
                 self.profiles.insert(
