@@ -1,0 +1,188 @@
+//! History tab: commit list; commit detail with files and the diff.
+
+use super::changes::{path_label, status_badge};
+use super::resize::GitDivider;
+use super::Superior;
+use crate::gitdata::relative_time;
+use crate::theme;
+use crate::usage::now_ms;
+use gpui::{div, prelude::*, px, uniform_list, AnyElement, ClipboardItem, Context};
+
+impl Superior {
+    fn select_commit_file(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.git_view.selected_file = ix;
+        self.load_commit_file_diff(cx);
+        cx.notify();
+    }
+
+    pub(super) fn render_history_list(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let count = self.git_view.commits.len();
+        if count == 0 {
+            return div().p_4().text_color(theme::fg_muted()).child("No commits yet.").into_any_element();
+        }
+        let now = now_ms() / 1000;
+        uniform_list(
+            "commit-list",
+            count,
+            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                let selected = this.git_view.selected_commit;
+                range
+                    .filter_map(|ix| {
+                        let c = this.git_view.commits.get(ix)?;
+                        Some(
+                            div()
+                                .id(("commit", ix))
+                                .flex()
+                                .flex_col()
+                                .justify_center()
+                                .h(px(52.0))
+                                .px_3()
+                                .border_b_1()
+                                .border_color(theme::edge())
+                                .cursor_pointer()
+                                .when(selected == Some(ix), |el| el.bg(theme::hover()))
+                                .hover(|s| s.bg(theme::hover()))
+                                .on_click(cx.listener(move |this, _, _, cx| this.select_commit(ix, cx)))
+                                .child(div().truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(c.title.clone()))
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(theme::fg_muted())
+                                        .child(format!("{} • {}", c.author, relative_time(c.time, now))),
+                                ),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(self.git_view.commits_scroll.clone())
+        .flex_1()
+        .into_any_element()
+    }
+
+    pub(super) fn render_commit_detail(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(detail) = self.git_view.detail.clone() else {
+            return div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(theme::fg_muted())
+                .child(if self.git_view.selected_commit.is_some() { "Loading…" } else { "Select a commit." })
+                .into_any_element();
+        };
+        let (adds, dels) = detail.totals();
+        let short: String = detail.commit.sha.chars().take(10).collect();
+        let sha = detail.commit.sha.clone();
+        let selected = self.git_view.selected_file;
+        let files_width = self.state.settings.git_files_width;
+        let body = self.git_resizable(div().id("commit-body-row").flex().flex_1().min_h_0(), GitDivider::Files, cx);
+        let files = detail.files.iter().enumerate().map(|(ix, f)| {
+            div()
+                .id(("commit-file", ix))
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_1()
+                .cursor_pointer()
+                .when(selected == ix, |el| el.bg(theme::hover()))
+                .hover(|s| s.bg(theme::hover()))
+                .on_click(cx.listener(move |this, _, _, cx| this.select_commit_file(ix, cx)))
+                .child(div().flex_1().min_w_0().child(path_label(&f.path)))
+                .child(status_badge(f.status))
+        });
+        let file_path = detail.files.get(selected).map(|f| f.path.clone()).unwrap_or_default();
+        let count = detail.files.len();
+
+        let header = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap_2()
+            .px_4()
+            .py_3()
+            .border_b_1()
+            .border_color(theme::edge())
+            .child(div().text_base().font_weight(gpui::FontWeight::SEMIBOLD).child(detail.commit.title.clone()))
+            .when(!detail.body.is_empty(), |el| {
+                el.child(
+                    div()
+                        .id("commit-body")
+                        .max_h(px(160.0))
+                        .overflow_y_scroll()
+                        .px_3()
+                        .py_2()
+                        .rounded_md()
+                        .bg(theme::bar())
+                        .font_family(theme::mono())
+                        .text_xs()
+                        .children(detail.body.lines().map(|l| div().child(l.to_string()))),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .text_xs()
+                    .text_color(theme::fg_dim())
+                    .child(detail.commit.author.clone())
+                    .child(
+                        div()
+                            .id("copy-sha")
+                            .font_family(theme::mono())
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(theme::accent()))
+                            .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(sha.clone())))
+                            .child(format!("{short} ⧉")),
+                    )
+                    .child(div().flex_1())
+                    .child(div().text_color(theme::status()).child(format!("+{adds}")))
+                    .child(div().text_color(theme::danger()).child(format!("−{dels}"))),
+            );
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(header)
+            .child(
+                body
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .w(px(files_width))
+                            .flex_none()
+                            .border_r_1()
+                            .border_color(theme::edge())
+                            .child(
+                                div()
+                                    .flex()
+                                    .justify_center()
+                                    .py_1p5()
+                                    .text_xs()
+                                    .text_color(theme::fg_muted())
+                                    .border_b_1()
+                                    .border_color(theme::edge())
+                                    .child(format!("{count} changed file{}", if count == 1 { "" } else { "s" })),
+                            )
+                            .child(div().id("commit-files").flex().flex_col().flex_1().overflow_y_scroll().children(files)),
+                    )
+                    .child(self.git_divider(GitDivider::Files))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(self.render_diff_toolbar(&file_path, cx))
+                            .child(self.render_diff(cx)),
+                    ),
+            )
+            .into_any_element()
+    }
+}

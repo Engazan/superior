@@ -1,0 +1,255 @@
+//! Account usage limits (5h / 7d windows) per agent profile, shown in the footer.
+//! Port of `desktop/src/main/services/account-usage.service.ts`.
+
+use crate::agents::Provider;
+use crate::state::AgentProfile;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UsageStatus {
+    Ready,
+    NotSignedIn,
+    Expired,
+    RateLimited,
+    NoData,
+    Unavailable,
+}
+
+impl UsageStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            UsageStatus::Ready => "ok",
+            UsageStatus::NotSignedIn => "not signed in",
+            UsageStatus::Expired => "sign-in expired",
+            UsageStatus::RateLimited => "rate limited",
+            UsageStatus::NoData => "no data",
+            UsageStatus::Unavailable => "unavailable",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct UsageWindow {
+    pub label: String,
+    pub used_percent: f64,
+    /// Unix time in milliseconds.
+    pub resets_at: Option<i64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct UsageReading {
+    pub status: UsageStatus,
+    pub plan: Option<String>,
+    pub windows: Vec<UsageWindow>,
+}
+
+impl UsageReading {
+    fn status(status: UsageStatus) -> Self {
+        Self { status, plan: None, windows: Vec::new() }
+    }
+
+}
+
+pub fn now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+fn timestamp(value: &Value) -> Option<i64> {
+    let numeric = match value {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.parse::<f64>().ok(),
+        _ => None,
+    };
+    if let Some(n) = numeric.filter(|n| n.is_finite() && *n > 0.0) {
+        return Some(if n < 1e12 { (n * 1000.0) as i64 } else { n as i64 });
+    }
+    None // ISO strings are rare here; the reset time is optional.
+}
+
+fn window(label: String, percent: &Value, reset: &Value) -> Option<UsageWindow> {
+    let used = percent.as_f64().filter(|p| p.is_finite() && *p >= 0.0)?;
+    Some(UsageWindow { label, used_percent: used.min(100.0), resets_at: timestamp(reset) })
+}
+
+/// Normalize provider payloads without treating absent limits as zero usage.
+pub fn parse_windows(provider: Provider, data: &Value) -> Vec<UsageWindow> {
+    match provider {
+        Provider::Claude => {
+            let Some(map) = data.as_object() else { return Vec::new() };
+            let mut out: Vec<UsageWindow> = map
+                .iter()
+                .filter(|(id, _)| *id == "five_hour" || id.starts_with("seven_day"))
+                .filter_map(|(id, raw)| {
+                    let label = match id.as_str() {
+                        "five_hour" => "5h".to_string(),
+                        "seven_day" => "7d".to_string(),
+                        other => format!("7d · {}", other.trim_start_matches("seven_day_")),
+                    };
+                    let percent = raw.get("utilization").or_else(|| raw.get("used_percentage"))?;
+                    window(label, percent, raw.get("resets_at").unwrap_or(&Value::Null))
+                })
+                .collect();
+            out.sort_by_key(|w| (w.label != "5h", w.label != "7d", w.label.clone()));
+            out
+        }
+        Provider::Codex => ["primary_window", "secondary_window"]
+            .iter()
+            .filter_map(|id| {
+                let raw = data.get("rate_limit")?.get(*id)?;
+                let label = match raw.get("limit_window_seconds").and_then(Value::as_f64) {
+                    Some(s) if s > 0.0 && s % 86400.0 == 0.0 => format!("{}d", s / 86400.0),
+                    Some(s) if s > 0.0 => format!("{}h", (s / 3600.0 * 10.0).round() / 10.0),
+                    _ if *id == "primary_window" => "5h".into(),
+                    _ => "7d".into(),
+                };
+                window(label, raw.get("used_percent")?, raw.get("reset_at").unwrap_or(&Value::Null))
+            })
+            .collect(),
+    }
+}
+
+fn read_json(path: &Path) -> Option<Value> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > 1_048_576 {
+        return None;
+    }
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+/// macOS stores Claude credentials in the Keychain. A custom config dir uses a
+/// service name suffixed with the first 8 hex chars of sha256(dir).
+#[cfg(target_os = "macos")]
+fn keychain_credentials(profile: &AgentProfile) -> Option<Value> {
+    let services: Vec<String> = if profile.builtin {
+        vec!["Claude Code-credentials".into()]
+    } else {
+        let mut dirs = vec![profile.dir.clone()];
+        if let Ok(real) = profile.dir.canonicalize() {
+            if real != profile.dir {
+                dirs.push(real);
+            }
+        }
+        dirs.iter()
+            .map(|dir| {
+                let hash = Sha256::digest(dir.to_string_lossy().as_bytes());
+                let hex: String = hash.iter().take(4).map(|b| format!("{b:02x}")).collect();
+                format!("Claude Code-credentials-{hex}")
+            })
+            .collect()
+    };
+    services.iter().find_map(|service| {
+        let out = std::process::Command::new("/usr/bin/security")
+            .args(["find-generic-password", "-s", service, "-w"])
+            .output()
+            .ok()?;
+        out.status.success().then(|| serde_json::from_slice(&out.stdout).ok()).flatten()
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn keychain_credentials(_profile: &AgentProfile) -> Option<Value> {
+    None
+}
+
+/// Read the profile's OAuth token and ask the provider for its usage windows.
+/// Errors map to a fixed status so tokens never reach logs or the UI.
+pub fn fetch(profile: &AgentProfile) -> UsageReading {
+    let credentials = match profile.provider {
+        Provider::Claude => keychain_credentials(profile).or_else(|| read_json(&profile.dir.join(".credentials.json"))),
+        Provider::Codex => read_json(&profile.dir.join("auth.json")),
+    };
+    let Some(credentials) = credentials else { return UsageReading::status(UsageStatus::NotSignedIn) };
+    let (auth_key, token_key) = match profile.provider {
+        Provider::Claude => ("claudeAiOauth", "accessToken"),
+        Provider::Codex => ("tokens", "access_token"),
+    };
+    let auth = credentials.get(auth_key).cloned().unwrap_or(Value::Null);
+    let Some(token) = auth.get(token_key).and_then(Value::as_str).filter(|t| !t.is_empty()) else {
+        return UsageReading::status(UsageStatus::Unavailable);
+    };
+    if auth.get("expiresAt").and_then(Value::as_i64).is_some_and(|exp| exp < now_ms()) {
+        return UsageReading::status(UsageStatus::Expired);
+    }
+
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(10)))
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let url = match profile.provider {
+        Provider::Claude => "https://api.anthropic.com/api/oauth/usage",
+        Provider::Codex => "https://chatgpt.com/backend-api/wham/usage",
+    };
+    let mut request = agent.get(url).header("Authorization", &format!("Bearer {token}"));
+    match profile.provider {
+        Provider::Claude => request = request.header("anthropic-beta", "oauth-2025-04-20"),
+        Provider::Codex => {
+            if let Some(account) = auth.get("account_id").and_then(Value::as_str) {
+                request = request.header("ChatGPT-Account-Id", account);
+            }
+        }
+    }
+    let Ok(mut response) = request.call() else { return UsageReading::status(UsageStatus::Unavailable) };
+    match response.status().as_u16() {
+        200..=299 => {}
+        401 | 403 => return UsageReading::status(UsageStatus::Expired),
+        429 => return UsageReading::status(UsageStatus::RateLimited),
+        _ => return UsageReading::status(UsageStatus::Unavailable),
+    }
+    let Ok(data) = response.body_mut().read_json::<Value>() else {
+        return UsageReading::status(UsageStatus::Unavailable);
+    };
+    let windows = parse_windows(profile.provider, &data);
+    let plan = data
+        .get("plan_type")
+        .or_else(|| auth.get("subscriptionType"))
+        .and_then(Value::as_str)
+        .map(|p| p.chars().take(80).collect());
+    UsageReading {
+        status: if windows.is_empty() { UsageStatus::NoData } else { UsageStatus::Ready },
+        plan,
+        windows,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parses_claude_windows() {
+        let data = json!({
+            "five_hour": { "utilization": 23.5, "resets_at": 1_700_000_000 },
+            "seven_day": { "utilization": 140 },
+            "seven_day_opus": { "utilization": 5 },
+            "extra": { "utilization": 99 }
+        });
+        let w = parse_windows(Provider::Claude, &data);
+        assert_eq!(w.len(), 3);
+        assert_eq!(w[0].label, "5h");
+        assert_eq!(w[0].resets_at, Some(1_700_000_000_000));
+        assert_eq!(w[1].used_percent, 100.0);
+        assert_eq!(w[2].label, "7d · opus");
+    }
+
+    #[test]
+    fn parses_codex_windows() {
+        let data = json!({ "rate_limit": {
+            "primary_window": { "used_percent": 12, "limit_window_seconds": 18000 },
+            "secondary_window": { "used_percent": 40, "limit_window_seconds": 604800 }
+        }});
+        let w = parse_windows(Provider::Codex, &data);
+        assert_eq!(w.iter().map(|w| w.label.as_str()).collect::<Vec<_>>(), ["5h", "7d"]);
+    }
+
+    #[test]
+    fn missing_limits_are_not_zero_usage() {
+        assert!(parse_windows(Provider::Claude, &json!({ "five_hour": {} })).is_empty());
+        assert!(parse_windows(Provider::Codex, &json!({})).is_empty());
+    }
+}

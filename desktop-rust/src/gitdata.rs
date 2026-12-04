@@ -1,0 +1,374 @@
+//! Data for the Git view: working-tree changes, history, commit details,
+//! diffs (parsed into rows for unified and split views) and committing.
+
+use crate::git::run as git;
+use std::path::Path;
+use std::time::SystemTime;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileChange {
+    pub path: String,
+    /// One of M, A, D, R, C, U (conflict) or ? (untracked).
+    pub status: char,
+    pub additions: Option<u32>,
+    pub deletions: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Commit {
+    pub sha: String,
+    pub title: String,
+    pub author: String,
+    /// Unix seconds.
+    pub time: i64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommitDetail {
+    pub commit: Commit,
+    pub body: String,
+    pub files: Vec<FileChange>,
+}
+
+impl CommitDetail {
+    pub fn totals(&self) -> (u32, u32) {
+        self.files.iter().fold((0, 0), |(a, d), f| (a + f.additions.unwrap_or(0), d + f.deletions.unwrap_or(0)))
+    }
+}
+
+/// Parse `git status --porcelain=v1 -z`.
+pub fn parse_status(raw: &str) -> Vec<FileChange> {
+    let mut out = Vec::new();
+    let mut parts = raw.split('\0').filter(|p| !p.is_empty());
+    while let Some(entry) = parts.next() {
+        if entry.len() < 4 {
+            continue;
+        }
+        let (x, y) = (entry.as_bytes()[0] as char, entry.as_bytes()[1] as char);
+        let path = entry[3..].to_string();
+        let status = match (x, y) {
+            ('?', '?') => '?',
+            ('U', _) | (_, 'U') | ('A', 'A') | ('D', 'D') => 'U',
+            ('R', _) | (_, 'R') => 'R',
+            ('C', _) => 'C',
+            ('A', _) => 'A',
+            ('D', _) | (_, 'D') => 'D',
+            _ => 'M',
+        };
+        if x == 'R' || x == 'C' {
+            parts.next(); // the original path follows a rename
+        }
+        out.push(FileChange { path, status, additions: None, deletions: None });
+    }
+    out
+}
+
+pub fn status(repo: &Path) -> Result<Vec<FileChange>, String> {
+    git(repo, &["status", "--porcelain=v1", "-z", "--untracked-files=all"]).map(|raw| parse_status(&raw))
+}
+
+const SEP: char = '\u{1f}';
+const END: char = '\u{1e}';
+
+fn parse_commit(fields: &[&str]) -> Option<Commit> {
+    Some(Commit {
+        sha: fields.first()?.to_string(),
+        author: fields.get(1)?.to_string(),
+        time: fields.get(2)?.parse().unwrap_or(0),
+        title: fields.get(3)?.to_string(),
+    })
+}
+
+pub fn log(repo: &Path, limit: usize) -> Result<Vec<Commit>, String> {
+    let format = format!("--format=%H{SEP}%an{SEP}%at{SEP}%s{END}");
+    let raw = git(repo, &["log", &format, &format!("-n{limit}")])?;
+    Ok(raw
+        .split(END)
+        .filter_map(|rec| parse_commit(&rec.trim_start_matches('\n').split(SEP).collect::<Vec<_>>()))
+        .collect())
+}
+
+/// Parse `--numstat` lines into per-file counts ("-" for binary).
+pub fn parse_numstat(raw: &str) -> Vec<FileChange> {
+    raw.lines()
+        .filter_map(|line| {
+            let mut it = line.splitn(3, '\t');
+            let (a, d, path) = (it.next()?, it.next()?, it.next()?);
+            // Renames show as "old => new" or "dir/{old => new}"; keep the new path.
+            let path = match path.split_once(" => ") {
+                Some((left, right)) => match (left.split_once('{'), right.split_once('}')) {
+                    (Some((pre, _)), Some((new, post))) => format!("{pre}{new}{post}"),
+                    _ => right.to_string(),
+                },
+                None => path.to_string(),
+            };
+            Some(FileChange { path, status: 'M', additions: a.parse().ok(), deletions: d.parse().ok() })
+        })
+        .collect()
+}
+
+fn has_parent(repo: &Path, sha: &str) -> bool {
+    git(repo, &["rev-parse", "--verify", "--quiet", &format!("{sha}^")]).is_ok()
+}
+
+/// Arguments that select a commit's own changes (first parent; root: vs empty tree).
+fn commit_range(repo: &Path, sha: &str) -> Vec<String> {
+    if has_parent(repo, sha) {
+        vec![format!("{sha}^"), sha.to_string()]
+    } else {
+        vec!["--root".into(), sha.to_string()]
+    }
+}
+
+pub fn commit_detail(repo: &Path, sha: &str) -> Result<CommitDetail, String> {
+    let format = format!("--format=%H{SEP}%an{SEP}%at{SEP}%s{SEP}%b{END}");
+    let raw = git(repo, &["show", "--no-patch", &format, sha])?;
+    let rec = raw.split(END).next().unwrap_or("");
+    let fields: Vec<&str> = rec.split(SEP).collect();
+    let commit = parse_commit(&fields).ok_or("Cannot read the commit.")?;
+    let body = fields.get(4).map(|b| b.trim().to_string()).unwrap_or_default();
+    // First parent for merges, so a merge lists what it brought in.
+    let range = commit_range(repo, sha);
+    let range: Vec<&str> = range.iter().map(String::as_str).collect();
+    let tree = |kind: &str| {
+        let mut args = vec!["diff-tree", "-r", "-M", "--no-commit-id", kind];
+        args.extend(&range);
+        git(repo, &args)
+    };
+    let stat = tree("--numstat")?;
+    let names = tree("--name-status").unwrap_or_default();
+    let mut files = parse_numstat(&stat);
+    for (file, line) in files.iter_mut().zip(names.lines()) {
+        file.status = line.chars().next().unwrap_or('M');
+    }
+    Ok(CommitDetail { commit, body, files })
+}
+
+pub fn commit_diff(repo: &Path, sha: &str, file: &str, ignore_ws: bool) -> Result<String, String> {
+    let range = commit_range(repo, sha);
+    let mut args = vec!["diff-tree", "-p", "-M", "--no-color", "--no-commit-id"];
+    if ignore_ws {
+        args.push("-w");
+    }
+    args.extend(range.iter().map(String::as_str));
+    args.extend(["--", file]);
+    git(repo, &args)
+}
+
+/// Diff of one working-tree change against HEAD (untracked files: whole file).
+pub fn worktree_diff(repo: &Path, change: &FileChange, ignore_ws: bool) -> Result<String, String> {
+    if change.status == '?' {
+        let full = repo.join(&change.path);
+        let text = std::fs::read_to_string(&full).map_err(|_| "Binary or unreadable file.".to_string())?;
+        let lines: Vec<String> = text.lines().map(|l| format!("+{l}")).collect();
+        return Ok(format!("@@ -0,0 +1,{} @@ new file\n{}\n", lines.len(), lines.join("\n")));
+    }
+    let mut args = vec!["diff", "--no-color", "HEAD"];
+    if ignore_ws {
+        args.push("-w");
+    }
+    args.extend(["--", change.path.as_str()]);
+    git(repo, &args).or_else(|_| git(repo, &["diff", "--no-color", "--cached", "--", &change.path]))
+}
+
+/// Stage everything and commit.
+pub fn commit_all(repo: &Path, title: &str, body: &str) -> Result<(), String> {
+    git(repo, &["add", "-A"])?;
+    let mut args = vec!["commit", "-m", title];
+    if !body.trim().is_empty() {
+        args.extend(["-m", body.trim()]);
+    }
+    git(repo, &args).map(|_| ())
+}
+
+/// When `git fetch` last ran (mtime of FETCH_HEAD).
+pub fn last_fetch(repo: &Path) -> Option<SystemTime> {
+    let dir = git(repo, &["rev-parse", "--git-common-dir"]).ok()?;
+    let dir = repo.join(dir.trim());
+    std::fs::metadata(dir.join("FETCH_HEAD")).ok()?.modified().ok()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineKind {
+    Hunk,
+    Context,
+    Added,
+    Removed,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DiffLine {
+    pub kind: LineKind,
+    pub old: Option<u32>,
+    pub new: Option<u32>,
+    pub text: String,
+}
+
+/// Parse a unified diff into numbered lines; file headers are dropped.
+pub fn parse_diff(raw: &str) -> Vec<DiffLine> {
+    let (mut out, mut old, mut new) = (Vec::new(), 0u32, 0u32);
+    let mut in_hunk = false;
+    for line in raw.lines() {
+        if let Some(rest) = line.strip_prefix("@@") {
+            let nums: Vec<&str> = rest.split_whitespace().take(2).collect();
+            let start = |s: &str| s[1..].split(',').next().and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
+            if let [o, n] = nums[..] {
+                old = start(o);
+                new = start(n);
+            }
+            in_hunk = true;
+            out.push(DiffLine { kind: LineKind::Hunk, old: None, new: None, text: line.to_string() });
+            continue;
+        }
+        if !in_hunk || line.starts_with('\\') {
+            continue;
+        }
+        let (kind, text) = match line.chars().next() {
+            Some('+') => (LineKind::Added, &line[1..]),
+            Some('-') => (LineKind::Removed, &line[1..]),
+            Some(' ') => (LineKind::Context, &line[1..]),
+            None => (LineKind::Context, ""),
+            _ => {
+                in_hunk = false; // next file's header
+                continue;
+            }
+        };
+        let text = text.replace('\t', "    ");
+        match kind {
+            LineKind::Added => {
+                out.push(DiffLine { kind, old: None, new: Some(new), text });
+                new += 1;
+            }
+            LineKind::Removed => {
+                out.push(DiffLine { kind, old: Some(old), new: None, text });
+                old += 1;
+            }
+            _ => {
+                out.push(DiffLine { kind, old: Some(old), new: Some(new), text });
+                old += 1;
+                new += 1;
+            }
+        }
+    }
+    out
+}
+
+/// One row of the side-by-side view.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SplitRow {
+    pub left: Option<DiffLine>,
+    pub right: Option<DiffLine>,
+}
+
+/// Pair removed and added runs so a change sits on one row.
+pub fn split_rows(lines: &[DiffLine]) -> Vec<SplitRow> {
+    let mut rows = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = &lines[i];
+        match line.kind {
+            LineKind::Hunk | LineKind::Context => {
+                rows.push(SplitRow { left: Some(line.clone()), right: Some(line.clone()) });
+                i += 1;
+            }
+            _ => {
+                let removed: Vec<_> = lines[i..].iter().take_while(|l| l.kind == LineKind::Removed).cloned().collect();
+                let after = i + removed.len();
+                let added: Vec<_> = lines[after..].iter().take_while(|l| l.kind == LineKind::Added).cloned().collect();
+                for k in 0..removed.len().max(added.len()) {
+                    rows.push(SplitRow { left: removed.get(k).cloned(), right: added.get(k).cloned() });
+                }
+                i = after + added.len();
+            }
+        }
+    }
+    rows
+}
+
+/// "34 minutes ago", "yesterday", "3 days ago".
+pub fn relative_time(unix: i64, now: i64) -> String {
+    let s = (now - unix).max(0);
+    match s {
+        0..=59 => "just now".into(),
+        60..=3599 => plural(s / 60, "minute"),
+        3600..=86_399 => plural(s / 3600, "hour"),
+        86_400..=172_799 => "yesterday".into(),
+        172_800..=2_591_999 => plural(s / 86_400, "day"),
+        _ => plural(s / 2_592_000, "month"),
+    }
+}
+
+fn plural(n: i64, unit: &str) -> String {
+    format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_codes() {
+        let raw = " M a.rs\0?? new.txt\0R  b.rs\0old.rs\0D  gone.rs\0UU c.rs\0";
+        let s = parse_status(raw);
+        assert_eq!(s.iter().map(|f| (f.status, f.path.as_str())).collect::<Vec<_>>(), vec![
+            ('M', "a.rs"), ('?', "new.txt"), ('R', "b.rs"), ('D', "gone.rs"), ('U', "c.rs")
+        ]);
+    }
+
+    #[test]
+    fn numstat_renames_and_binary() {
+        let f = parse_numstat("3\t1\tsrc/{a => b}.rs\n-\t-\timg.png\n2\t0\told.txt => new.txt\n");
+        assert_eq!(f[0].path, "src/b.rs");
+        assert_eq!(f[1].additions, None);
+        assert_eq!(f[2].path, "new.txt");
+    }
+
+    #[test]
+    fn diff_lines_and_split() {
+        let raw = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -10,3 +10,4 @@ fn x\n ctx\n-old\n+new\n+more\n ctx2\n";
+        let lines = parse_diff(raw);
+        assert_eq!(lines.len(), 6);
+        assert_eq!((lines[1].old, lines[1].new), (Some(10), Some(10)));
+        assert_eq!(lines[2].old, Some(11));
+        assert_eq!(lines[4].new, Some(12));
+        let rows = split_rows(&lines);
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[2].left.as_ref().unwrap().text, "old");
+        assert_eq!(rows[2].right.as_ref().unwrap().text, "new");
+        assert!(rows[3].left.is_none());
+    }
+
+    #[test]
+    fn relative_times() {
+        assert_eq!(relative_time(0, 30), "just now");
+        assert_eq!(relative_time(0, 34 * 60), "34 minutes ago");
+        assert_eq!(relative_time(0, 90_000), "yesterday");
+        assert_eq!(relative_time(0, 3 * 86_400), "3 days ago");
+    }
+
+    #[test]
+    fn real_repo_roundtrip() {
+        let root = std::env::temp_dir().join(format!("superior-gitdata-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let run = |args: &[&str]| git(&root, args).unwrap();
+        run(&["init", "-q", "-b", "main"]);
+        run(&["config", "user.name", "T"]);
+        run(&["config", "user.email", "t@t"]);
+        std::fs::write(root.join("a.txt"), "one\n").unwrap();
+        commit_all(&root, "first", "").unwrap();
+        std::fs::write(root.join("a.txt"), "one\ntwo\n").unwrap();
+        let changes = status(&root).unwrap();
+        assert_eq!(changes[0].status, 'M');
+        assert!(worktree_diff(&root, &changes[0], true).unwrap().contains("+two"));
+        commit_all(&root, "second", "body text").unwrap();
+        let commits = log(&root, 10).unwrap();
+        assert_eq!(commits.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["second", "first"]);
+        let detail = commit_detail(&root, &commits[0].sha).unwrap();
+        assert_eq!(detail.body, "body text");
+        assert_eq!(detail.totals(), (1, 0));
+        let root_detail = commit_detail(&root, &commits[1].sha).unwrap();
+        assert_eq!(root_detail.files.len(), 1);
+        assert!(commit_diff(&root, &commits[1].sha, "a.txt", true).unwrap().contains("+one"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

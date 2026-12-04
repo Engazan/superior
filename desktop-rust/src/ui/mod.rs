@@ -1,0 +1,466 @@
+//! The main window: top bar, sidebar (workspaces → default / worktrees →
+//! terminals), split terminal panes (or settings) and the status footer.
+
+mod add_project;
+mod branch_picker;
+mod dashboard;
+mod footer;
+mod git_bar;
+mod git_view;
+mod launcher;
+mod main_area;
+mod panes_view;
+mod profile_menu;
+mod sessions;
+mod settings;
+mod settings_agents;
+mod settings_integrations;
+mod sidebar;
+mod text_field;
+mod topbar;
+mod widgets;
+mod workspace_drag;
+mod worktree_dialog;
+
+use crate::agents::Provider;
+use crate::git::{self, read_branch};
+use crate::panes::{Direction, PaneNode};
+use crate::state::{AppState, Appearance, Target};
+use crate::terminal::{Terminal, TerminalStyle};
+use crate::theme;
+use crate::usage::{self, now_ms, UsageReading};
+use gpui::{div, prelude::*, Context, Entity, SharedString, FocusHandle, PathPromptOptions, Subscription, Task, Window, WindowAppearance};
+use std::collections::HashMap;
+use std::time::Duration;
+
+gpui::actions!(
+    superior,
+    [NewTerminal, CloseTerminal, OpenSettings, ToggleSidebar, IncreaseFont, DecreaseFont, NextTab, PrevTab, Quit]
+);
+
+pub struct Session {
+    pub id: u64,
+    pub term: Entity<Terminal>,
+    /// `None` for a plain shell.
+    pub provider: Option<Provider>,
+    /// Agent account the terminal was started with ("Claude · work").
+    pub account: Option<SharedString>,
+}
+
+
+/// Terminals of one target and how they are tiled.
+#[derive(Default)]
+pub struct TargetPanes {
+    pub sessions: Vec<Session>,
+    pub tree: Option<PaneNode>,
+    pub focused: Option<u64>,
+    /// A pane shown alone, filling the whole terminal area.
+    pub maximized: Option<u64>,
+}
+
+impl TargetPanes {
+    pub fn session(&self, id: u64) -> Option<&Session> {
+        self.sessions.iter().find(|s| s.id == id)
+    }
+}
+
+/// Top bar segmented control: terminals and agents, or the git client.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum AppMode {
+    Agents,
+    Git,
+    /// Issues and pull / merge requests of the linked forge repository.
+    Dashboard,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MainView {
+    Terminals,
+    Settings,
+}
+
+pub struct Superior {
+    pub state: AppState,
+    pub panes: HashMap<Target, TargetPanes>,
+    pub branches: HashMap<Target, String>,
+    pub view: MainView,
+    pub mode: AppMode,
+    pub git_view: git_view::GitView,
+    pub usage: HashMap<String, UsageReading>,
+    pub usage_loading: bool,
+    pub usage_updated: Option<i64>,
+    pub notice: Option<String>,
+    pub launcher: Option<launcher::Launcher>,
+    pub worktree_dialog: Option<worktree_dialog::WorktreeDialog>,
+    pub branch_picker: Option<branch_picker::BranchPicker>,
+    pub profile_menu: Option<profile_menu::ProfileMenu>,
+    pub git: HashMap<Target, git_bar::GitState>,
+    /// Pane under the cursor while a pane header is dragged, and the drop side.
+    pub drop_hint: Option<(u64, Direction)>,
+    pub settings_section: settings::SettingsSection,
+    pub integration_form: Option<settings_integrations::IntegrationForm>,
+    /// Workspace id → its forge repository, when one integration hosts it.
+    pub forge_projects: HashMap<String, crate::forge::ForgeBinding>,
+    pub dashboard: dashboard::Dashboard,
+    pub add_project: Option<add_project::AddProject>,
+    next_id: u64,
+    focus: FocusHandle,
+    _usage_loop: Task<()>,
+    _activity_loop: Task<()>,
+    /// Last rendered activity per session, to repaint only on change.
+    activity: Vec<(u64, crate::terminal::Activity)>,
+    _appearance: Subscription,
+}
+
+impl Superior {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let usage_loop = cx.spawn(async move |this, cx| loop {
+            let Ok(minutes) = this.update(cx, |this, cx| {
+                this.refresh_usage(cx);
+                this.refresh_branches();
+                this.refresh_active_git(cx);
+                this.resolve_forge_projects(cx);
+                this.state.settings.usage_refresh_minutes
+            }) else {
+                break;
+            };
+            cx.background_executor().timer(Duration::from_secs(minutes.max(1) * 60)).await;
+        });
+        // Output-based activity decays without new events; poll so dots go idle.
+        let activity_loop = cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(250)).await;
+            if this.update(cx, |this, cx| this.check_activity(cx)).is_err() {
+                break;
+            }
+        });
+        let focus = cx.focus_handle();
+        window.focus(&focus);
+        let appearance = cx.observe_window_appearance(window, |this, window, _| this.apply_appearance(window));
+        let mut this = Self {
+            state: AppState::load(),
+            panes: HashMap::new(),
+            branches: HashMap::new(),
+            view: MainView::Terminals,
+            mode: AppMode::Agents,
+            git_view: git_view::GitView::new(cx),
+            usage: HashMap::new(),
+            usage_loading: false,
+            usage_updated: None,
+            notice: None,
+            launcher: None,
+            worktree_dialog: None,
+            branch_picker: None,
+            profile_menu: None,
+            git: HashMap::new(),
+            drop_hint: None,
+            settings_section: settings::SettingsSection::General,
+            integration_form: None,
+            forge_projects: HashMap::new(),
+            dashboard: dashboard::Dashboard::new(cx),
+            add_project: None,
+            next_id: 1,
+            focus,
+            _usage_loop: usage_loop,
+            _activity_loop: activity_loop,
+            activity: Vec::new(),
+            _appearance: appearance,
+        };
+        this.apply_appearance(window);
+        this.refresh_active_git(cx);
+        this.resolve_forge_projects(cx);
+        let ids: Vec<String> = this.state.workspaces.iter().map(|w| w.id.clone()).collect();
+        for id in ids {
+            this.sync_worktrees(&id, cx);
+        }
+        this
+    }
+
+    fn check_activity(&mut self, cx: &mut Context<Self>) {
+        let mut now: Vec<_> = self
+            .panes
+            .values()
+            .flat_map(|p| p.sessions.iter().map(|s| (s.id, s.term.read(cx).activity())))
+            .collect();
+        now.sort_by_key(|(id, _)| *id);
+        if now != self.activity {
+            self.activity = now;
+            cx.notify();
+        }
+    }
+
+    pub fn save(&self) {
+        self.state.save();
+    }
+
+    pub fn next_id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    fn style(&self) -> TerminalStyle {
+        let s = &self.state.settings;
+        TerminalStyle { font_family: s.font_family.clone().into(), font_size: s.font_size, option_as_meta: s.option_as_meta }
+    }
+
+    /// Push changed font/keyboard settings to every open terminal.
+    pub fn apply_settings(&mut self, cx: &mut Context<Self>) {
+        let style = self.style();
+        for panes in self.panes.values() {
+            for s in &panes.sessions {
+                s.term.update(cx, |t, cx| {
+                    t.style = style.clone();
+                    cx.notify();
+                });
+            }
+        }
+        self.save();
+        cx.notify();
+    }
+
+    pub fn change_font_size(&mut self, delta: f32, cx: &mut Context<Self>) {
+        let size = &mut self.state.settings.font_size;
+        *size = (*size + delta).clamp(8.0, 32.0);
+        self.apply_settings(cx);
+    }
+
+    /// Light or dark, from the setting or the system appearance.
+    pub fn apply_appearance(&mut self, window: &mut Window) {
+        let dark = match self.state.settings.appearance {
+            Appearance::Dark => true,
+            Appearance::Light => false,
+            Appearance::System => matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark),
+        };
+        theme::set_dark(dark);
+        window.refresh();
+    }
+
+    pub fn set_appearance(&mut self, appearance: Appearance, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.settings.appearance = appearance;
+        self.save();
+        self.apply_appearance(window);
+        cx.notify();
+    }
+
+    pub fn set_mode(&mut self, mode: AppMode, window: &mut Window, cx: &mut Context<Self>) {
+        self.mode = mode;
+        self.view = MainView::Terminals;
+        if mode == AppMode::Git {
+            self.refresh_active_git(cx);
+            self.reload_git_view(cx);
+            window.focus(&self.focus);
+        } else if mode == AppMode::Dashboard {
+            self.load_dashboard(false, cx);
+            window.focus(&self.focus);
+        } else {
+            self.focus_active(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.state.sidebar_collapsed ^= true;
+        self.save();
+        cx.notify();
+    }
+
+    pub fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.view = if self.view == MainView::Settings { MainView::Terminals } else { MainView::Settings };
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    /// Re-read the branch of every target (cheap: reads `.git/HEAD`).
+    pub fn refresh_branches(&mut self) {
+        self.branches.clear();
+        for ws in &self.state.workspaces {
+            let default = Target { workspace: ws.id.clone(), worktree: None };
+            if let Some(b) = read_branch(&ws.path) {
+                self.branches.insert(default, b);
+            }
+            for wt in &ws.worktrees {
+                let t = Target { workspace: ws.id.clone(), worktree: Some(wt.id.clone()) };
+                if let Some(b) = read_branch(&wt.path) {
+                    self.branches.insert(t, b);
+                }
+            }
+        }
+    }
+
+    pub fn select_target(&mut self, target: &Target, window: &mut Window, cx: &mut Context<Self>) {
+        let changed_workspace = self.state.active_workspace.as_deref() != Some(target.workspace.as_str());
+        self.state.select(target);
+        self.view = MainView::Terminals;
+        self.save();
+        if changed_workspace {
+            self.sync_worktrees(&target.workspace, cx);
+        }
+        self.refresh_git(target, cx);
+        if self.mode == AppMode::Git {
+            self.reload_git_view(cx);
+        }
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    pub fn toggle_collapsed(&mut self, workspace: &str, cx: &mut Context<Self>) {
+        if let Some(ws) = self.state.workspace_mut(workspace) {
+            ws.collapsed ^= true;
+        }
+        self.save();
+        cx.notify();
+    }
+
+    /// Pick up worktrees created outside the app (and forget removed ones).
+    pub fn sync_worktrees(&mut self, workspace: &str, cx: &mut Context<Self>) {
+        let Some(path) = self.state.workspace(workspace).map(|w| w.path.clone()) else { return };
+        let id = workspace.to_string();
+        let list = cx.background_executor().spawn(async move { git::list_worktrees(&path) });
+        cx.spawn(async move |this, cx| {
+            let entries = list.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.state.sync_worktrees(&id, &entries) {
+                    this.save();
+                }
+                this.refresh_branches();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn open_folder_dialog(&mut self, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Open workspace".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let _ = this.update(cx, |this, cx| {
+                match this.state.add_workspace(&path) {
+                    Ok(id) => {
+                        this.notice = None;
+                        this.view = MainView::Terminals;
+                        this.save();
+                        this.sync_worktrees(&id, cx);
+                    }
+                    Err(err) => this.notice = Some(err),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn remove_workspace(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // Dropping the terminal entities shuts their processes down.
+        // Removing from this profile keeps terminals while another profile uses it.
+        let image = self.state.workspace(id).and_then(|w| w.image.clone());
+        if self.state.remove_workspace(id) {
+            self.panes.retain(|t, _| t.workspace != id);
+            if let Some(image) = image {
+                crate::workspace_image::discard(&image);
+            }
+        }
+        self.save();
+        self.refresh_branches();
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    pub fn add_profile_dialog(&mut self, provider: Provider, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(format!("Use as {} folder", provider.label()).into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.notice = this.state.add_profile(provider, &path).err();
+                this.save();
+                this.refresh_usage(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Fetch usage for every profile shown in the footer, off the main thread.
+    pub fn refresh_usage(&mut self, cx: &mut Context<Self>) {
+        if self.usage_loading {
+            return;
+        }
+        let profiles: Vec<_> = self.state.profiles.iter().filter(|p| p.show_usage).cloned().collect();
+        if profiles.is_empty() {
+            return;
+        }
+        self.usage_loading = true;
+        cx.notify();
+        let fetch = cx.background_executor().spawn(async move {
+            profiles.iter().map(|p| (p.id.clone(), usage::fetch(p))).collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let results = fetch.await;
+            let _ = this.update(cx, |this, cx| {
+                this.usage.extend(results);
+                this.usage_loading = false;
+                this.usage_updated = Some(now_ms());
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+impl Render for Superior {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !cx.has_active_drag() {
+            self.drop_hint = None;
+        }
+        div()
+            .id("superior")
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme::bar())
+            .text_color(theme::fg())
+            .text_sm()
+            .track_focus(&self.focus)
+            .key_context("Superior")
+            .on_action(cx.listener(|this, _: &NewTerminal, window, cx| this.open_launcher(window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
+            .on_action(cx.listener(|this, _: &CloseTerminal, window, cx| this.close_focused(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.toggle_settings(window, cx)))
+            .on_action(cx.listener(|this, _: &IncreaseFont, _, cx| this.change_font_size(1.0, cx)))
+            .on_action(cx.listener(|this, _: &DecreaseFont, _, cx| this.change_font_size(-1.0, cx)))
+            .on_action(cx.listener(|this, _: &NextTab, window, cx| this.cycle_pane(1, window, cx)))
+            .on_action(cx.listener(|this, _: &PrevTab, window, cx| this.cycle_pane(-1, window, cx)))
+            .relative()
+            .child(self.render_topbar(cx))
+            .child(if self.view == MainView::Settings {
+                div().flex().flex_1().min_h_0().child(self.render_settings(window, cx))
+            } else if self.mode == AppMode::Git {
+                div().flex().flex_1().min_h_0().child(self.render_git_view(window, cx))
+            } else if self.mode == AppMode::Dashboard {
+                div().flex().flex_1().min_h_0().child(self.render_dashboard(window, cx))
+            } else {
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.render_sidebar(cx))
+                    .child(self.render_main(window, cx))
+            })
+            .when(self.view != MainView::Settings, |el| el.child(self.render_footer(window, cx)))
+            .children(self.render_launcher(cx))
+            .children(self.render_worktree_dialog(cx))
+            .children(self.render_branch_picker(cx))
+            .children(self.render_profile_menu(cx))
+            .children(self.render_add_project(cx))
+    }
+}

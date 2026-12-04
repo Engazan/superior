@@ -1,0 +1,92 @@
+//! Small shared UI pieces.
+
+use crate::theme;
+use gpui::{div, prelude::*, px, AnyView, App, Context, Div, ElementId, Hsla, SharedString, Stateful, Window};
+
+/// A compact clickable label. Attach `.on_click(...)` at the call site.
+pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap_1()
+        .px_2()
+        .py(px(3.0))
+        .rounded_md()
+        .text_sm()
+        .text_color(theme::fg_dim())
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::hover()).text_color(theme::fg()))
+        .child(label.into())
+}
+
+pub fn outlined(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+    button(id, label).border_1().border_color(theme::edge())
+}
+
+/// A filled pill for "on"/"off" switches.
+pub fn toggle(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
+    let (bg, fg, label) = if on {
+        (theme::status_bg(), theme::status(), "On")
+    } else {
+        (theme::hover(), theme::fg_muted(), "Off")
+    };
+    div()
+        .id(id)
+        .px_2()
+        .py(px(2.0))
+        .min_w(px(42.0))
+        .flex()
+        .justify_center()
+        .rounded_md()
+        .text_xs()
+        .bg(bg)
+        .text_color(fg)
+        .cursor_pointer()
+        .child(label)
+}
+
+/// A small colored pill, e.g. a usage percentage.
+pub fn badge(text: String, color: Hsla) -> Div {
+    div()
+        .px_1()
+        .rounded_sm()
+        .bg(Hsla { a: 0.16, ..color })
+        .text_color(color)
+        .child(text)
+}
+
+/// Plain text tooltip.
+pub struct Tooltip(SharedString);
+
+impl Tooltip {
+    pub fn text(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+        let text = text.into();
+        move |_, cx| cx.new(|_| Tooltip(text.clone())).into()
+    }
+}
+
+impl Render for Tooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .bg(theme::panel())
+            .border_1()
+            .border_color(theme::edge())
+            .text_xs()
+            .text_color(theme::fg())
+            .children(self.0.split('\n').map(|line| div().child(line.to_string())))
+    }
+}
+
+pub fn section_title(text: impl Into<SharedString>) -> Div {
+    div()
+        .text_xs()
+        .text_color(theme::fg_muted())
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .child(text.into().to_uppercase())
+}

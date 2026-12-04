@@ -1,0 +1,312 @@
+//! Git helpers: current branch and worktree list / add / remove.
+//! Worktrees live under `<config>/superior-rust/worktrees/<repo>/`, like the
+//! Electron app keeps them out of the user's project tree.
+
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// Current branch from `.git/HEAD`; follows the `gitdir:` file of a worktree.
+pub fn read_branch(path: &Path) -> Option<String> {
+    let mut git = path.join(".git");
+    if git.is_file() {
+        let pointer = std::fs::read_to_string(&git).ok()?;
+        let dir = PathBuf::from(pointer.trim().strip_prefix("gitdir:")?.trim());
+        git = if dir.is_absolute() { dir } else { path.join(dir) };
+    }
+    let head = std::fs::read_to_string(git.join("HEAD")).ok()?;
+    let head = head.trim();
+    Some(match head.strip_prefix("ref: refs/heads/") {
+        Some(branch) => branch.to_string(),
+        None => head.chars().take(8).collect(),
+    })
+}
+
+pub(crate) fn run(repo: &Path, args: &[&str]) -> Result<String, String> {
+    git(repo, args)
+}
+
+fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .output()
+        .map_err(|e| format!("Cannot run git: {e}"))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        Err(if err.is_empty() { "git failed.".into() } else { err })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorktreeEntry {
+    pub path: PathBuf,
+    pub branch: Option<String>,
+}
+
+/// Parse `git worktree list --porcelain`.
+pub fn parse_worktree_list(raw: &str) -> Vec<WorktreeEntry> {
+    let mut out: Vec<WorktreeEntry> = Vec::new();
+    for line in raw.lines() {
+        if let Some(path) = line.strip_prefix("worktree ") {
+            out.push(WorktreeEntry { path: PathBuf::from(path), branch: None });
+        } else if let (Some(branch), Some(cur)) = (line.strip_prefix("branch "), out.last_mut()) {
+            cur.branch = Some(branch.trim_start_matches("refs/heads/").to_string());
+        }
+    }
+    out
+}
+
+/// Linked worktrees of `repo` (the main checkout is excluded).
+pub fn list_worktrees(repo: &Path) -> Vec<WorktreeEntry> {
+    let Ok(raw) = git(repo, &["worktree", "list", "--porcelain"]) else { return Vec::new() };
+    let main = repo.canonicalize().unwrap_or_else(|_| repo.to_path_buf());
+    parse_worktree_list(&raw)
+        .into_iter()
+        .filter(|w| w.path.canonicalize().unwrap_or_else(|_| w.path.clone()) != main)
+        .collect()
+}
+
+/// A git ref name the user can type; rejects what `git check-ref-format` would.
+pub fn valid_branch(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 200
+        && !name.starts_with(['-', '/', '.'])
+        && !name.ends_with(['/', '.'])
+        && !name.ends_with(".lock")
+        && !name.contains("..")
+        && !name.contains("//")
+        && !name.contains("@{")
+        && name.chars().all(|c| !c.is_control() && !" ~^:?*[\\".contains(c))
+}
+
+fn slug(branch: &str) -> String {
+    let s: String = branch
+        .chars()
+        .map(|c| if c == '/' || c == '\\' { '-' } else { c })
+        .filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c))
+        .take(40)
+        .collect();
+    let s = s.trim_matches('-').to_string();
+    if s.is_empty() { "branch".into() } else { s }
+}
+
+fn worktrees_root(repo: &Path) -> PathBuf {
+    let canonical = repo.canonicalize().unwrap_or_else(|_| repo.to_path_buf());
+    let hash = Sha256::digest(canonical.to_string_lossy().as_bytes());
+    let id: String = hash.iter().take(6).map(|b| format!("{b:02x}")).collect();
+    dirs::config_dir()
+        .unwrap_or_else(crate::state::home_dir)
+        .join("superior-rust")
+        .join("worktrees")
+        .join(id)
+}
+
+/// Create a worktree for `branch`: a new branch from HEAD, or an existing
+/// local branch that is not checked out yet. Returns the worktree path.
+pub fn add_worktree(repo: &Path, branch: &str) -> Result<PathBuf, String> {
+    if !valid_branch(branch) {
+        return Err(format!("Invalid branch name: {branch}"));
+    }
+    git(repo, &["rev-parse", "--is-inside-work-tree"]).map_err(|_| "This folder is not a git repository.".to_string())?;
+    let root = worktrees_root(repo);
+    std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    let suffix = uuid::Uuid::new_v4().simple().to_string();
+    let path = root.join(format!("{}-{}", slug(branch), &suffix[..8]));
+    let path_str = path.to_string_lossy().into_owned();
+    let exists = git(repo, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_ok();
+    if exists {
+        git(repo, &["worktree", "add", &path_str, branch])?;
+    } else {
+        git(repo, &["worktree", "add", "-b", branch, &path_str])?;
+    }
+    Ok(path.canonicalize().unwrap_or(path))
+}
+
+/// Remove a worktree. Git refuses when it has uncommitted changes.
+pub fn remove_worktree(repo: &Path, path: &Path) -> Result<(), String> {
+    git(repo, &["worktree", "remove", &path.to_string_lossy()])?;
+    let _ = git(repo, &["worktree", "prune"]);
+    Ok(())
+}
+
+/// Branch and sync state of a checkout, for the top bar.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SyncStatus {
+    pub branch: Option<String>,
+    pub has_remote: bool,
+    pub has_upstream: bool,
+    pub ahead: u32,
+    pub behind: u32,
+}
+
+/// What the sync button offers next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyncAction {
+    Fetch,
+    Pull,
+    Push,
+}
+
+impl SyncStatus {
+    pub fn action(&self) -> Option<SyncAction> {
+        if !self.has_remote || self.branch.is_none() {
+            return None;
+        }
+        Some(if self.behind > 0 {
+            SyncAction::Pull
+        } else if self.ahead > 0 || !self.has_upstream {
+            SyncAction::Push
+        } else {
+            SyncAction::Fetch
+        })
+    }
+}
+
+/// `None` when `path` is not inside a git repository.
+pub fn sync_status(path: &Path) -> Option<SyncStatus> {
+    git(path, &["rev-parse", "--is-inside-work-tree"]).ok()?;
+    let branch = git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok().map(|b| b.trim().to_string());
+    let has_remote = git(path, &["remote"]).is_ok_and(|r| !r.trim().is_empty());
+    let counts = git(path, &["rev-list", "--left-right", "--count", "HEAD...@{upstream}"]).ok();
+    let (ahead, behind) = counts
+        .as_deref()
+        .and_then(|c| {
+            let mut it = c.split_whitespace().map(|n| n.parse::<u32>().unwrap_or(0));
+            Some((it.next()?, it.next()?))
+        })
+        .unwrap_or((0, 0));
+    Some(SyncStatus { branch, has_remote, has_upstream: counts.is_some(), ahead, behind })
+}
+
+pub fn init(path: &Path) -> Result<(), String> {
+    git(path, &["init"]).map(|_| ())
+}
+
+pub fn fetch(path: &Path) -> Result<(), String> {
+    git(path, &["fetch", "--prune"]).map(|_| ())
+}
+
+pub fn pull(path: &Path) -> Result<(), String> {
+    git(path, &["pull", "--ff-only"]).map(|_| ())
+}
+
+/// Push; a branch without upstream is published to the first remote.
+pub fn push(path: &Path, status: &SyncStatus) -> Result<(), String> {
+    if status.has_upstream {
+        return git(path, &["push"]).map(|_| ());
+    }
+    let remote = git(path, &["remote"])?.lines().next().unwrap_or("origin").trim().to_string();
+    let branch = status.branch.clone().ok_or("Detached HEAD cannot be pushed.")?;
+    git(path, &["push", "-u", &remote, &branch]).map(|_| ())
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BranchInfo {
+    pub name: String,
+    pub current: bool,
+    pub remote: bool,
+}
+
+/// Local branches, then remote branches that have no local counterpart.
+pub fn list_branches(path: &Path) -> Result<Vec<BranchInfo>, String> {
+    let local = git(path, &["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)\t%(HEAD)", "refs/heads"])?;
+    let mut out: Vec<BranchInfo> = local
+        .lines()
+        .filter_map(|l| {
+            let (name, head) = l.split_once('\t')?;
+            Some(BranchInfo { name: name.to_string(), current: head == "*", remote: false })
+        })
+        .collect();
+    let remote = git(path, &["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/remotes"])?;
+    for name in remote.lines().filter(|n| !n.ends_with("/HEAD") && n.contains('/')) {
+        let short = name.split_once('/').map_or(name, |(_, b)| b);
+        if !out.iter().any(|b| b.name == short) {
+            out.push(BranchInfo { name: name.to_string(), current: false, remote: true });
+        }
+    }
+    Ok(out)
+}
+
+/// Switch to a local branch, or create a tracking branch for `remote/name`.
+pub fn switch(path: &Path, branch: &BranchInfo) -> Result<(), String> {
+    if branch.remote {
+        let short = branch.name.split_once('/').map_or(branch.name.as_str(), |(_, b)| b);
+        git(path, &["switch", "-c", short, "--track", &branch.name]).map(|_| ())
+    } else {
+        git(path, &["switch", &branch.name]).map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_porcelain() {
+        let raw = "worktree /repo\nHEAD abc\nbranch refs/heads/main\n\nworktree /wt/x\nHEAD def\nbranch refs/heads/feat/x\n\nworktree /wt/d\nHEAD 123\ndetached\n";
+        let list = parse_worktree_list(raw);
+        assert_eq!(list.len(), 3);
+        assert_eq!(list[1].branch.as_deref(), Some("feat/x"));
+        assert_eq!(list[2].branch, None);
+    }
+
+    #[test]
+    fn branch_names() {
+        assert!(valid_branch("feat/new-thing"));
+        assert!(!valid_branch("-x"));
+        assert!(!valid_branch("a..b"));
+        assert!(!valid_branch("has space"));
+        assert!(!valid_branch("x.lock"));
+        assert_eq!(slug("feat/x y"), "feat-xy");
+    }
+
+    #[test]
+    fn reads_branch_and_worktree_pointer() {
+        let root = std::env::temp_dir().join(format!("superior-branch-{}", std::process::id()));
+        let git = root.join("repo/.git");
+        std::fs::create_dir_all(&git).unwrap();
+        std::fs::write(git.join("HEAD"), "ref: refs/heads/feat/x\n").unwrap();
+        assert_eq!(read_branch(&root.join("repo")).as_deref(), Some("feat/x"));
+        let wt = root.join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", git.display())).unwrap();
+        assert_eq!(read_branch(&wt).as_deref(), Some("feat/x"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn sync_actions() {
+        let base = SyncStatus { branch: Some("main".into()), has_remote: true, has_upstream: true, ahead: 0, behind: 0 };
+        assert_eq!(base.action(), Some(SyncAction::Fetch));
+        assert_eq!(SyncStatus { behind: 2, ahead: 1, ..base.clone() }.action(), Some(SyncAction::Pull));
+        assert_eq!(SyncStatus { ahead: 1, ..base.clone() }.action(), Some(SyncAction::Push));
+        assert_eq!(SyncStatus { has_upstream: false, ..base.clone() }.action(), Some(SyncAction::Push));
+        assert_eq!(SyncStatus { has_remote: false, ..base }.action(), None);
+    }
+
+    #[test]
+    fn worktree_add_and_remove() {
+        let root = std::env::temp_dir().join(format!("superior-wt-{}", std::process::id()));
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let run = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap().status.success());
+        run(&["init", "-q", "-b", "main"]);
+        run(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
+        let status = sync_status(&repo).unwrap();
+        assert_eq!(status.branch.as_deref(), Some("main"));
+        assert!(!status.has_remote);
+        let branches = list_branches(&repo).unwrap();
+        assert_eq!(branches, vec![BranchInfo { name: "main".into(), current: true, remote: false }]);
+        let wt = add_worktree(&repo, "feat/test").unwrap();
+        assert_eq!(read_branch(&wt).as_deref(), Some("feat/test"));
+        assert_eq!(list_worktrees(&repo).len(), 1);
+        remove_worktree(&repo, &wt).unwrap();
+        assert!(list_worktrees(&repo).is_empty());
+        let _ = std::fs::remove_dir_all(wt.parent().unwrap());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

@@ -1,0 +1,264 @@
+//! Tiled terminal panes: each pane has a header (drag to move, × to close);
+//! dividers between panes drag to resize.
+
+use super::Superior;
+use crate::icons::{provider_icon, terminal_icon};
+use crate::panes::{Axis, Direction, PaneNode};
+use crate::state::Target;
+use crate::theme;
+use gpui::{
+    div, prelude::*, px, relative, AnyElement, Context, CursorStyle, DragMoveEvent, MouseButton, Pixels,
+    Point, SharedString, Bounds, Window,
+};
+
+/// Drag payload for moving a pane.
+#[derive(Clone)]
+pub struct DraggedPane {
+    pub id: u64,
+    pub title: SharedString,
+}
+
+/// Drag payload for a split divider.
+#[derive(Clone)]
+pub struct DraggedDivider {
+    pub split: u64,
+    pub axis: Axis,
+}
+
+struct DragPreview(SharedString);
+
+impl Render for DragPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_3()
+            .py_1()
+            .rounded_md()
+            .bg(theme::panel())
+            .border_1()
+            .border_color(theme::accent())
+            .text_xs()
+            .text_color(theme::fg())
+            .child(self.0.clone())
+    }
+}
+
+struct NoPreview;
+
+impl Render for NoPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// The edge of `bounds` nearest to `position`.
+pub fn drop_side(bounds: Bounds<Pixels>, position: Point<Pixels>) -> Option<Direction> {
+    if !bounds.contains(&position) {
+        return None;
+    }
+    let x = f32::from(position.x - bounds.origin.x) / f32::from(bounds.size.width).max(1.0);
+    let y = f32::from(position.y - bounds.origin.y) / f32::from(bounds.size.height).max(1.0);
+    let sides = [(x, Direction::Left), (1.0 - x, Direction::Right), (y, Direction::Top), (1.0 - y, Direction::Bottom)];
+    sides.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, d)| d)
+}
+
+impl Superior {
+    pub(super) fn render_panes(&mut self, target: &Target, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let panes = self.panes.get(target)?;
+        let tree = match panes.maximized.filter(|id| panes.session(*id).is_some()) {
+            Some(id) => PaneNode::Leaf(id),
+            None => panes.tree.clone()?,
+        };
+        Some(div().size_full().p_1().child(self.render_node(target, &tree, cx)).into_any_element())
+    }
+
+    fn render_node(&mut self, target: &Target, node: &PaneNode, cx: &mut Context<Self>) -> AnyElement {
+        match node {
+            PaneNode::Leaf(id) => self.render_pane(target, *id, cx),
+            PaneNode::Split { id, axis, ratio, first, second } => {
+                let (split, axis, ratio) = (*id, *axis, *ratio);
+                let row = axis == Axis::Horizontal;
+                let first = self.render_node(target, first, cx);
+                let second = self.render_node(target, second, cx);
+                let first_box = div().flex_none().overflow_hidden().child(first);
+                let first_box = if row { first_box.h_full().w(relative(ratio)) } else { first_box.w_full().h(relative(ratio)) };
+                let divider = div()
+                    .id(("divider", split))
+                    .flex_none()
+                    .when(row, |d| d.w(px(5.0)).h_full().cursor(CursorStyle::ResizeColumn))
+                    .when(!row, |d| d.h(px(5.0)).w_full().cursor(CursorStyle::ResizeRow))
+                    .hover(|s| s.bg(theme::accent_bg()))
+                    .on_drag(DraggedDivider { split, axis }, |_, _, _, cx| cx.new(|_| NoPreview));
+                div()
+                    .id(("split", split))
+                    .flex()
+                    .when(row, |d| d.flex_row())
+                    .when(!row, |d| d.flex_col())
+                    .size_full()
+                    .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<DraggedDivider>, _, cx| {
+                        let drag = event.drag(cx);
+                        if drag.split != split {
+                            return;
+                        }
+                        let b = event.bounds;
+                        let pos = event.event.position;
+                        let ratio = match drag.axis {
+                            Axis::Horizontal => f32::from(pos.x - b.origin.x) / f32::from(b.size.width).max(1.0),
+                            Axis::Vertical => f32::from(pos.y - b.origin.y) / f32::from(b.size.height).max(1.0),
+                        };
+                        this.set_ratio(split, ratio, cx);
+                    }))
+                    .child(first_box)
+                    .child(divider)
+                    .child(div().flex_1().min_w_0().min_h_0().overflow_hidden().child(second))
+                    .into_any_element()
+            }
+        }
+    }
+
+    fn render_pane(&mut self, target: &Target, id: u64, cx: &mut Context<Self>) -> AnyElement {
+        let Some(panes) = self.panes.get(target) else { return div().into_any_element() };
+        let Some(session) = panes.session(id) else { return div().into_any_element() };
+        let several = panes.sessions.len() > 1;
+        let focused = panes.focused == Some(id) && several && panes.maximized.is_none();
+        let maximized = panes.maximized == Some(id);
+        let term = session.term.clone();
+        let t = term.read(cx);
+        let (title, detail) = session.titles(&t.title);
+        let exited = t.exited.is_some();
+        let icon = match session.provider {
+            Some(p) => provider_icon(p, 13.0),
+            None => terminal_icon(13.0),
+        };
+        let hint = self.drop_hint.filter(|(pane, _)| *pane == id).map(|(_, side)| side);
+        let close_target = target.clone();
+        let max_target = target.clone();
+
+        let header = div()
+            .id(("pane-header", id))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .h(px(28.0))
+            .pl_2()
+            .pr_1()
+            .bg(theme::bar())
+            .border_b_1()
+            .border_color(theme::edge())
+            .text_xs()
+            .cursor(CursorStyle::OpenHand)
+            .on_drag(DraggedPane { id, title: title.clone() }, |d, _, _, cx| {
+                let title = d.title.clone();
+                cx.new(|_| DragPreview(title))
+            })
+            .child(icon)
+            .child(
+                div()
+                    .flex()
+                    .gap_1p5()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_color(if exited { theme::fg_muted() } else { theme::fg_dim() })
+                    .child(div().flex_none().font_weight(gpui::FontWeight::MEDIUM).child(title))
+                    .children(detail.map(|d| div().min_w_0().truncate().text_color(theme::fg_muted()).child(format!("·  {d}")))),
+            )
+            .when(several, |el| {
+                el.child(
+                    div()
+                        .id(("pane-maximize", id))
+                        .p_1()
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme::hover()))
+                        .tooltip(super::widgets::Tooltip::text(if maximized { "Restore layout" } else { "Maximize" }))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.toggle_maximize(&max_target, id, window, cx);
+                        }))
+                        .child(crate::icons::icon(if maximized { "restore" } else { "maximize" }, 12.0, theme::fg_muted())),
+                )
+            })
+            .child(
+                div()
+                    .id(("pane-close", id))
+                    .px_1p5()
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .text_color(theme::fg_muted())
+                    .hover(|s| s.text_color(theme::fg()).bg(theme::hover()))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.close_pane(&close_target, id, window, cx);
+                    }))
+                    .child("×"),
+            );
+
+        let overlay = hint.map(|side| {
+            let zone = div().absolute().bg(gpui::Hsla { a: 0.18, ..theme::accent() }).border_2().border_color(theme::accent());
+            match side {
+                Direction::Left => zone.top_0().left_0().h_full().w(relative(0.5)),
+                Direction::Right => zone.top_0().right_0().h_full().w(relative(0.5)),
+                Direction::Top => zone.top_0().left_0().w_full().h(relative(0.5)),
+                Direction::Bottom => zone.bottom_0().left_0().w_full().h(relative(0.5)),
+            }
+        });
+
+        div()
+            .id(("pane", id))
+            .relative()
+            .flex()
+            .flex_col()
+            .size_full()
+            .rounded_md()
+            .overflow_hidden()
+            .border_1()
+            .border_color(if focused { theme::accent_bg() } else { theme::edge() })
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| this.mark_focused(id, cx)))
+            .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<DraggedPane>, _, cx| {
+                let source = event.drag(cx).id;
+                let side = drop_side(event.bounds, event.event.position).filter(|_| source != id);
+                match side {
+                    Some(side) if this.drop_hint != Some((id, side)) => {
+                        this.drop_hint = Some((id, side));
+                        cx.notify();
+                    }
+                    None if this.drop_hint.is_some_and(|(pane, _)| pane == id) => {
+                        this.drop_hint = None;
+                        cx.notify();
+                    }
+                    _ => {}
+                }
+            }))
+            .on_drop(cx.listener(move |this, dragged: &DraggedPane, _, cx| {
+                if let Some((pane, side)) = this.drop_hint.take() {
+                    if pane == id {
+                        this.move_pane(dragged.id, id, side, cx);
+                    }
+                }
+                cx.notify();
+            }))
+            .child(header)
+            .child(div().flex_1().min_h_0().child(term))
+            .children(overlay)
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{point, px, size};
+
+    #[test]
+    fn nearest_edge_wins() {
+        let b = Bounds::new(point(px(0.0), px(0.0)), size(px(100.0), px(100.0)));
+        assert_eq!(drop_side(b, point(px(5.0), px(50.0))), Some(Direction::Left));
+        assert_eq!(drop_side(b, point(px(95.0), px(50.0))), Some(Direction::Right));
+        assert_eq!(drop_side(b, point(px(50.0), px(3.0))), Some(Direction::Top));
+        assert_eq!(drop_side(b, point(px(50.0), px(99.0))), Some(Direction::Bottom));
+        assert_eq!(drop_side(b, point(px(150.0), px(50.0))), None);
+    }
+}

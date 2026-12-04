@@ -1,0 +1,93 @@
+//! Embedded SVG icons (from the Electron app's `src/shared/icons.ts`).
+//! GPUI renders SVGs as a mask, tinted with the element's text color.
+
+use crate::agents::Provider;
+use gpui::{prelude::*, px, svg, AssetSource, Hsla, SharedString, Svg};
+use std::borrow::Cow;
+
+const FILES: &[(&str, &[u8])] = &[
+    ("icons/claude.svg", include_bytes!("../assets/icons/claude.svg")),
+    ("icons/codex.svg", include_bytes!("../assets/icons/codex.svg")),
+    ("icons/terminal.svg", include_bytes!("../assets/icons/terminal.svg")),
+    ("icons/branch.svg", include_bytes!("../assets/icons/branch.svg")),
+    ("icons/fetch.svg", include_bytes!("../assets/icons/fetch.svg")),
+    ("icons/pull.svg", include_bytes!("../assets/icons/pull.svg")),
+    ("icons/push.svg", include_bytes!("../assets/icons/push.svg")),
+    ("icons/check.svg", include_bytes!("../assets/icons/check.svg")),
+    ("icons/maximize.svg", include_bytes!("../assets/icons/maximize.svg")),
+    ("icons/restore.svg", include_bytes!("../assets/icons/restore.svg")),
+    ("icons/github.svg", include_bytes!("../assets/icons/github.svg")),
+    ("icons/gitlab.svg", include_bytes!("../assets/icons/gitlab.svg")),
+    ("icons/gitea.svg", include_bytes!("../assets/icons/gitea.svg")),
+    ("icons/issue.svg", include_bytes!("../assets/icons/issue.svg")),
+    ("icons/issue-closed.svg", include_bytes!("../assets/icons/issue-closed.svg")),
+    ("icons/merge-open.svg", include_bytes!("../assets/icons/merge-open.svg")),
+    ("icons/merge-merged.svg", include_bytes!("../assets/icons/merge-merged.svg")),
+    ("icons/merge-closed.svg", include_bytes!("../assets/icons/merge-closed.svg")),
+    ("icons/external.svg", include_bytes!("../assets/icons/external.svg")),
+    ("logos/github.svg", include_bytes!("../assets/logos/github.svg")),
+    ("logos/gitlab.svg", include_bytes!("../assets/logos/gitlab.svg")),
+    ("logos/gitea.svg", include_bytes!("../assets/logos/gitea.svg")),
+];
+
+pub struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        Ok(FILES.iter().find(|(name, _)| *name == path).map(|(_, bytes)| Cow::Borrowed(*bytes)))
+    }
+
+    fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
+        Ok(FILES.iter().filter(|(name, _)| name.starts_with(path)).map(|(name, _)| (*name).into()).collect())
+    }
+}
+
+/// Brand color of each provider's logo.
+pub fn provider_color(provider: Provider) -> Hsla {
+    match provider {
+        Provider::Claude => crate::theme::c(0xd97757),
+        Provider::Codex => crate::theme::fg(),
+    }
+}
+
+pub fn provider_icon(provider: Provider, size: f32) -> Svg {
+    let path = match provider {
+        Provider::Claude => "icons/claude.svg",
+        Provider::Codex => "icons/codex.svg",
+    };
+    svg().path(path).flex_none().size(px(size)).text_color(provider_color(provider))
+}
+
+/// A UI icon by file stem (`branch`, `fetch`, `pull`, `push`, `check`).
+pub fn icon(name: &'static str, size: f32, color: Hsla) -> Svg {
+    let path: SharedString = format!("icons/{name}.svg").into();
+    svg().path(path).flex_none().size(px(size)).text_color(color)
+}
+
+/// A forge's full color logo.
+pub fn forge_logo(forge: crate::forge::Forge, size: f32) -> gpui::Img {
+    gpui::img(gpui::ImageSource::Resource(gpui::Resource::Embedded(forge.logo().into())))
+        .flex_none()
+        .size(px(size))
+}
+
+/// A forge's one color mark, tinted.
+pub fn forge_mark(forge: crate::forge::Forge, size: f32, color: Hsla) -> Svg {
+    icon(forge.mark(), size, color)
+}
+
+pub fn terminal_icon(size: f32) -> Svg {
+    svg().path("icons/terminal.svg").flex_none().size(px(size)).text_color(crate::theme::fg_dim())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_icon_is_embedded() {
+        for (name, _) in FILES {
+            assert!(Assets.load(name).unwrap().is_some_and(|b| b.starts_with(b"<svg")));
+        }
+    }
+}

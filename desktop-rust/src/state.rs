@@ -1,0 +1,442 @@
+//! Persisted app state: workspaces, agent profiles (custom config folders) and settings.
+//!
+//! Stored as JSON in the user config dir, separate from the Electron app's store,
+//! so both apps can run side by side during the migration.
+
+use crate::agents::Provider;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// A project folder. Its "default" target is the folder itself; each
+/// worktree is a separate checkout with its own terminals.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Workspace {
+    pub id: String,
+    pub name: String,
+    pub path: PathBuf,
+    #[serde(default)]
+    pub worktrees: Vec<Worktree>,
+    /// Sidebar shows only the project row.
+    #[serde(default)]
+    pub collapsed: bool,
+    /// Copy of the chosen image in the app's config folder.
+    #[serde(default)]
+    pub image: Option<PathBuf>,
+    /// Forge repository chosen at clone time; otherwise matched from `origin`.
+    #[serde(default)]
+    pub forge: Option<crate::forge::ForgeBinding>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Worktree {
+    pub id: String,
+    pub branch: String,
+    pub path: PathBuf,
+}
+
+/// Where terminals run: a project's default folder or one of its worktrees.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Target {
+    pub workspace: String,
+    pub worktree: Option<String>,
+}
+
+/// An agent CLI bound to one configuration folder (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AgentProfile {
+    pub id: String,
+    pub provider: Provider,
+    pub name: String,
+    pub dir: PathBuf,
+    /// Built-in profiles use the CLI's default folder and never set the env var.
+    #[serde(default)]
+    pub builtin: bool,
+    #[serde(default = "yes")]
+    pub show_usage: bool,
+}
+
+impl AgentProfile {
+    pub fn label(&self) -> String {
+        if self.builtin {
+            self.provider.label().to_string()
+        } else {
+            format!("{} · {}", self.provider.label(), self.name)
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Appearance {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl Appearance {
+    pub const ALL: [Appearance; 3] = [Appearance::System, Appearance::Light, Appearance::Dark];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Appearance::System => "System",
+            Appearance::Light => "Light",
+            Appearance::Dark => "Dark",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub appearance: Appearance,
+    pub font_family: String,
+    pub font_size: f32,
+    /// Shell program; `None` uses `$SHELL` (or PowerShell on Windows).
+    pub shell: Option<String>,
+    /// Pass the provider's "skip permissions" flag, like the Electron presets do.
+    pub skip_permissions: bool,
+    /// Treat the macOS Option key as Meta (sends ESC + key).
+    pub option_as_meta: bool,
+    pub usage_refresh_minutes: u64,
+    /// Git view diff: ignore whitespace-only changes.
+    pub diff_hide_whitespace: bool,
+    /// Git view diff: side by side instead of unified.
+    pub diff_split: bool,
+    /// Git view: width of the Changes / History panel.
+    pub git_list_width: f32,
+    /// Git view: width of the commit files list in History.
+    pub git_files_width: f32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            appearance: Appearance::System,
+            font_family: default_font().to_string(),
+            font_size: 13.0,
+            shell: None,
+            skip_permissions: true,
+            option_as_meta: false,
+            usage_refresh_minutes: 5,
+            diff_hide_whitespace: true,
+            diff_split: true,
+            git_list_width: 340.0,
+            git_files_width: 300.0,
+        }
+    }
+}
+
+pub const FONT_CHOICES: &[&str] = &["Menlo", "SF Mono", "JetBrains Mono", "Fira Code", "Consolas", "DejaVu Sans Mono"];
+pub const REFRESH_CHOICES: &[u64] = &[1, 5, 15, 30];
+
+fn default_font() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Menlo"
+    } else if cfg!(target_os = "windows") {
+        "Consolas"
+    } else {
+        "DejaVu Sans Mono"
+    }
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppState {
+    pub workspaces: Vec<Workspace>,
+    pub active_workspace: Option<String>,
+    /// Selected worktree of the active workspace; `None` is the default folder.
+    pub active_worktree: Option<String>,
+    /// Sidebar shows only a narrow rail with workspace initials.
+    pub sidebar_collapsed: bool,
+    pub profiles: Vec<AgentProfile>,
+    pub settings: Settings,
+    /// Named groups of workspaces; a workspace may be in several.
+    pub workspace_profiles: Vec<crate::profiles::WorkspaceProfile>,
+    pub active_profile: Option<String>,
+    /// GitHub / GitLab / Gitea connections; tokens are in the keychain.
+    pub integrations: Vec<crate::forge::Integration>,
+}
+
+pub fn home_dir() -> PathBuf {
+    dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// The app's own folder in the user config dir.
+pub fn app_dir() -> PathBuf {
+    dirs::config_dir().unwrap_or_else(home_dir).join("superior-rust")
+}
+
+fn store_path() -> PathBuf {
+    app_dir().join("state.json")
+}
+
+pub(crate) fn new_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+impl AppState {
+    pub fn load() -> Self {
+        let mut state: AppState = fs::read_to_string(store_path())
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        state.normalize();
+        if state.profiles.iter().all(|p| p.builtin) {
+            state.discover_profiles();
+        }
+        state
+    }
+
+    /// Write atomically (temp file + rename) so a crash never leaves a torn file.
+    pub fn save(&self) {
+        let path = store_path();
+        let result = (|| -> std::io::Result<()> {
+            if let Some(dir) = path.parent() {
+                fs::create_dir_all(dir)?;
+            }
+            let tmp = path.with_extension("json.tmp");
+            fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+            fs::rename(tmp, &path)
+        })();
+        if let Err(err) = result {
+            eprintln!("superior: cannot save state: {err}");
+        }
+    }
+
+    pub(crate) fn normalize(&mut self) {
+        for provider in Provider::ALL {
+            if !self.profiles.iter().any(|p| p.builtin && p.provider == provider) {
+                self.profiles.insert(
+                    0,
+                    AgentProfile {
+                        id: format!("{}:default", provider.key()),
+                        provider,
+                        name: provider.label().into(),
+                        dir: provider.default_dir(),
+                        builtin: true,
+                        show_usage: true,
+                    },
+                );
+            }
+        }
+        self.profiles.sort_by_key(|p| (p.provider, !p.builtin));
+        self.settings.font_size = self.settings.font_size.clamp(8.0, 32.0);
+        self.normalize_profiles();
+        let visible = self.visible_ids();
+        let active_ok = self.active_workspace.as_ref().is_some_and(|id| visible.contains(id));
+        if !active_ok {
+            self.active_workspace = visible.first().cloned();
+            self.active_worktree = None;
+        }
+        let worktree_ok = match (self.active(), &self.active_worktree) {
+            (Some(ws), Some(wt)) => ws.worktrees.iter().any(|w| &w.id == wt),
+            _ => true,
+        };
+        if !worktree_ok || self.active().is_none() {
+            self.active_worktree = None;
+        }
+    }
+
+    pub fn active_target(&self) -> Option<Target> {
+        let ws = self.active()?;
+        Some(Target { workspace: ws.id.clone(), worktree: self.active_worktree.clone() })
+    }
+
+    pub fn select(&mut self, target: &Target) {
+        self.active_workspace = Some(target.workspace.clone());
+        self.active_worktree = target.worktree.clone();
+        self.normalize();
+    }
+
+    /// Folder the target's terminals run in.
+    pub fn target_path(&self, target: &Target) -> Option<PathBuf> {
+        let ws = self.workspace(&target.workspace)?;
+        match &target.worktree {
+            None => Some(ws.path.clone()),
+            Some(id) => ws.worktrees.iter().find(|w| &w.id == id).map(|w| w.path.clone()),
+        }
+    }
+
+    pub fn workspace_mut(&mut self, id: &str) -> Option<&mut Workspace> {
+        self.workspaces.iter_mut().find(|w| w.id == id)
+    }
+
+    /// Match stored worktrees with `git worktree list`: keep ids of known
+    /// paths, add new ones, drop the ones git no longer knows.
+    pub fn sync_worktrees(&mut self, workspace: &str, entries: &[crate::git::WorktreeEntry]) -> bool {
+        let Some(ws) = self.workspace_mut(workspace) else { return false };
+        let before: Vec<PathBuf> = ws.worktrees.iter().map(|w| w.path.clone()).collect();
+        let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        let mut next = Vec::new();
+        for entry in entries {
+            let path = canon(&entry.path);
+            let branch = entry.branch.clone().unwrap_or_else(|| "detached".into());
+            match ws.worktrees.iter().find(|w| canon(&w.path) == path) {
+                Some(known) => next.push(Worktree { branch, ..known.clone() }),
+                None => next.push(Worktree { id: new_id(), branch, path }),
+            }
+        }
+        ws.worktrees = next;
+        let changed = before != ws.worktrees.iter().map(|w| w.path.clone()).collect::<Vec<_>>();
+        self.normalize();
+        changed
+    }
+
+    pub fn add_worktree(&mut self, workspace: &str, branch: String, path: PathBuf) -> Option<Target> {
+        let ws = self.workspace_mut(workspace)?;
+        let id = new_id();
+        ws.worktrees.push(Worktree { id: id.clone(), branch, path });
+        ws.collapsed = false;
+        let target = Target { workspace: workspace.to_string(), worktree: Some(id) };
+        self.select(&target);
+        Some(target)
+    }
+
+    pub fn remove_worktree(&mut self, workspace: &str, worktree: &str) {
+        if let Some(ws) = self.workspace_mut(workspace) {
+            ws.worktrees.retain(|w| w.id != worktree);
+        }
+        self.normalize();
+    }
+
+    pub fn workspace(&self, id: &str) -> Option<&Workspace> {
+        self.workspaces.iter().find(|w| w.id == id)
+    }
+
+    pub fn active(&self) -> Option<&Workspace> {
+        self.active_workspace.as_deref().and_then(|id| self.workspace(id))
+    }
+
+
+    /// Add a folder as a workspace, or select it when it is already open.
+    pub fn add_workspace(&mut self, path: &Path) -> Result<String, String> {
+        if !path.is_dir() {
+            return Err(format!("Not a folder: {}", path.display()));
+        }
+        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        if let Some(existing) = self.workspaces.iter().find(|w| w.path == path) {
+            let id = existing.id.clone();
+            self.attach_to_profile(&id);
+            self.active_workspace = Some(id.clone());
+            self.active_worktree = None;
+            return Ok(id);
+        }
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        let id = new_id();
+        self.workspaces.push(Workspace { id: id.clone(), name, path, worktrees: Vec::new(), collapsed: false, image: None, forge: None });
+        self.attach_to_profile(&id);
+        self.active_workspace = Some(id.clone());
+        self.active_worktree = None;
+        Ok(id)
+    }
+
+    /// Remove a workspace from the active profile. Returns `true` when no
+    /// profile uses it any more and it is forgotten entirely.
+    pub fn remove_workspace(&mut self, id: &str) -> bool {
+        self.detach_from_profile(id);
+        let orphan = !self.workspace_profiles.iter().any(|p| p.workspaces.iter().any(|w| w == id));
+        if orphan {
+            self.workspaces.retain(|w| w.id != id);
+        }
+        self.normalize();
+        orphan
+    }
+
+    pub fn add_profile(&mut self, provider: Provider, dir: &Path) -> Result<(), String> {
+        if !dir.is_dir() {
+            return Err(format!("Not a folder: {}", dir.display()));
+        }
+        let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+        let default_dir = provider.default_dir();
+        if dir == default_dir || dir == default_dir.canonicalize().unwrap_or_default() {
+            return Err(format!("{} already uses the default folder.", provider.label()));
+        }
+        if self.profiles.iter().any(|p| p.provider == provider && p.dir == dir) {
+            return Err("This folder is already added.".into());
+        }
+        let name = profile_name(provider, &dir);
+        self.profiles.push(AgentProfile {
+            id: new_id(),
+            provider,
+            name,
+            dir,
+            builtin: false,
+            show_usage: true,
+        });
+        self.normalize();
+        Ok(())
+    }
+
+    pub fn remove_profile(&mut self, id: &str) {
+        self.profiles.retain(|p| p.builtin || p.id != id);
+    }
+
+    /// Find `~/.claude-<name>` and `~/.codex-<name>` folders, the naming the
+    /// Electron app's custom-memory feature uses. Returns how many were added.
+    pub fn discover_profiles(&mut self) -> usize {
+        let Ok(entries) = fs::read_dir(home_dir()) else { return 0 };
+        let mut added = 0;
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(provider) = Provider::ALL.into_iter().find(|p| valid_alias_dir(&name, p.dir_prefix())) else {
+                continue;
+            };
+            if entry.path().is_dir() && self.add_profile(provider, &entry.path()).is_ok() {
+                added += 1;
+            }
+        }
+        added
+    }
+}
+
+fn valid_alias_dir(name: &str, prefix: &str) -> bool {
+    name.strip_prefix(prefix).is_some_and(|rest| {
+        rest.chars().next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && rest.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    })
+}
+
+fn profile_name(provider: Provider, dir: &Path) -> String {
+    let base = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| dir.display().to_string());
+    base.strip_prefix(provider.dir_prefix()).map(str::to_string).unwrap_or(base)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alias_dirs_follow_the_electron_convention() {
+        assert!(valid_alias_dir(".claude-work", ".claude-"));
+        assert!(valid_alias_dir(".codex-2", ".codex-"));
+        assert!(!valid_alias_dir(".claude-", ".claude-"));
+        assert!(!valid_alias_dir(".claude-Work", ".claude-"));
+        assert!(!valid_alias_dir(".claude", ".claude-"));
+    }
+
+    #[test]
+    fn profile_names_drop_the_prefix() {
+        assert_eq!(profile_name(Provider::Claude, Path::new("/h/.claude-work")), "work");
+        assert_eq!(profile_name(Provider::Codex, Path::new("/x/agents")), "agents");
+    }
+
+    #[test]
+    fn normalize_seeds_builtin_profiles() {
+        let mut state = AppState::default();
+        state.normalize();
+        assert_eq!(state.profiles.iter().filter(|p| p.builtin).count(), 2);
+        assert_eq!(state.profiles[0].provider, Provider::Claude);
+    }
+}
