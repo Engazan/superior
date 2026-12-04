@@ -2,6 +2,7 @@
 //! the time of the last good reading.
 
 use crate::icons::provider_icon;
+use super::footer_menu::DraggedAccount;
 use super::Superior;
 use crate::theme;
 use crate::usage::{now_ms, UsageReading, UsageStatus};
@@ -95,7 +96,11 @@ impl Superior {
     }
 
     pub(super) fn render_footer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let shown: Vec<_> = self.state.profiles.iter().filter(|p| p.show_usage && p.provider.has_usage()).cloned().collect();
+        let shown: Vec<_> = super::footer_menu::ordered(&self.state.profiles, &self.state.footer_order)
+            .into_iter()
+            .filter(|p| p.show_usage && p.provider.has_usage())
+            .cloned()
+            .collect();
         // Show names while everything fits; otherwise only logo + 5h / 7d meters.
         let full_width: f32 = shown.iter().map(|p| chip_width(&p.label(), self.usage.get(&p.id), false)).sum();
         let compact = full_width + 160.0 > f32::from(window.viewport_size().width);
@@ -111,8 +116,17 @@ impl Superior {
                 .h(px(20.0))
                 .px_1p5()
                 .rounded_md()
-                .cursor_default()
+                .cursor_grab()
                 .hover(|s| s.bg(theme::hover()))
+                .drag_over::<DraggedAccount>(|s, _, _, _| s.bg(theme::accent_bg()))
+                .on_drag(DraggedAccount { id: profile.id.clone(), label: profile.label().into() }, |d, _, _, cx| {
+                    let label = d.label.clone();
+                    cx.new(|_| super::panes_view::DragPreview(label))
+                })
+                .on_drop(cx.listener({
+                    let onto = profile.id.clone();
+                    move |this, dragged: &DraggedAccount, _, cx| this.move_footer_account(&dragged.id, &onto, cx)
+                }))
                 .child(provider_icon(profile.provider, 12.0))
                 .hoverable_tooltip(super::usage_card::card(cx.entity().downgrade(), profile.id.clone()));
             if !compact {
@@ -195,7 +209,26 @@ impl Superior {
                     .overflow_x_scroll()
                     .children(items),
             )
-            .when(!status.is_empty(), |el| el.child(div().flex_none().pl_2().text_color(theme::fg_muted()).child(status)))
+            .child(
+                div()
+                    .id("usage-menu")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_1()
+                    .ml_1()
+                    .px_1p5()
+                    .h(px(20.0))
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_color(if self.footer_menu { theme::fg() } else { theme::fg_muted() })
+                    .when(self.footer_menu, |el| el.bg(theme::hover()))
+                    .hover(|s| s.bg(theme::hover()).text_color(theme::fg()))
+                    .tooltip(super::widgets::Tooltip::text("Choose the accounts in the footer"))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_footer_menu(cx)))
+                    .child(if status.is_empty() { "Accounts".to_string() } else { status })
+                    .child("▾"),
+            )
             .into_any_element()
     }
 }

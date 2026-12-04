@@ -8,6 +8,7 @@ mod chat_items;
 mod chat_view;
 mod dashboard;
 mod footer;
+mod footer_menu;
 mod git_bar;
 mod git_view;
 mod launcher;
@@ -136,6 +137,8 @@ pub struct Superior {
     pub account_form: Option<settings_agents::AccountForm>,
     /// Welcome tour, shown at first start.
     pub onboarding: Option<onboarding::Onboarding>,
+    /// Footer menu that shows or hides accounts.
+    pub footer_menu: bool,
     pub settings_section: settings::SettingsSection,
     terminal_preset_form: Option<settings_presets::TerminalPresetForm>,
     pub integration_form: Option<settings_integrations::IntegrationForm>,
@@ -248,6 +251,7 @@ impl Superior {
             tab_rename: None,
             tab_menu: None,
             onboarding: None,
+            footer_menu: false,
             account_form: None,
             sidebar_menu: None,
             relay: relay::RelayRuntime::new(),
@@ -556,6 +560,7 @@ impl Render for Superior {
             .children(self.render_terminal_preset_form(window, cx))
             .children(self.render_sidebar_menu(cx))
             .children(self.render_tab_menu(cx))
+            .children(self.render_footer_menu(cx))
             .children(self.render_onboarding(cx))
     }
 }

@@ -241,6 +241,8 @@ pub struct AppState {
     pub integrations: Vec<crate::forge::Integration>,
     /// The welcome tour was finished or skipped.
     pub onboarded: bool,
+    /// Profile ids in the order the footer shows them.
+    pub footer_order: Vec<String>,
 }
 
 pub fn home_dir() -> PathBuf {
