@@ -11,6 +11,8 @@ name = "superior"
 path = "src/main.rs"
 
 [dependencies]
+# GPUI's xattr 0.2.3 needs libc's old Linux ENOATTR alias.
+# Cargo.lock keeps libc at 0.2.189 and mio at 1.2.4 for compatibility.
 gpui = { version = "0.2.2", features = ["runtime_shaders"] }
 alacritty_terminal = "0.26.0"
 serde = { version = "1", features = ["derive"] }
@@ -43,7 +45,7 @@ authors = ["Superior"]
 category = "DeveloperTool"
 outDir = "dist"
 icons = ["build/icons/32x32.png", "build/icons/128x128.png", "build/icons/256x256.png", "build/icons/512x512.png"]
-beforePackagingCommand = "cargo build --release"
+beforePackagingCommand = "cargo build --locked --release"
 binaries = [{ path = "superior", main = true }]
 
 [package.metadata.packager.nsis]

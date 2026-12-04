@@ -10,7 +10,7 @@
         "./assets/*"
       ],
       "@shared/*": [
-        "../desktop/src/shared/*"
+        "./src/shared/*"
       ]
     }
   },

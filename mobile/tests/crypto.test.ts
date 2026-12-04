@@ -3,7 +3,7 @@ import {
   mobileAuth,
   encryptMobile,
   decryptMobile,
-} from '../../desktop/src/main/services/mobileRelayCrypto';
+} from './helpers/host-crypto';
 import {
   auth,
   decrypt,

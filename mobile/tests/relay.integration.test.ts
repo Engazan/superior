@@ -8,7 +8,7 @@ import { createRelay } from '../../server/src/index.mjs';
 import {
   decryptMobile,
   encryptMobile,
-} from '../../desktop/src/main/services/mobileRelayCrypto';
+} from './helpers/host-crypto';
 import { auth, type Pairing } from '../src/relay/crypto';
 import { HostStorage, type KeyStore } from '../src/relay/storage';
 import { RelayClient } from '../src/relay/client';
