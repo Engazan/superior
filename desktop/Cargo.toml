@@ -14,7 +14,7 @@ path = "src/main.rs"
 # GPUI's xattr 0.2.3 needs libc's old Linux ENOATTR alias.
 # Cargo.lock keeps libc at 0.2.189 and mio at 1.2.4 for compatibility.
 gpui = { version = "0.2.2", features = ["runtime_shaders"] }
-gpui-component = "=0.5.1"
+gpui-component = { version = "=0.5.1", features = ["tree-sitter-languages"] }
 gpui-component-assets = "=0.5.1"
 alacritty_terminal = "0.26.0"
 polling = "3"

@@ -4,6 +4,7 @@ mod agents;
 mod attachments;
 mod chat;
 mod file_content;
+mod file_types;
 mod forge;
 mod git;
 mod gitdata;

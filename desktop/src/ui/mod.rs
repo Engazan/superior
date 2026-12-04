@@ -9,6 +9,7 @@ mod chat_view;
 mod dashboard;
 mod file_explorer;
 mod file_editor;
+mod file_editor_view;
 mod footer;
 mod footer_menu;
 mod git_bar;

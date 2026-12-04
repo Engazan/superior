@@ -19,7 +19,8 @@ pub fn c(hex: u32) -> Hsla {
     rgb(hex).into()
 }
 
-fn pick(dark: u32, light: u32) -> Hsla {
+/// One color for the dark theme and one for the light theme.
+pub fn pick(dark: u32, light: u32) -> Hsla {
     c(if is_dark() { dark } else { light })
 }
 

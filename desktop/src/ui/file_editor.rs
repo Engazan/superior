@@ -1,14 +1,12 @@
-use super::{widgets::outlined, AppMode, Superior};
+use super::{AppMode, Superior};
 use crate::{
     file_content::{self, FileContent, Snapshot},
-    icons::icon,
-    theme,
+    file_types::{self, FileType},
 };
 use gpui::{
-    div, img, prelude::*, px, AnyElement, Context, Entity, Image, ImageSource, ObjectFit,
-    PromptLevel, SharedString, Subscription, Task, Window,
+    prelude::*, Context, Entity, Image, PromptLevel, SharedString, Subscription, Task, Window,
 };
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::InputState;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -19,23 +17,24 @@ gpui::actions!(superior, [SaveFile]);
 
 #[derive(Default)]
 pub(super) struct FileEditor {
-    documents: HashMap<PathBuf, Document>,
+    pub(super) documents: HashMap<PathBuf, Document>,
     exit_prompt: bool,
     exit_confirmed: bool,
 }
 
-struct Document {
-    relative: PathBuf,
-    content: Option<Content>,
-    task: Option<Task<()>>,
-    error: Option<String>,
+pub(super) struct Document {
+    pub(super) relative: PathBuf,
+    pub(super) content: Option<Content>,
+    pub(super) task: Option<Task<()>>,
+    pub(super) error: Option<String>,
 }
 
-enum Content {
+pub(super) enum Content {
     Text {
         input: Entity<InputState>,
         saved: SharedString,
         snapshot: Snapshot,
+        file_type: FileType,
         _subscription: Subscription,
     },
     Image(Arc<Image>),
@@ -43,7 +42,7 @@ enum Content {
 }
 
 impl Document {
-    fn dirty(&self, cx: &gpui::App) -> bool {
+    pub(super) fn dirty(&self, cx: &gpui::App) -> bool {
         match &self.content {
             Some(Content::Text { input, saved, .. }) => {
                 input.read(cx).text().bytes().ne(saved.bytes())
@@ -127,7 +126,7 @@ impl Superior {
         false
     }
 
-    fn editor_root(&self) -> Option<PathBuf> {
+    pub(super) fn editor_root(&self) -> Option<PathBuf> {
         self.state
             .active_target()
             .and_then(|target| self.state.target_path(&target))
@@ -168,6 +167,7 @@ impl Superior {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        let file_type = file_types::file_type(&relative);
         let full_root = root.clone();
         let full_path = relative.clone();
         let read = cx
@@ -182,7 +182,7 @@ impl Superior {
                         let saved: SharedString = content.into();
                         let input = cx.new(|cx| {
                             InputState::new(window, cx)
-                                .code_editor("text")
+                                .code_editor(file_type.syntax)
                                 .line_number(true)
                                 .soft_wrap(false)
                                 .default_value(saved.clone())
@@ -195,6 +195,7 @@ impl Superior {
                             input,
                             saved,
                             snapshot,
+                            file_type,
                             _subscription: subscription,
                         })
                     }
@@ -226,7 +227,7 @@ impl Superior {
         cx.notify();
     }
 
-    fn save_editor_file(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_editor_file(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.editor_root() else {
             return;
         };
@@ -290,7 +291,7 @@ impl Superior {
         cx.notify();
     }
 
-    fn reload_editor_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn reload_editor_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self.editor_root() else {
             return;
         };
@@ -330,154 +331,4 @@ impl Superior {
         })
         .detach();
     }
-
-    pub(super) fn render_files_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let sidebar = self.render_file_explorer(cx);
-        if sidebar.is_none() {
-            self.file_explorer = None;
-        }
-        div()
-            .flex()
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .children(sidebar.map(|sidebar| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_none()
-                    .min_h_0()
-                    .w(px(272.0))
-                    .bg(theme::panel())
-                    .border_r_1()
-                    .border_color(theme::edge())
-                    .child(sidebar)
-            }))
-            .child(self.render_file_editor(cx))
-            .into_any_element()
-    }
-
-    fn render_file_editor(&self, cx: &Context<Self>) -> AnyElement {
-        let surface = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .bg(theme::bar());
-        let Some((root, doc)) = self
-            .editor_root()
-            .and_then(|root| self.file_editor.documents.get(&root).map(|doc| (root, doc)))
-        else {
-            let message = if self.state.active().is_some() {
-                "Select a file to open it."
-            } else {
-                "Open a workspace to browse files."
-            };
-            return surface.child(editor_message(message)).into_any_element();
-        };
-        let dirty = doc.dirty(cx);
-        let supported_text = matches!(doc.content, Some(Content::Text { .. }));
-        let busy = doc.task.is_some();
-        let disk_path = root.join(&doc.relative);
-        let header = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_2()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(theme::edge())
-            .child(icon("file", 15.0, theme::fg_dim()))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(doc.relative.display().to_string()),
-            )
-            .when(dirty, |el| {
-                el.child(
-                    div()
-                        .flex_none()
-                        .text_xs()
-                        .text_color(theme::warn())
-                        .child("Unsaved"),
-                )
-            })
-            .when(!busy, |el| {
-                el.child(outlined("reload-editor-file", "Reload").on_click(
-                    cx.listener(|this, _, window, cx| this.reload_editor_file(window, cx)),
-                ))
-            })
-            .child(
-                outlined("open-editor-file-externally", "Open externally").on_click(
-                    move |_, _, cx| {
-                        if let Ok(url) = url::Url::from_file_path(&disk_path) {
-                            cx.open_url(url.as_str());
-                        }
-                    },
-                ),
-            )
-            .when(supported_text && (busy || dirty), |el| {
-                el.child(
-                    outlined("save-editor-file", if busy { "Saving…" } else { "Save" }).when(
-                        !busy,
-                        |button| {
-                            button.on_click(cx.listener(|this, _, _, cx| this.save_editor_file(cx)))
-                        },
-                    ),
-                )
-            });
-        let content = match &doc.content {
-            Some(Content::Text { input, .. }) => div()
-                .size_full()
-                .font_family(self.state.settings.font_family.clone())
-                .text_size(px(self.state.settings.font_size))
-                .child(Input::new(input).appearance(false).h_full().disabled(busy))
-                .into_any_element(),
-            Some(Content::Image(image)) => div()
-                .size_full()
-                .p_4()
-                .child(
-                    img(ImageSource::Image(image.clone()))
-                        .size_full()
-                        .object_fit(ObjectFit::Contain),
-                )
-                .into_any_element(),
-            Some(Content::Unsupported(message)) => editor_message(message),
-            None if busy => editor_message("Loading file…"),
-            None => editor_message("File unavailable"),
-        };
-        surface
-            .id("native-file-editor")
-            .key_context("FileEditor")
-            .on_action(cx.listener(|this, _: &SaveFile, _, cx| this.save_editor_file(cx)))
-            .child(header)
-            .children(doc.error.as_ref().map(|message| {
-                div()
-                    .flex_none()
-                    .px_3()
-                    .py_2()
-                    .text_xs()
-                    .text_color(theme::danger())
-                    .bg(theme::danger_bg())
-                    .child(message.clone())
-            }))
-            .child(div().flex_1().min_h_0().overflow_hidden().child(content))
-            .into_any_element()
-    }
-}
-
-fn editor_message(message: &'static str) -> AnyElement {
-    div()
-        .flex()
-        .flex_1()
-        .size_full()
-        .items_center()
-        .justify_center()
-        .text_color(theme::fg_muted())
-        .child(message)
-        .into_any_element()
 }

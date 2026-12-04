@@ -1,6 +1,6 @@
 use super::{
     text_field::TextField,
-    widgets::{outlined, Tooltip},
+    widgets::{button, outlined, Tooltip},
     Superior,
 };
 use crate::{
@@ -508,9 +508,10 @@ impl Superior {
                         .flex()
                         .flex_none()
                         .items_center()
-                        .gap_2()
-                        .px_3()
-                        .py_2()
+                        .gap_1()
+                        .h(px(38.0))
+                        .pl_3()
+                        .pr_1p5()
                         .border_b_1()
                         .border_color(theme::edge())
                         .drag_over::<FileDrag>(|style, _, _, _| style.bg(theme::accent_bg()))
@@ -524,24 +525,18 @@ impl Superior {
                                 this.open_file_menu(None, event.position, window, cx);
                             }),
                         )
-                        .child(icon("folder", 15.0, theme::accent()))
                         .child(
                             div()
                                 .min_w_0()
                                 .flex_1()
-                                .flex_col()
-                                .flex()
-                                .child(div().truncate().child("Files"))
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .text_xs()
-                                        .text_color(theme::fg_muted())
-                                        .child(root_name),
-                                ),
+                                .truncate()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(theme::fg_dim())
+                                .child(root_name.to_uppercase()),
                         )
                         .child(
-                            outlined("file-explorer-new", "+")
+                            button("file-explorer-new", "+")
                                 .tooltip(Tooltip::text("File and folder actions"))
                                 .on_click(cx.listener(
                                     |this, event: &gpui::ClickEvent, window, cx| {
@@ -550,7 +545,7 @@ impl Superior {
                                 )),
                         )
                         .child(
-                            outlined("file-explorer-refresh", "↻")
+                            button("file-explorer-refresh", "↻")
                                 .tooltip(Tooltip::text("Refresh files"))
                                 .on_click(cx.listener(|this, _, _, cx| this.refresh_files(cx))),
                         ),
@@ -577,8 +572,8 @@ impl Superior {
                         .min_h_0()
                         .overflow_y_scroll()
                         .track_scroll(&tree.scroll)
-                        .px_1()
-                        .py_1()
+                        .px_1p5()
+                        .py_1p5()
                         .children(rows)
                         .when(empty && tree.error.is_none(), |el| {
                             el.child(
@@ -628,35 +623,49 @@ impl Superior {
             root: tree.root.clone(),
             path: path.clone(),
         };
-        let glyph = if directory {
-            if expanded {
-                "folder-open"
-            } else {
-                "folder"
-            }
+        let file_type = crate::file_types::file_type(&path);
+        let (glyph, glyph_color) = if directory {
+            (if expanded { "folder-open" } else { "folder" }, theme::accent())
         } else if entry.link {
-            "external"
-        } else if matches!(
-            path.extension().and_then(|ext| ext.to_str()),
-            Some("rs" | "js" | "ts" | "py" | "go" | "json" | "toml" | "yml" | "yaml")
-        ) {
-            "file-code"
+            ("external", theme::fg_muted())
+        } else if let Some((dark, light)) = file_type.tint {
+            let glyph = if file_type.syntax == "text" { "file" } else { "file-code" };
+            (glyph, theme::pick(dark, light))
         } else {
-            "file"
+            ("file", theme::fg_muted())
         };
+        let mark = tree.marks.get(&entry.path).copied();
+        let mark_color = mark.map(|status| match status {
+            'A' | '?' => theme::status(),
+            'D' | 'U' => theme::danger(),
+            _ => theme::warn(),
+        });
+        let depth = depth.min(5);
+        // One thin line per parent folder, under the parent's chevron.
+        let guides = (0..depth).map(|level| {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(px(9.0 + level as f32 * 12.0))
+                .w(px(1.0))
+                .bg(theme::edge())
+        });
         div()
             .id(("file-explorer-row", index))
             .flex()
             .flex_none()
             .items_center()
-            .h(px(25.0))
-            .pl(px(4.0 + depth.min(5) as f32 * 12.0))
-            .pr_1()
+            .relative()
+            .h(px(24.0))
+            .pl(px(4.0 + depth as f32 * 12.0))
+            .pr_1p5()
             .gap_1p5()
-            .rounded_sm()
+            .rounded_md()
             .text_xs()
+            .text_color(theme::fg_dim())
             .cursor_pointer()
-            .when(selected, |el| el.bg(theme::accent_bg()))
+            .when(selected, |el| el.bg(theme::accent_bg()).text_color(theme::fg()))
             .hover(|style| style.bg(theme::hover()))
             .drag_over::<FileDrag>(|style, _, _, _| style.bg(theme::accent_bg()))
             .on_drag(drag, |file, _, _, cx| {
@@ -694,6 +703,7 @@ impl Superior {
                 }),
             )
             .tooltip(Tooltip::text(entry.path.display().to_string()))
+            .children(guides)
             .child(
                 div()
                     .w(px(10.0))
@@ -709,27 +719,27 @@ impl Superior {
                         ""
                     }),
             )
-            .child(icon(
-                glyph,
-                14.0,
+            .child(icon(glyph, 14.0, glyph_color))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .when_some(mark_color.filter(|_| !directory), |el, color| el.text_color(color))
+                    .child(name),
+            )
+            .children(mark.zip(mark_color).map(|(status, color)| {
                 if directory {
-                    theme::accent()
+                    div().flex_none().size(px(6.0)).mr_1().rounded_full().bg(color)
                 } else {
-                    theme::fg_dim()
-                },
-            ))
-            .child(div().flex_1().min_w_0().truncate().child(name))
-            .children(tree.marks.get(&entry.path).map(|status| {
-                let color = match status {
-                    'A' | '?' => theme::status(),
-                    'D' | 'U' => theme::danger(),
-                    _ => theme::warn(),
-                };
-                div().flex_none().text_color(color).child(if directory {
-                    "●".to_string()
-                } else {
-                    status.to_string()
-                })
+                    div()
+                        .flex_none()
+                        .w(px(12.0))
+                        .text_center()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(color)
+                        .child(status.to_string())
+                }
             }))
             .into_any_element()
     }

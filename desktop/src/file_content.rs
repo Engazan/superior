@@ -22,6 +22,14 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    pub fn crlf(&self) -> bool {
+        self.crlf
+    }
+
+    pub fn bom(&self) -> bool {
+        self.bom
+    }
+
     pub fn encode(&self, content: &str) -> Vec<u8> {
         let mut bytes = if self.bom {
             vec![0xEF, 0xBB, 0xBF]
