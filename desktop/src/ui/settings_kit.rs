@@ -2,7 +2,7 @@
 //! segmented choices.
 
 use crate::theme;
-use gpui::{div, prelude::*, px, AnyElement, Div, ElementId, FontWeight, SharedString, Stateful};
+use gpui::{div, prelude::*, px, AnyElement, Div, ElementId, FontWeight, SharedString, Stateful, Svg};
 
 /// A titled group: the title and an optional note above a card of rows.
 pub fn group(title: &str, note: Option<&str>, rows: Vec<AnyElement>) -> AnyElement {
@@ -39,6 +39,14 @@ pub fn group(title: &str, note: Option<&str>, rows: Vec<AnyElement>) -> AnyEleme
 
 /// One setting: label and hint on the left, the control on the right.
 pub fn setting(label: &str, hint: &str, control: impl IntoElement) -> AnyElement {
+    setting_row(label, hint, None, control)
+}
+
+pub fn setting_with_icon(label: &str, hint: &str, glyph: Svg, control: impl IntoElement) -> AnyElement {
+    setting_row(label, hint, Some(glyph), control)
+}
+
+fn setting_row(label: &str, hint: &str, glyph: Option<Svg>, control: impl IntoElement) -> AnyElement {
     div()
         .flex()
         .items_center()
@@ -49,11 +57,13 @@ pub fn setting(label: &str, hint: &str, control: impl IntoElement) -> AnyElement
         .child(
             div()
                 .flex()
-                .flex_col()
-                .gap_0p5()
+                .items_center()
+                .gap_3()
                 .min_w_0()
-                .child(div().font_weight(FontWeight::MEDIUM).child(label.to_string()))
-                .when(!hint.is_empty(), |el| el.child(div().text_xs().text_color(theme::fg_muted()).child(hint.to_string()))),
+                .children(glyph)
+                .child(div().flex().flex_col().gap_0p5().min_w_0()
+                    .child(div().font_weight(FontWeight::MEDIUM).child(label.to_string()))
+                    .when(!hint.is_empty(), |el| el.child(div().text_xs().text_color(theme::fg_muted()).child(hint.to_string())))),
         )
         .child(div().flex().flex_none().items_center().gap_1().child(control))
         .into_any_element()

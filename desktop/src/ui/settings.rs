@@ -59,6 +59,7 @@ impl Superior {
             SettingsSection::Agents => self.render_agent_settings(cx),
             SettingsSection::Integrations => self.render_integration_settings(window, cx),
             SettingsSection::Mobile => self.render_mobile_settings(cx),
+            SettingsSection::WorkspaceLayout => self.render_workspace_layout_settings(cx),
         };
         let nav = SettingsSection::ALL.into_iter().map(|item| {
             let active = item == section;
@@ -145,16 +146,18 @@ pub enum SettingsSection {
     Agents,
     Integrations,
     Mobile,
+    WorkspaceLayout,
 }
 
 impl SettingsSection {
-    pub const ALL: [SettingsSection; 6] = [
+    pub const ALL: [SettingsSection; 7] = [
         SettingsSection::General,
         SettingsSection::Terminal,
         SettingsSection::TerminalPresets,
         SettingsSection::Agents,
         SettingsSection::Integrations,
         SettingsSection::Mobile,
+        SettingsSection::WorkspaceLayout,
     ];
 
     pub fn label(self) -> &'static str {
@@ -165,6 +168,7 @@ impl SettingsSection {
             SettingsSection::Agents => "Agents",
             SettingsSection::Integrations => "Integrations",
             SettingsSection::Mobile => "Mobile",
+            SettingsSection::WorkspaceLayout => "Workspace layout",
         }
     }
 
@@ -176,6 +180,7 @@ impl SettingsSection {
             SettingsSection::Agents => "✳",
             SettingsSection::Integrations => "⇄",
             SettingsSection::Mobile => "▯",
+            SettingsSection::WorkspaceLayout => "◫",
         }
     }
 
@@ -187,6 +192,7 @@ impl SettingsSection {
             SettingsSection::Agents => "Launch, accounts",
             SettingsSection::Integrations => "GitHub, GitLab, Gitea",
             SettingsSection::Mobile => "Phone access via relay",
+            SettingsSection::WorkspaceLayout => "Panels and their placement",
         }
     }
 }

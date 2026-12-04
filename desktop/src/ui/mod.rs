@@ -44,6 +44,7 @@ mod usage_refresh;
 mod usage_card;
 mod widgets;
 mod workspace_drag;
+mod workspace_panels;
 mod worktree_dialog;
 
 pub use sessions::store::lock as lock_terminal_layout;
@@ -90,15 +91,7 @@ pub struct Session {
 }
 
 pub use tabs::{SelectTab, TargetPanes};
-
-/// Top bar segmented control: terminals and agents, or the git client.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum AppMode {
-    Agents,
-    Git,
-    /// Issues and pull / merge requests of the linked forge repository.
-    Dashboard,
-}
+pub use crate::workspace_layout::AppMode;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MainView {
@@ -142,10 +135,12 @@ pub struct Superior {
     /// Footer menu that shows or hides accounts.
     pub footer_menu: bool,
     pub settings_section: settings::SettingsSection,
+    layout_feedback: Option<Result<&'static str, &'static str>>,
     terminal_preset_form: Option<settings_presets::TerminalPresetForm>,
     pub integration_form: Option<settings_integrations::IntegrationForm>,
     /// Workspace id → its forge repository, when one integration hosts it.
     pub forge_projects: HashMap<String, crate::forge::ForgeBinding>,
+    forge_resolution: Option<Task<()>>,
     pub dashboard: dashboard::Dashboard,
     pub add_project: Option<add_project::AddProject>,
     /// Free reset flow per agent profile (footer hover card).
@@ -259,9 +254,11 @@ impl Superior {
             sidebar_menu: None,
             relay: relay::RelayRuntime::new(),
             settings_section: settings::SettingsSection::General,
+            layout_feedback: None,
             terminal_preset_form: None,
             integration_form: None,
             forge_projects: HashMap::new(),
+            forge_resolution: None,
             dashboard: dashboard::Dashboard::new(cx),
             add_project: None,
             usage_reset: HashMap::new(),
@@ -352,6 +349,7 @@ impl Superior {
     }
 
     pub fn set_mode(&mut self, mode: AppMode, window: &mut Window, cx: &mut Context<Self>) {
+        let mode = self.available_mode(mode);
         self.mode = mode;
         self.view = MainView::Terminals;
         if mode == AppMode::Git {
@@ -375,6 +373,7 @@ impl Superior {
 
     pub fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.terminal_preset_form = None;
+        self.layout_feedback = None;
         self.view = if self.view == MainView::Settings { MainView::Terminals } else { MainView::Settings };
         self.focus_active(window, cx);
         cx.notify();
@@ -400,6 +399,8 @@ impl Superior {
     pub fn select_target(&mut self, target: &Target, window: &mut Window, cx: &mut Context<Self>) {
         let changed_workspace = self.state.active_workspace.as_deref() != Some(target.workspace.as_str());
         self.state.select(target);
+        self.mode = self.available_mode(self.mode);
+        self.layout_feedback = None;
         self.view = MainView::Terminals;
         self.save();
         if changed_workspace {
@@ -408,6 +409,8 @@ impl Superior {
         self.refresh_git(target, cx);
         if self.mode == AppMode::Git {
             self.reload_git_view(cx);
+        } else if self.mode == AppMode::Dashboard {
+            self.load_dashboard(false, cx);
         }
         self.focus_active(window, cx);
         cx.notify();
@@ -507,6 +510,7 @@ impl Render for Superior {
         if !cx.has_active_drag() {
             self.drop_hint = None;
         }
+        self.mode = self.available_mode(self.mode);
         div()
             .id("superior")
             .size_full()
@@ -538,21 +542,8 @@ impl Render for Superior {
             .child(self.render_topbar(cx))
             .child(if self.view == MainView::Settings {
                 div().flex().flex_1().min_h_0().child(self.render_settings(window, cx)).into_any_element()
-            } else if self.mode == AppMode::Git {
-                div().flex().flex_1().min_h_0().child(self.render_git_view(window, cx)).into_any_element()
-            } else if self.mode == AppMode::Dashboard {
-                div().flex().flex_1().min_h_0().child(self.render_dashboard(window, cx)).into_any_element()
             } else {
-                div()
-                    .id("agents-body")
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .on_drag_move(cx.listener(|this, e: &gpui::DragMoveEvent<sidebar_resize::SidebarEdge>, _, cx| this.on_sidebar_drag(e, cx)))
-                    .on_drop(cx.listener(|this, _: &sidebar_resize::SidebarEdge, _, _| this.save()))
-                    .child(self.render_sidebar(cx))
-                    .child(self.render_main(window, cx))
-                    .into_any_element()
+                self.render_workspace_panel(window, cx)
             })
             .when(self.view != MainView::Settings, |el| el.child(self.render_footer(window, cx)))
             .children(self.render_launcher(cx))

@@ -23,6 +23,7 @@ enum Action {
     RemoveWorktree,
     RemoveWorkspace,
     Rename,
+    Layout,
 }
 
 /// Inline edit of a workspace name in the sidebar.
@@ -67,6 +68,13 @@ impl Superior {
             Action::RemoveWorktree => self.remove_worktree(&target, cx),
             Action::RemoveWorkspace => self.remove_workspace(&target.workspace, window, cx),
             Action::Rename => self.start_workspace_rename(&target.workspace, window, cx),
+            Action::Layout => {
+                if self.state.active_workspace.as_deref() != Some(&target.workspace) {
+                    self.select_target(&target, window, cx);
+                }
+                self.settings_section = super::settings::SettingsSection::WorkspaceLayout;
+                self.toggle_settings(window, cx);
+            }
         }
         cx.notify();
     }
@@ -156,6 +164,7 @@ impl Superior {
         } else {
             items.insert(1, ("New worktree…", "", Action::NewWorktree, false));
             items.insert(2, ("Rename…", "Double-click", Action::Rename, false));
+            items.push(("Workspace layout…", "", Action::Layout, false));
             items.push(("Set image…", "", Action::SetImage, false));
             if ws.image.is_some() {
                 items.push(("Remove image", "", Action::RemoveImage, false));

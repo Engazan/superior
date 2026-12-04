@@ -76,9 +76,23 @@ impl Superior {
         let toggle_glyph = if self.state.sidebar_collapsed { "▢" } else { "◧" };
         let agents = self.mode == AppMode::Agents;
         let forge = self.active_forge().map(|(integration, _)| integration.forge);
-        let git = if agents { self.render_git_controls(cx) } else { None };
-        let segment = |id: &'static str, glyph: &'static str, active: bool| {
-            div()
+        let git = if agents && self.workspace_panels().contains(&AppMode::Git) {
+            self.render_git_controls(cx)
+        } else {
+            None
+        };
+        let panels = self.workspace_panels().iter().filter_map(|&panel| {
+            let active = self.mode == panel;
+            let color = if active { theme::accent() } else { theme::fg_muted() };
+            let (id, glyph, label) = match panel {
+                AppMode::Agents => ("mode-agents", icon("terminal", 14.0, color), panel.label().to_string()),
+                AppMode::Git => ("mode-git", icon("branch", 14.0, color), panel.label().to_string()),
+                AppMode::Dashboard => {
+                    let forge = forge?;
+                    ("mode-dashboard", forge_mark(forge, 14.0, color), format!("{} dashboard", forge.label()))
+                }
+            };
+            Some(div()
                 .id(id)
                 .flex()
                 .items_center()
@@ -90,8 +104,10 @@ impl Superior {
                 .when(active, |el| el.bg(theme::panel()).shadow_sm())
                 .when(!active, |el| el.hover(|s| s.bg(theme::edge())))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(icon(glyph, 14.0, if active { theme::accent() } else { theme::fg_muted() }))
-        };
+                .tooltip(super::widgets::Tooltip::text(label))
+                .on_click(cx.listener(move |this, _, window, cx| this.set_mode(panel, window, cx)))
+                .child(glyph))
+        });
         let segmented = div()
             .absolute()
             .top_0()
@@ -108,34 +124,7 @@ impl Superior {
                     .p_0p5()
                     .rounded_lg()
                     .bg(theme::hover())
-                    .child(
-                        segment("mode-agents", "terminal", agents)
-                            .tooltip(super::widgets::Tooltip::text("Agents"))
-                            .on_click(cx.listener(|this, _, window, cx| this.set_mode(AppMode::Agents, window, cx))),
-                    )
-                    .child(
-                        segment("mode-git", "branch", self.mode == AppMode::Git)
-                            .tooltip(super::widgets::Tooltip::text("Git"))
-                            .on_click(cx.listener(|this, _, window, cx| this.set_mode(AppMode::Git, window, cx))),
-                    )
-                    .children(forge.map(|forge| {
-                        let active = self.mode == AppMode::Dashboard;
-                        div()
-                            .id("mode-dashboard")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(px(40.0))
-                            .h(px(24.0))
-                            .rounded_md()
-                            .cursor_pointer()
-                            .when(active, |el| el.bg(theme::panel()).shadow_sm())
-                            .when(!active, |el| el.hover(|s| s.bg(theme::edge())))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .tooltip(super::widgets::Tooltip::text(format!("{} dashboard", forge.label())))
-                            .on_click(cx.listener(|this, _, window, cx| this.set_mode(AppMode::Dashboard, window, cx)))
-                            .child(forge_mark(forge, 14.0, if active { theme::accent() } else { theme::fg_muted() }))
-                    })),
+                    .children(panels),
             );
         div()
             .id("topbar")

@@ -2,7 +2,7 @@
 //! plus one sync button that offers Fetch, then Pull or Push as needed.
 
 use super::widgets::Tooltip;
-use super::Superior;
+use super::{AppMode, Superior};
 use crate::git::{self, SyncAction, SyncStatus};
 use crate::gitdata::{self, FileCounts};
 use crate::icons::icon;
@@ -22,8 +22,15 @@ pub struct GitState {
 }
 
 impl Superior {
+    pub(super) fn git_enabled(&self, target: &Target) -> bool {
+        self.state.workspace(&target.workspace).is_some_and(|ws| ws.layout.is_enabled(AppMode::Git))
+    }
+
     /// Read branch and ahead/behind counts in the background.
     pub fn refresh_git(&mut self, target: &Target, cx: &mut Context<Self>) {
+        if !self.git_enabled(target) {
+            return;
+        }
         let Some(path) = self.state.target_path(target) else { return };
         let entry = self.git.entry(target.clone()).or_default();
         let target = target.clone();
@@ -60,6 +67,9 @@ impl Superior {
     }
 
     fn refresh_git_file_counts(&mut self, target: &Target, cx: &mut Context<Self>) {
+        if !self.git_enabled(target) {
+            return;
+        }
         let Some(path) = self.state.target_path(target) else { return };
         let Some(state) = self.git.get_mut(target) else { return };
         if state.counting_files || state.status.is_none() {

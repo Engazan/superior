@@ -290,16 +290,13 @@ impl Superior {
     }
 
     pub fn focus_pane(&mut self, target: &Target, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.panes.get_mut(target).is_some_and(|panes| panes.reveal_pane(id)) {
+            return;
+        }
         if self.state.active_target().as_ref() != Some(target) || self.view != MainView::Terminals {
             self.state.select(target);
             self.view = MainView::Terminals;
             self.save();
-        }
-        if let Some(panes) = self.panes.get_mut(target) {
-            if let Some(ix) = panes.tab_of(id) {
-                panes.active_tab = ix;
-                panes.tabs[ix].focused = Some(id);
-            }
         }
         // Picking a terminal (e.g. in the sidebar) shows it, also from Git mode.
         self.mode = super::AppMode::Agents;

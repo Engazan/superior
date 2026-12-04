@@ -18,6 +18,7 @@ mod terminal;
 mod theme;
 mod ui;
 mod workspace_image;
+mod workspace_layout;
 
 use gpui::{
     point, px, size, App, AppContext, Application, Bounds, KeyBinding, Menu, MenuItem, TitlebarOptions,

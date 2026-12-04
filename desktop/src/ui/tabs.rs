@@ -112,6 +112,18 @@ impl TargetPanes {
         self.tabs.iter().position(|t| t.contains(id))
     }
 
+    /// Activate the pane's tab and reveal the pane if another one is maximized.
+    pub fn reveal_pane(&mut self, id: u64) -> bool {
+        let Some(index) = self.tab_of(id) else { return false };
+        self.active_tab = index;
+        let tab = &mut self.tabs[index];
+        tab.focused = Some(id);
+        if tab.maximized != Some(id) {
+            tab.maximized = None;
+        }
+        true
+    }
+
     pub fn tab_index(&self, tab: u64) -> Option<usize> {
         self.tabs.iter().position(|t| t.id == tab)
     }
@@ -421,6 +433,23 @@ mod tests {
         let t = tab(1, &[2, 3]);
         assert_eq!(t.ids(), vec![2, 3]);
         assert_eq!(t.focused, Some(3));
+    }
+
+    #[test]
+    fn revealing_a_pane_switches_tabs_and_exposes_it() {
+        let mut panes = TargetPanes { tabs: vec![tab(1, &[2]), tab(3, &[4, 5])], ..Default::default() };
+        panes.tabs[1].maximized = Some(5);
+
+        assert!(panes.reveal_pane(4));
+        assert_eq!(panes.active_tab, 1);
+        assert_eq!(panes.focused(), Some(4));
+        assert_eq!(panes.tabs[1].maximized, None);
+
+        panes.tabs[1].maximized = Some(4);
+        assert!(panes.reveal_pane(4));
+        assert_eq!(panes.tabs[1].maximized, Some(4));
+        assert!(!panes.reveal_pane(99));
+        assert_eq!(panes.focused(), Some(4));
     }
 
     #[test]

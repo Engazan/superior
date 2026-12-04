@@ -7,7 +7,7 @@ mod view;
 pub use tiles::DashView;
 
 use super::text_field::TextField;
-use super::Superior;
+use super::{AppMode, Superior};
 use crate::forge::dashboard::{self, Filter, Item, ItemState, Kind};
 use crate::forge::{self, secrets, ForgeBinding, Integration};
 use crate::usage::now_ms;
@@ -100,17 +100,26 @@ impl Dashboard {
 impl Superior {
     /// The forge repository of the active workspace, with its integration.
     pub fn active_forge(&self) -> Option<(Integration, String)> {
-        let ws = self.state.active()?;
+        let ws = self.state.active().filter(|ws| ws.layout.is_enabled(AppMode::Dashboard))?;
         let binding = self.forge_projects.get(&ws.id)?;
         let integration = self.state.integrations.iter().find(|i| i.id == binding.integration)?.clone();
         Some((integration, binding.full_name.clone()))
     }
 
-    /// Match every workspace to an integration: a binding saved at clone
+    /// Match workspaces with Dashboard enabled to a binding saved at clone
     /// time, else the `origin` remote. Runs `git config` off the main thread.
     pub fn resolve_forge_projects(&mut self, cx: &mut Context<Self>) {
         let integrations = self.state.integrations.clone();
-        let workspaces: Vec<_> = self.state.workspaces.iter().map(|w| (w.id.clone(), w.path.clone(), w.forge.clone())).collect();
+        let workspaces: Vec<_> = self.state.workspaces.iter()
+            .filter(|ws| ws.layout.is_enabled(AppMode::Dashboard))
+            .map(|w| (w.id.clone(), w.path.clone(), w.forge.clone()))
+            .collect();
+        if integrations.is_empty() || workspaces.is_empty() {
+            self.forge_resolution = None;
+            self.forge_projects.clear();
+            cx.notify();
+            return;
+        }
         let task = cx.background_executor().spawn(async move {
             workspaces
                 .into_iter()
@@ -120,17 +129,18 @@ impl Superior {
                 })
                 .collect::<Vec<_>>()
         });
-        cx.spawn(async move |this, cx| {
+        self.forge_resolution = Some(cx.spawn(async move |this, cx| {
             let found = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.forge_projects = found.into_iter().collect();
+                this.forge_projects = found.into_iter()
+                    .filter(|(id, _)| this.state.workspace(id).is_some_and(|ws| ws.layout.is_enabled(AppMode::Dashboard)))
+                    .collect();
                 if this.mode == super::AppMode::Dashboard && this.active_forge().is_none() {
                     this.mode = super::AppMode::Agents;
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     /// Load the list for the current filter; `force` reloads the same filter.

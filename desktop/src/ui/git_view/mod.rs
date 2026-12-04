@@ -93,7 +93,7 @@ impl GitView {
 
 impl Superior {
     fn active_repo(&self) -> Option<(Target, std::path::PathBuf)> {
-        let target = self.state.active_target()?;
+        let target = self.state.active_target().filter(|target| self.git_enabled(target))?;
         let path = self.state.target_path(&target)?;
         Some((target, path))
     }
@@ -117,7 +117,7 @@ impl Superior {
         cx.spawn(async move |this, cx| {
             let (changes, commits, fetched) = task.await;
             let _ = this.update(cx, |this, cx| {
-                if this.git_view.loaded_for.as_ref() != Some(&target) {
+                if this.git_view.loaded_for.as_ref() != Some(&target) || !this.git_enabled(&target) {
                     return;
                 }
                 let v = &mut this.git_view;

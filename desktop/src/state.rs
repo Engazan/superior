@@ -4,6 +4,7 @@
 //! so both apps can run side by side during the migration.
 
 use crate::agents::Provider;
+use crate::workspace_layout::{self, WorkspaceLayout};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,6 +27,8 @@ pub struct Workspace {
     /// Forge repository chosen at clone time; otherwise matched from `origin`.
     #[serde(default)]
     pub forge: Option<crate::forge::ForgeBinding>,
+    #[serde(default, deserialize_with = "workspace_layout::deserialize_saved")]
+    pub layout: WorkspaceLayout,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -421,7 +424,7 @@ impl AppState {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
         let id = new_id();
-        self.workspaces.push(Workspace { id: id.clone(), name, path, worktrees: Vec::new(), collapsed: false, image: None, forge: None });
+        self.workspaces.push(Workspace { id: id.clone(), name, path, worktrees: Vec::new(), collapsed: false, image: None, forge: None, layout: WorkspaceLayout::default() });
         self.attach_to_profile(&id);
         self.active_workspace = Some(id.clone());
         self.active_worktree = None;
