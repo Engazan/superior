@@ -84,9 +84,9 @@ fn preview_side(name: &'static str, label: &'static str) -> AnyElement {
 
 /// A miniature of the window with this layout.
 fn preview(layout: &WorkspaceLayout) -> AnyElement {
-    let tabs = layout.panels().iter().enumerate().map(|(ix, panel)| {
-        let first = ix == 0;
-        let color = if first { theme::accent() } else { theme::fg_muted() };
+    let tabs = layout.panels().iter().map(|panel| {
+        let active = *panel == AppMode::Agents;
+        let color = if active { theme::accent() } else { theme::fg_muted() };
         div()
             .flex()
             .items_center()
@@ -96,22 +96,34 @@ fn preview(layout: &WorkspaceLayout) -> AnyElement {
             .rounded_md()
             .text_xs()
             .text_color(color)
-            .when(first, |el| el.bg(theme::accent_bg()).font_weight(FontWeight::SEMIBOLD))
+            .when(active, |el| el.bg(theme::accent_bg()).font_weight(FontWeight::SEMIBOLD))
             .child(icon(glyph(*panel), 11.0, color))
             .child(panel.label())
     });
-    let column = |side: PanelPosition| {
-        (layout.waiting_agents() == side).then(|| {
-            div().flex().flex_col().flex_none().w(px(96.0)).p_1().child(preview_side("bell", "Waiting"))
+    let waiting = layout.waiting_agents();
+    let sidebar = div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap_1()
+        .w(px(90.0))
+        .p_1()
+        .rounded_md()
+        .bg(theme::panel())
+        .child(div().flex_1().rounded_sm().bg(theme::hover()))
+        .when(waiting == PanelPosition::Left, |el| {
+            el.child(div().flex().items_center().gap_1().px_1().py_1().rounded_sm()
+                .bg(theme::accent_bg()).text_xs().text_color(theme::accent())
+                .child(icon("bell", 10.0, theme::accent())).child("Waiting"))
         })
-    };
+        .child(div().px_1().text_xs().text_color(theme::fg_muted()).child("Settings"));
     let main = div()
         .flex()
         .flex_1()
         .min_w_0()
         .m_1()
         .gap_1()
-        .child(div().flex_none().w(px(64.0)).rounded_md().bg(theme::hover()))
+        .child(sidebar)
         .child(
             div()
                 .flex()
@@ -152,9 +164,10 @@ fn preview(layout: &WorkspaceLayout) -> AnyElement {
                 .flex()
                 .flex_1()
                 .min_h_0()
-                .children(column(PanelPosition::Left))
                 .child(main)
-                .children(column(PanelPosition::Right)),
+                .when(waiting == PanelPosition::Right, |el| {
+                    el.child(div().flex().flex_col().flex_none().w(px(96.0)).p_1().child(preview_side("bell", "Waiting")))
+                }),
         )
         .into_any_element()
 }
@@ -269,7 +282,7 @@ impl Superior {
                 .min_w_0()
                 .gap_0p5()
                 .child(div().font_weight(FontWeight::MEDIUM).child("Waiting agents"))
-                .child(div().text_xs().text_color(theme::fg_muted()).child("Agents in this profile that wait for your input.")))
+                .child(div().text_xs().text_color(theme::fg_muted()).child("Left joins the workspace sidebar. Right opens a separate panel.")))
             .child(positions)
             .into_any_element();
 

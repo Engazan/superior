@@ -1,6 +1,7 @@
 use super::{sidebar_resize::SidebarEdge, widgets::Tooltip, AppMode, Superior};
 use crate::{
-    icons::provider_icon,
+    agents::Provider,
+    icons::{icon, provider_icon},
     state::Target,
     terminal::Activity,
     theme,
@@ -53,7 +54,11 @@ impl Superior {
             .map_or(PanelPosition::Disabled, |ws| ws.layout.waiting_agents());
         let width =
             (f32::from(window.viewport_size().width) - sidebar_width - 280.0).clamp(128.0, 224.0);
-        let mut panel = (waiting != PanelPosition::Disabled).then(|| {
+        let separate_panel = match (self.mode, waiting) {
+            (AppMode::Agents, PanelPosition::Left) | (_, PanelPosition::Disabled) => false,
+            _ => true,
+        };
+        let mut panel = separate_panel.then(|| {
             div()
                 .flex()
                 .flex_col()
@@ -64,7 +69,7 @@ impl Superior {
                 .border_color(theme::edge())
                 .when(waiting == PanelPosition::Left, |el| el.border_r_1())
                 .when(waiting == PanelPosition::Right, |el| el.border_l_1())
-                .child(self.render_waiting_agents(cx))
+                .child(self.render_waiting_agents(false, cx))
         });
         let left = if waiting == PanelPosition::Left {
             panel.take()
@@ -98,8 +103,58 @@ impl Superior {
             .into_any_element()
     }
 
-    fn render_waiting_agents(&self, cx: &Context<Self>) -> AnyElement {
-        let mut rows = Vec::new();
+    pub(super) fn render_waiting_sidebar(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let layout = &self.state.active()?.layout;
+        if layout.waiting_agents() != PanelPosition::Left {
+            return None;
+        }
+        if !self.state.sidebar_collapsed {
+            return Some(self.render_waiting_agents(true, cx));
+        }
+
+        let count = self.waiting_sessions(cx).len();
+        let color = if count == 0 {
+            theme::fg_muted()
+        } else {
+            theme::warn()
+        };
+        Some(
+            div()
+                .id("waiting-agents-rail")
+                .flex()
+                .flex_none()
+                .relative()
+                .items_center()
+                .justify_center()
+                .size(px(32.0))
+                .rounded_md()
+                .cursor_pointer()
+                .hover(|style| style.bg(theme::hover()))
+                .tooltip(Tooltip::text(format!(
+                    "Waiting agents · {count}. Expand sidebar."
+                )))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
+                .child(icon("bell", 15.0, color))
+                .when(count > 0, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .size(px(6.0))
+                            .rounded_full()
+                            .bg(color),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
+    fn waiting_sessions<'a>(
+        &'a self,
+        cx: &gpui::App,
+    ) -> Vec<(Target, String, Provider, &'a super::Session)> {
+        let mut sessions = Vec::new();
         for ws in self
             .state
             .visible_ids()
@@ -126,71 +181,86 @@ impl Superior {
                     if session.offline || session.activity(cx) != Activity::Waiting {
                         continue;
                     }
-                    let (title, detail) = session.titles(&session.term.read(cx).title);
-                    let id = session.id;
-                    let destination = target.clone();
-                    rows.push(
-                        div()
-                            .id(("waiting-agent", id))
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap_2()
-                            .rounded_md()
-                            .px_2()
-                            .py_2()
-                            .cursor_pointer()
-                            .hover(|style| style.bg(theme::hover()))
-                            .tooltip(Tooltip::text(format!(
-                                "{}\n{}",
-                                detail.unwrap_or_else(|| title.clone()),
-                                location
-                            )))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                if let Some(session) =
-                                    this.panes.get_mut(&destination).and_then(|panes| {
-                                        panes.sessions.iter_mut().find(|session| session.id == id)
-                                    })
-                                {
-                                    // Approval and choice prompts are shown by the terminal.
-                                    session.show_chat = false;
-                                    this.focus_pane(&destination, id, window, cx);
-                                }
-                            }))
-                            .child(provider_icon(provider, 14.0))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(div().truncate().child(title))
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_xs()
-                                            .text_color(theme::fg_muted())
-                                            .child(location.clone()),
-                                    ),
-                            ),
-                    );
+                    sessions.push((target.clone(), location.clone(), provider, session));
                 }
             }
         }
+        sessions
+    }
+
+    fn render_waiting_agents(&self, in_sidebar: bool, cx: &Context<Self>) -> AnyElement {
+        let sessions = self.waiting_sessions(cx);
+        let empty = sessions.is_empty();
+        let count = sessions.len();
+        let rows = sessions
+            .into_iter()
+            .map(|(destination, location, provider, session)| {
+                let (title, detail) = session.titles(&session.term.read(cx).title);
+                let id = session.id;
+                div()
+                    .id(("waiting-agent", id))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .rounded_md()
+                    .px_2()
+                    .py_2()
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme::hover()))
+                    .tooltip(Tooltip::text(format!(
+                        "{}\n{}",
+                        detail.unwrap_or_else(|| title.clone()),
+                        location
+                    )))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(session) = this.panes.get_mut(&destination).and_then(|panes| {
+                            panes.sessions.iter_mut().find(|session| session.id == id)
+                        }) {
+                            // Approval and choice prompts are shown by the terminal.
+                            session.show_chat = false;
+                            this.focus_pane(&destination, id, window, cx);
+                        }
+                    }))
+                    .child(provider_icon(provider, 14.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().truncate().child(title))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(theme::fg_muted())
+                                    .child(location),
+                            ),
+                    )
+            });
 
         div()
             .flex()
             .flex_col()
-            .flex_1()
             .min_h_0()
+            .when(in_sidebar, |el| el.flex_none())
+            .when(!in_sidebar, |el| el.flex_1())
             .border_t_1()
             .border_color(theme::edge())
             .child(
                 div()
+                    .flex()
                     .flex_none()
+                    .items_center()
+                    .gap_1p5()
                     .px_3()
                     .py_2()
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Waiting agents"),
+                    .child(icon("bell", 12.0, theme::fg_muted()))
+                    .child("Waiting agents")
+                    .when(!empty, |el| {
+                        el.child(div().text_color(theme::warn()).child(count.to_string()))
+                    }),
             )
             .child(
                 div()
@@ -198,9 +268,11 @@ impl Superior {
                     .flex()
                     .flex_col()
                     .min_h_0()
+                    .when(in_sidebar, |el| el.max_h(px(136.0)))
+                    .when(!in_sidebar, |el| el.flex_1())
                     .overflow_y_scroll()
                     .px_1()
-                    .when(rows.is_empty(), |el| {
+                    .when(empty, |el| {
                         el.child(
                             div()
                                 .px_2()
