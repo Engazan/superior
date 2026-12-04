@@ -3,6 +3,7 @@
 
 mod add_project;
 mod branch_picker;
+mod chat_view;
 mod dashboard;
 mod footer;
 mod git_bar;
@@ -18,6 +19,8 @@ mod settings_integrations;
 mod sidebar;
 mod text_field;
 mod topbar;
+mod usage_refresh;
+mod usage_card;
 mod widgets;
 mod workspace_drag;
 mod worktree_dialog;
@@ -28,7 +31,8 @@ use crate::panes::{Direction, PaneNode};
 use crate::state::{AppState, Appearance, Target};
 use crate::terminal::{Terminal, TerminalStyle};
 use crate::theme;
-use crate::usage::{self, now_ms, UsageReading};
+use crate::usage::{now_ms, UsageReading};
+use crate::usage_cache::Refresh;
 use gpui::{div, prelude::*, Context, Entity, SharedString, FocusHandle, PathPromptOptions, Subscription, Task, Window, WindowAppearance};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -45,6 +49,10 @@ pub struct Session {
     pub provider: Option<Provider>,
     /// Agent account the terminal was started with ("Claude · work").
     pub account: Option<SharedString>,
+    /// Chat layer of an agent terminal; kept up to date while hidden.
+    pub chat: Option<chat_view::ChatPane>,
+    /// The pane shows the chat instead of the terminal.
+    pub show_chat: bool,
 }
 
 
@@ -88,7 +96,8 @@ pub struct Superior {
     pub git_view: git_view::GitView,
     pub usage: HashMap<String, UsageReading>,
     pub usage_loading: bool,
-    pub usage_updated: Option<i64>,
+    /// When each profile was read, failed, or may be read again.
+    pub usage_meta: HashMap<String, crate::usage_cache::UsageMeta>,
     pub notice: Option<String>,
     pub launcher: Option<launcher::Launcher>,
     pub worktree_dialog: Option<worktree_dialog::WorktreeDialog>,
@@ -103,6 +112,10 @@ pub struct Superior {
     pub forge_projects: HashMap<String, crate::forge::ForgeBinding>,
     pub dashboard: dashboard::Dashboard,
     pub add_project: Option<add_project::AddProject>,
+    /// Free reset flow per agent profile (footer hover card).
+    pub usage_reset: HashMap<String, usage_card::ResetUi>,
+    /// Idempotency key per account fingerprint, reused until a final answer.
+    pub reset_keys: HashMap<String, String>,
     next_id: u64,
     focus: FocusHandle,
     _usage_loop: Task<()>,
@@ -114,17 +127,26 @@ pub struct Superior {
 
 impl Superior {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let usage_loop = cx.spawn(async move |this, cx| loop {
-            let Ok(minutes) = this.update(cx, |this, cx| {
-                this.refresh_usage(cx);
-                this.refresh_branches();
-                this.refresh_active_git(cx);
-                this.resolve_forge_projects(cx);
-                this.state.settings.usage_refresh_minutes
-            }) else {
-                break;
-            };
-            cx.background_executor().timer(Duration::from_secs(minutes.max(1) * 60)).await;
+        // Every 30 s: usage of profiles that are due (cheap when none is).
+        // Git state and forge links follow the usage interval.
+        let usage_loop = cx.spawn(async move |this, cx| {
+            let mut last_git = 0i64;
+            loop {
+                let ok = this.update(cx, |this, cx| {
+                    this.refresh_usage(Refresh::Due, cx);
+                    let interval = this.state.settings.usage_refresh_minutes.max(1) as i64 * 60_000;
+                    if now_ms() - last_git >= interval {
+                        last_git = now_ms();
+                        this.refresh_branches();
+                        this.refresh_active_git(cx);
+                        this.resolve_forge_projects(cx);
+                    }
+                });
+                if ok.is_err() {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_secs(30)).await;
+            }
         });
         // Output-based activity decays without new events; poll so dots go idle.
         let activity_loop = cx.spawn(async move |this, cx| loop {
@@ -145,7 +167,7 @@ impl Superior {
             git_view: git_view::GitView::new(cx),
             usage: HashMap::new(),
             usage_loading: false,
-            usage_updated: None,
+            usage_meta: HashMap::new(),
             notice: None,
             launcher: None,
             worktree_dialog: None,
@@ -158,6 +180,8 @@ impl Superior {
             forge_projects: HashMap::new(),
             dashboard: dashboard::Dashboard::new(cx),
             add_project: None,
+            usage_reset: HashMap::new(),
+            reset_keys: HashMap::new(),
             next_id: 1,
             focus,
             _usage_loop: usage_loop,
@@ -166,6 +190,7 @@ impl Superior {
             _appearance: appearance,
         };
         this.apply_appearance(window);
+        this.load_usage_cache();
         this.refresh_active_git(cx);
         this.resolve_forge_projects(cx);
         let ids: Vec<String> = this.state.workspaces.iter().map(|w| w.id.clone()).collect();
@@ -182,6 +207,7 @@ impl Superior {
             .flat_map(|p| p.sessions.iter().map(|s| (s.id, s.term.read(cx).activity())))
             .collect();
         now.sort_by_key(|(id, _)| *id);
+        self.poll_chats(cx);
         if now != self.activity {
             self.activity = now;
             cx.notify();
@@ -383,38 +409,13 @@ impl Superior {
             let _ = this.update(cx, |this, cx| {
                 this.notice = this.state.add_profile(provider, &path).err();
                 this.save();
-                this.refresh_usage(cx);
+                this.refresh_usage(crate::usage_cache::Refresh::Due, cx);
                 cx.notify();
             });
         })
         .detach();
     }
 
-    /// Fetch usage for every profile shown in the footer, off the main thread.
-    pub fn refresh_usage(&mut self, cx: &mut Context<Self>) {
-        if self.usage_loading {
-            return;
-        }
-        let profiles: Vec<_> = self.state.profiles.iter().filter(|p| p.show_usage).cloned().collect();
-        if profiles.is_empty() {
-            return;
-        }
-        self.usage_loading = true;
-        cx.notify();
-        let fetch = cx.background_executor().spawn(async move {
-            profiles.iter().map(|p| (p.id.clone(), usage::fetch(p))).collect::<Vec<_>>()
-        });
-        cx.spawn(async move |this, cx| {
-            let results = fetch.await;
-            let _ = this.update(cx, |this, cx| {
-                this.usage.extend(results);
-                this.usage_loading = false;
-                this.usage_updated = Some(now_ms());
-                cx.notify();
-            });
-        })
-        .detach();
-    }
 }
 
 impl Render for Superior {

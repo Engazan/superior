@@ -67,6 +67,7 @@ pub struct Filter {
     pub mine: bool,
 }
 
+#[derive(Clone)]
 pub struct ItemList {
     pub items: Vec<Item>,
     /// More items exist than were read.
@@ -100,7 +101,7 @@ pub fn parse_time(s: &str) -> Option<i64> {
     Some(secs)
 }
 
-fn login(user: &Value) -> String {
+pub(super) fn login(user: &Value) -> String {
     [str_of(user, "login"), str_of(user, "username")].into_iter().find(|s| !s.is_empty()).unwrap_or("").to_string()
 }
 
@@ -205,20 +206,23 @@ fn kind_path(forge: Forge, kind: Kind) -> &'static str {
     }
 }
 
-fn valid_repo(forge: Forge, full_name: &str) -> bool {
+pub(super) fn valid_repo(forge: Forge, full_name: &str) -> bool {
     let parts: Vec<&str> = full_name.split('/').collect();
     let shape = if forge == Forge::Gitlab { parts.len() >= 2 } else { parts.len() == 2 };
     shape && parts.iter().all(|p| !p.is_empty() && *p != ".." && p.chars().all(|c| c.is_alphanumeric() || "_.-".contains(c)))
 }
 
+/// The token owner: (id, login).
+pub type Me = (String, String);
+
 /// Current user: (id, login).
-fn me(integration: &Integration, token: &str) -> Result<(String, String), ForgeError> {
+pub(super) fn me(integration: &Integration, token: &str) -> Result<(String, String), ForgeError> {
     let user = get(integration.forge, &integration.base_url, token, "/user")?;
     let id = user["id"].as_u64().map(|i| i.to_string()).unwrap_or_default();
     Ok((id, login(&user)))
 }
 
-fn assigned_to(row: &Value, me: &(String, String)) -> bool {
+pub(super) fn assigned_to(row: &Value, me: &Me) -> bool {
     let mut users: Vec<&Value> = row["assignees"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
     if row["assignee"].is_object() {
         users.push(&row["assignee"]);
@@ -230,64 +234,69 @@ fn assigned_to(row: &Value, me: &(String, String)) -> bool {
 }
 
 pub fn list(integration: &Integration, token: &str, full_name: &str, filter: Filter) -> Result<ItemList, ForgeError> {
+    let me = if filter.mine { Some(me(integration, token)?) } else { None };
+    list_as(integration, token, full_name, filter, me.as_ref())
+}
+
+/// Read up to `MAX_PAGES` pages of `base?params`; returns `true` when cut off.
+pub(super) fn pages(integration: &Integration, token: &str, base: &str, params: &str, mut row: impl FnMut(&Value)) -> Result<bool, ForgeError> {
+    let size_key = if integration.forge == Forge::Gitea { "limit" } else { "per_page" };
+    for page in 1..=MAX_PAGES {
+        let path = format!("{base}?{params}&{size_key}={PAGE_SIZE}&page={page}");
+        let data = get(integration.forge, &integration.base_url, token, &path)?;
+        let rows = data.as_array().ok_or(ForgeError::Http(200))?;
+        rows.iter().for_each(&mut row);
+        if rows.len() < PAGE_SIZE {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+pub(super) fn open_state(forge: Forge) -> &'static str {
+    if forge == Forge::Gitlab { "opened" } else { "open" }
+}
+
+/// `me`: only items assigned to this user.
+pub(super) fn list_as(integration: &Integration, token: &str, full_name: &str, filter: Filter, me: Option<&Me>) -> Result<ItemList, ForgeError> {
     let forge = integration.forge;
     if !valid_repo(forge, full_name) {
         return Err(ForgeError::InvalidRepo);
     }
-    let me = if filter.mine { Some(me(integration, token)?) } else { None };
-    let state = match (filter.open_only, forge) {
-        (false, _) => "all",
-        (true, Forge::Gitlab) => "opened",
-        (true, _) => "open",
-    };
+    let state = if filter.open_only { open_state(forge) } else { "all" };
     let mut params = format!("state={state}");
     if forge == Forge::Gitlab {
         params.push_str("&scope=all");
-        if let Some((id, _)) = &me {
+        if let Some((id, _)) = me {
             params.push_str(&format!("&assignee_id={id}"));
         }
     }
-    if let (Some((_, name)), Forge::Github, Kind::Issue) = (&me, forge, filter.kind) {
+    if let (Some((_, name)), Forge::Github, Kind::Issue) = (me, forge, filter.kind) {
         params.push_str(&format!("&assignee={name}"));
     }
     if forge == Forge::Gitea && filter.kind == Kind::Issue {
         params.push_str("&type=issues");
     }
-    let size_key = if forge == Forge::Gitea { "limit" } else { "per_page" };
-    let base = format!("{}/{}", repo_path(forge, full_name), kind_path(forge, filter.kind));
     let mut items: Vec<Item> = Vec::new();
-    let mut truncated = false;
-    for page in 1..=MAX_PAGES {
-        let path = format!("{base}?{params}&{size_key}={PAGE_SIZE}&page={page}");
-        let data = get(forge, &integration.base_url, token, &path)?;
-        let rows = data.as_array().ok_or(ForgeError::Http(200))?;
-        for row in rows {
-            let is_pull = row.get("pull_request").is_some_and(|v| !v.is_null());
-            if filter.kind == Kind::Issue && is_pull {
-                continue;
-            }
-            if me.as_ref().is_some_and(|m| !assigned_to(row, m)) {
-                continue;
-            }
-            if let Some(item) = normalize(row, filter.kind) {
-                if !filter.open_only || item.state == ItemState::Open {
-                    if !items.iter().any(|i| i.id == item.id) {
-                        items.push(item);
-                    }
-                }
+    let truncated = pages(integration, token, &base_path(forge, full_name, filter.kind), &params, |row| {
+        let is_pull = row.get("pull_request").is_some_and(|v| !v.is_null());
+        if (filter.kind == Kind::Issue && is_pull) || me.is_some_and(|m| !assigned_to(row, m)) {
+            return;
+        }
+        if let Some(item) = normalize(row, filter.kind) {
+            if (!filter.open_only || item.state == ItemState::Open) && !items.iter().any(|i| i.id == item.id) {
+                items.push(item);
             }
         }
-        if rows.len() < PAGE_SIZE {
-            break;
-        }
-        if page == MAX_PAGES {
-            truncated = true;
-        }
-    }
+    })?;
     items.sort_by(|a, b| {
         (b.state == ItemState::Open).cmp(&(a.state == ItemState::Open)).then(b.updated_at.cmp(&a.updated_at))
     });
     Ok(ItemList { items, truncated })
+}
+
+pub(super) fn base_path(forge: Forge, full_name: &str, kind: Kind) -> String {
+    format!("{}/{}", repo_path(forge, full_name), kind_path(forge, kind))
 }
 
 #[cfg(test)]

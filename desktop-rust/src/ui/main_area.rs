@@ -6,7 +6,7 @@ use crate::theme;
 use gpui::{div, prelude::*, AnyElement, Context, Window};
 
 impl Superior {
-    pub(super) fn render_main(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let notice = self.notice.clone().map(|text| {
             div()
                 .flex()
@@ -31,7 +31,7 @@ impl Superior {
                     .on_click(cx.listener(|this, _, window, cx| this.add_workspace_dialog(window, cx)))
                     .into_any_element(),
             )
-        } else if let Some(panes) = self.state.active_target().and_then(|t| self.render_panes(&t, cx)) {
+        } else if let Some(panes) = self.state.active_target().and_then(|t| self.render_panes(&t, window, cx)) {
             div().flex_1().min_h_0().bg(theme::c(theme::term_bg())).child(panes).into_any_element()
         } else {
             self.empty_state(

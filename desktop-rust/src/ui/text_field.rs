@@ -66,25 +66,59 @@ impl TextField {
         true
     }
 
-    /// The field; `focused` draws the accent border and caret.
+    /// The field; `focused` draws the accent border and a caret right after
+    /// the text. Multi-line fields grow with their lines, top aligned.
     pub fn render_field(&self, placeholder: &str, focused: bool) -> Div {
-        let caret = div().flex_none().w(px(1.5)).h(px(16.0)).bg(theme::accent());
-        let text = if self.text.is_empty() {
-            div().text_color(theme::fg_muted()).child(placeholder.to_string())
+        let caret = || div().flex_none().w(px(1.5)).h(px(16.0)).bg(theme::accent());
+        let shown = self.shown();
+        let mut lines: Vec<String> = if self.multiline { shown.split('\n').map(str::to_string).collect() } else { vec![shown] };
+        let last = lines.pop().unwrap_or_default();
+        let last_line = if self.text.is_empty() {
+            div()
+                .flex()
+                .items_center()
+                .min_w_0()
+                .when(focused, |el| el.child(caret()))
+                .child(div().truncate().text_color(theme::fg_muted()).child(placeholder.to_string()))
         } else {
-            div().truncate().child(self.shown())
+            div()
+                .flex()
+                .items_center()
+                .min_w_0()
+                .child(div().min_w_0().when(!self.multiline, |el| el.truncate()).child(last))
+                .when(focused, |el| el.child(caret()))
         };
-        div()
+        let frame = div()
             .flex()
-            .when(!self.multiline, |el| el.items_center().h(px(30.0)))
-            .when(self.multiline, |el| el.items_end().min_h(px(64.0)).py_1p5())
             .px_2()
             .rounded_md()
             .bg(theme::bar())
             .border_1()
-            .border_color(if focused { theme::accent() } else { theme::edge() })
-            .child(div().flex_1().min_w_0().child(text))
-            .when(focused, |el| el.child(caret))
+            .border_color(if focused { theme::accent() } else { theme::edge() });
+        if self.multiline {
+            frame
+                .flex_col()
+                .min_h(px(64.0))
+                .py_1p5()
+                .children(lines.into_iter().map(|l| div().min_h(px(20.0)).child(l)))
+                .child(last_line.min_h(px(20.0)))
+        } else {
+            frame.items_center().h(px(30.0)).child(last_line.flex_1())
+        }
+    }
+
+    /// Only the lines and the caret, without border (for custom frames).
+    pub fn render_lines(&self, placeholder: &str, focused: bool) -> Div {
+        let caret = || div().flex_none().w(px(1.5)).h(px(16.0)).bg(theme::accent());
+        let mut lines: Vec<String> = self.shown().split('\n').map(str::to_string).collect();
+        let last = lines.pop().unwrap_or_default();
+        let last_line = div().flex().items_center().min_h(px(20.0));
+        let last_line = if self.text.is_empty() {
+            last_line.when(focused, |el| el.child(caret())).child(div().text_color(theme::fg_muted()).child(placeholder.to_string()))
+        } else {
+            last_line.child(last).when(focused, |el| el.child(caret()))
+        };
+        div().flex().flex_col().children(lines.into_iter().map(|l| div().min_h(px(20.0)).child(l))).child(last_line)
     }
 
     pub fn render(&self, placeholder: &str) -> Div {

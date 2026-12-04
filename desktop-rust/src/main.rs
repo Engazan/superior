@@ -1,6 +1,7 @@
 //! Superior desktop app, Rust + GPUI rewrite (work in progress).
 
 mod agents;
+mod chat;
 mod forge;
 mod git;
 mod gitdata;
@@ -8,6 +9,8 @@ mod panes;
 mod profiles;
 mod icons;
 mod usage;
+mod usage_cache;
+mod usage_reset;
 mod state;
 mod terminal;
 mod theme;
@@ -42,7 +45,35 @@ fn key_bindings() -> Vec<KeyBinding> {
     ]
 }
 
+/// Variables that tie a process to the agent session that started this app
+/// (for example `cargo run` inside Claude Code). Terminals must not inherit
+/// them: Claude Code then stops saving its transcript, and the "default"
+/// account would use the parent's config folder.
+const INHERITED_AGENT_VARS: &[&str] = &[
+    "CLAUDECODE",
+    "CLAUDE_PID",
+    "CLAUDE_EFFORT",
+    "CLAUDE_CONFIG_DIR",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_CHILD_NOTES_DIR",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_SSE_PORT",
+    "CODEX_HOME",
+    "CODEX_THREAD_ID",
+    "CODEX_SANDBOX",
+    "CODEX_SANDBOX_NETWORK_DISABLED",
+];
+
 fn main() {
+    // Before any thread starts: removing variables is not thread safe.
+    for var in INHERITED_AGENT_VARS {
+        std::env::remove_var(var);
+    }
     Application::new().with_assets(icons::Assets).run(|cx: &mut App| {
         cx.bind_keys(key_bindings());
         cx.on_action(|_: &Quit, cx| cx.quit());

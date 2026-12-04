@@ -2,6 +2,7 @@
 
 use super::{MainView, Session, Superior, TargetPanes};
 use crate::agents::{process_spec, Launch};
+use crate::chat::ChatLog;
 use crate::panes::{Direction, PaneNode};
 use crate::state::Target;
 use crate::terminal::{self, Terminal};
@@ -37,8 +38,13 @@ impl Superior {
             Launch::Agent(p) => (Some(p.provider), Some(p.label().into())),
             Launch::Shell => (None, None),
         };
-        let spec = process_spec(&launch, &self.state.settings);
-        let spawned = match terminal::spawn(spec, cwd) {
+        let session_id = uuid::Uuid::new_v4().to_string();
+        let spec = process_spec(&launch, &self.state.settings, Some(&session_id));
+        let chat_log = match &launch {
+            Launch::Agent(p) => Some(ChatLog::new(p.provider, p.dir.clone(), cwd.clone(), session_id)),
+            Launch::Shell => None,
+        };
+        let spawned = match terminal::spawn(spec, cwd.clone()) {
             Ok(spawned) => spawned,
             Err(err) => {
                 self.notice = Some(format!("Cannot start terminal: {err}"));
@@ -49,6 +55,7 @@ impl Superior {
         let style = self.style();
         let term = cx.new(|cx| Terminal::new(spawned, style, cx));
         cx.observe(&term, |_, _, cx| cx.notify()).detach();
+        let chat = chat_log.map(|log| super::chat_view::ChatPane::new(log, cx));
         let id = self.next_id();
         let split_id = self.next_id();
         let panes = self.panes.entry(target).or_default();
@@ -60,7 +67,7 @@ impl Superior {
             }
             (None, _) => PaneNode::Leaf(id),
         });
-        panes.sessions.push(Session { id, term: term.clone(), provider, account });
+        panes.sessions.push(Session { id, term: term.clone(), provider, account, chat, show_chat: false });
         panes.maximized = None;
         panes.focused = Some(id);
         self.view = MainView::Terminals;

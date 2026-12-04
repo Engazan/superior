@@ -94,6 +94,8 @@ impl Superior {
     }
 
     fn render_item_row(&self, item: &Item, selected: bool, now: i64, cx: &mut Context<Self>) -> AnyElement {
+        let waiting = item.state == ItemState::Open
+            && self.dashboard.review_state(item.id) == Some(crate::forge::attention::ReviewState::Pending);
         let (glyph, color, _) = state_style(item);
         let id = item.id;
         let updated = item.updated_at.map(|t| relative_time(t, now)).unwrap_or_default();
@@ -130,6 +132,7 @@ impl Superior {
                             .gap_1p5()
                             .text_xs()
                             .text_color(theme::fg_muted())
+                            .when(waiting, |el| el.child(flag("Waiting for your review", theme::warn())))
                             .children(flags(item))
                             .child(div().font_family(theme::mono()).child(item.reference()))
                             .child(updated)
@@ -386,9 +389,19 @@ impl Superior {
         let d = &self.dashboard;
         let visible: Vec<Item> = d.visible().into_iter().cloned().collect();
         let selected = d.selected_item().cloned();
-        let truncated = d.truncated;
-        let empty = visible.is_empty() && !d.loading;
-        let (open, closed): (Vec<Item>, Vec<Item>) = visible.into_iter().partition(|i| i.state == ItemState::Open);
+        let truncated = d.truncated && d.view == super::DashView::Items;
+        let loading = if d.view == super::DashView::Items { d.loading } else { d.summary_loading };
+        let empty = visible.is_empty() && !loading;
+        // Groups: waiting for review first, then open, then closed.
+        let waiting = |i: &Item| d.review_state(i.id) == Some(crate::forge::attention::ReviewState::Pending);
+        let (pending, rest): (Vec<Item>, Vec<Item>) =
+            visible.into_iter().partition(|i| d.kind == Kind::Merge && d.view != super::DashView::Blocked && waiting(i));
+        let (open, closed): (Vec<Item>, Vec<Item>) = rest.into_iter().partition(|i| i.state == ItemState::Open);
+        let open_label = match d.view {
+            super::DashView::Blocked => "Blocked",
+            _ if !pending.is_empty() => "Other",
+            _ => "Open",
+        };
         let group = |label: &'static str, n: usize| {
             div()
                 .flex()
@@ -409,9 +422,14 @@ impl Superior {
             list.push(div().px_3().py_1().text_xs().text_color(theme::fg_muted()).child("Showing the first 300 items.").into_any_element());
         }
         if empty {
-            list.push(div().p_6().flex().justify_center().text_color(theme::fg_muted()).child("Nothing here.").into_any_element());
+            let text = match self.dashboard.view {
+                super::DashView::Reviews => "No open review requests for this account.",
+                super::DashView::Blocked => "None of your open changes is blocked.",
+                super::DashView::Items => "Nothing here.",
+            };
+            list.push(div().p_6().flex().justify_center().text_color(theme::fg_muted()).child(text).into_any_element());
         }
-        for (label, items) in [("Open", &open), ("Closed", &closed)] {
+        for (label, items) in [("Waiting for your review", &pending), (open_label, &open), ("Closed", &closed)] {
             if items.is_empty() {
                 continue;
             }
@@ -442,6 +460,7 @@ impl Superior {
                             .min_w_0()
                             .border_r_1()
                             .border_color(theme::edge())
+                            .child(self.render_tiles(cx))
                             .child(tabs)
                             .child(toolbar)
                             .child(div().id("dash-list").flex().flex_col().flex_1().overflow_y_scroll().children(list)),

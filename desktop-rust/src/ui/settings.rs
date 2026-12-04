@@ -113,7 +113,7 @@ impl Superior {
                 "Refresh now",
                 "Reads OAuth tokens locally. Tokens never leave this machine except to the provider.",
                 outlined("refresh-now", if self.usage_loading { "Refreshing…" } else { "Refresh" })
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh_usage(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.refresh_usage(crate::usage_cache::Refresh::Manual, cx))),
             ));
 
         let section = self.settings_section;

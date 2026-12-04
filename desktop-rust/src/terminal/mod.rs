@@ -270,6 +270,30 @@ impl Terminal {
         self.write(text.into_bytes());
     }
 
+    /// Type `text` as one prompt and press Enter (used by the chat view).
+    pub fn submit(&mut self, text: &str, cx: &mut Context<Self>) {
+        let text = text.replace('\x1b', "").replace("\r\n", "\n");
+        let bracketed = self.term.lock().mode().contains(TermMode::BRACKETED_PASTE);
+        let body = if text.contains('\n') && bracketed {
+            format!("\x1b[200~{text}\x1b[201~")
+        } else {
+            text.replace('\n', " ")
+        };
+        self.last_input = Some(Instant::now());
+        self.write(body.into_bytes());
+        // A separate Enter, so the agent does not take it as part of the paste.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(120)).await;
+            let _ = this.update(cx, |this, _| this.write(&b"\r"[..]));
+        })
+        .detach();
+    }
+
+    /// Esc: stops the agent's current turn.
+    pub fn interrupt(&mut self) {
+        self.write(&b"\x1b"[..]);
+    }
+
     pub fn copy(&mut self, cx: &mut Context<Self>) {
         if let Some(text) = self.term.lock().selection_to_string().filter(|t| !t.is_empty()) {
             cx.write_to_clipboard(ClipboardItem::new_string(text));

@@ -1,0 +1,293 @@
+//! Chat layer of an agent pane. The chat follows the agent's session log;
+//! the composer types into the same terminal, so both layers stay in step
+//! and switching between them is instant.
+
+use super::text_field::TextField;
+use super::Superior;
+use crate::chat::{ChatItem, ChatKind, ChatLog};
+use crate::state::Target;
+use crate::terminal::Activity;
+use crate::theme;
+use gpui::{div, prelude::*, px, AnyElement, Context, Div, FocusHandle, FontWeight, KeyDownEvent, ScrollHandle, Window};
+use std::path::PathBuf;
+
+pub struct ChatPane {
+    pub log: ChatLog,
+    pub composer: TextField,
+    pub focus: FocusHandle,
+    pub scroll: ScrollHandle,
+}
+
+impl ChatPane {
+    pub fn new(log: ChatLog, cx: &mut Context<Superior>) -> Self {
+        Self { log, composer: TextField::multiline(), focus: cx.focus_handle(), scroll: ScrollHandle::new() }
+    }
+
+    fn near_bottom(&self) -> bool {
+        let max = self.scroll.max_offset().height;
+        max - (-self.scroll.offset().y) < px(80.0)
+    }
+}
+
+/// Assistant text: fenced code blocks in the monospace font, the rest as lines.
+fn assistant_body(text: &str) -> Div {
+    let mut out = div().flex().flex_col().gap_0p5();
+    let mut code: Option<Vec<String>> = None;
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            match code.take() {
+                Some(lines) => {
+                    out = out.child(
+                        div()
+                            .my_1()
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .bg(theme::bar())
+                            .font_family(theme::mono())
+                            .text_xs()
+                            .children(lines.into_iter().map(|l| div().child(if l.is_empty() { " ".to_string() } else { l }))),
+                    );
+                }
+                None => code = Some(Vec::new()),
+            }
+            continue;
+        }
+        match code.as_mut() {
+            Some(lines) => lines.push(line.to_string()),
+            None if line.trim().is_empty() => out = out.child(div().h(px(6.0))),
+            None => out = out.child(div().child(line.to_string())),
+        }
+    }
+    if let Some(lines) = code {
+        out = out.child(div().font_family(theme::mono()).text_xs().children(lines.into_iter().map(|l| div().child(l))));
+    }
+    out
+}
+
+fn render_item(item: &ChatItem) -> Div {
+    match item.kind {
+        ChatKind::User => div().flex().justify_end().child(
+            div()
+                .max_w(relative_width())
+                .px_3()
+                .py_2()
+                .rounded_lg()
+                .bg(theme::accent_bg())
+                .children(item.text.lines().map(|l| div().child(l.to_string()))),
+        ),
+        ChatKind::Assistant => div().flex().justify_start().child(
+            div()
+                .max_w(gpui::relative(0.9))
+                .px_3()
+                .py_2()
+                .rounded_lg()
+                .bg(theme::panel())
+                .border_1()
+                .border_color(theme::edge())
+                .child(assistant_body(&item.text)),
+        ),
+        ChatKind::Tool => div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_xs()
+            .text_color(theme::fg_muted())
+            .child(div().flex_none().size(px(6.0)).rounded_full().bg(theme::fg_muted()))
+            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(item.title.clone()))
+            .child(div().min_w_0().truncate().font_family(theme::mono()).child(item.text.clone())),
+    }
+}
+
+fn relative_width() -> gpui::DefiniteLength {
+    gpui::relative(0.8)
+}
+
+impl Superior {
+    /// Read new log lines of every chat; keep open chats scrolled to the end.
+    pub(super) fn poll_chats(&mut self, cx: &mut Context<Self>) {
+        let taken: Vec<PathBuf> = self
+            .panes
+            .values()
+            .flat_map(|p| p.sessions.iter().filter_map(|s| s.chat.as_ref().and_then(|c| c.log.path.clone())))
+            .collect();
+        let mut changed = false;
+        for panes in self.panes.values_mut() {
+            for session in &mut panes.sessions {
+                let showing = session.show_chat;
+                let Some(chat) = session.chat.as_mut() else { continue };
+                let follow = chat.near_bottom();
+                if chat.log.poll(&taken) {
+                    changed |= showing;
+                    if showing && follow {
+                        chat.scroll.scroll_to_bottom();
+                    }
+                }
+            }
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// Switch a pane between its terminal and its chat.
+    pub(super) fn toggle_chat(&mut self, target: &Target, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.panes.get_mut(target).and_then(|p| p.sessions.iter_mut().find(|s| s.id == id)) else { return };
+        if session.chat.is_none() {
+            return;
+        }
+        session.show_chat ^= true;
+        if let Some(chat) = session.chat.as_ref().filter(|_| session.show_chat) {
+            chat.scroll.scroll_to_bottom();
+            window.focus(&chat.focus);
+        } else {
+            crate::terminal::focus(&session.term, window, cx);
+        }
+        self.mark_focused(id, cx);
+        cx.notify();
+    }
+
+    fn send_chat(&mut self, target: &Target, id: u64, cx: &mut Context<Self>) {
+        let Some(session) = self.panes.get_mut(target).and_then(|p| p.sessions.iter_mut().find(|s| s.id == id)) else { return };
+        let Some(chat) = session.chat.as_mut() else { return };
+        let text = chat.composer.text.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        chat.composer.text.clear();
+        chat.scroll.scroll_to_bottom();
+        session.term.update(cx, |term, cx| term.submit(&text, cx));
+        cx.notify();
+    }
+
+    fn chat_key(&mut self, target: &Target, id: u64, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let k = &event.keystroke;
+        if k.key == "enter" && !k.modifiers.shift && !k.modifiers.alt {
+            cx.stop_propagation();
+            return self.send_chat(target, id, cx);
+        }
+        let Some(session) = self.panes.get_mut(target).and_then(|p| p.sessions.iter_mut().find(|s| s.id == id)) else { return };
+        if k.key == "escape" {
+            session.term.update(cx, |term, _| term.interrupt());
+            cx.stop_propagation();
+            return;
+        }
+        let Some(chat) = session.chat.as_mut() else { return };
+        // Shift+Enter adds a line; the field treats Enter as a new line.
+        if chat.composer.key(k, || cx.read_from_clipboard().and_then(|c| c.text())) {
+            cx.stop_propagation();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn render_chat(&mut self, target: &Target, id: u64, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let session = self.panes.get(target)?.session(id)?;
+        let chat = session.chat.as_ref()?;
+        let working = session.term.read(cx).activity() == Activity::Working;
+        let focused = chat.focus.is_focused(window);
+        let empty = chat.log.items.is_empty();
+        let waiting = chat.log.path.is_none();
+        let (key_target, send_target, focus_handle) = (target.clone(), target.clone(), chat.focus.clone());
+        let messages = div()
+            .id(("chat-messages", id))
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&chat.scroll)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .px_4()
+                    .py_3()
+                    .when(empty, |el| {
+                        el.child(div().py_8().flex().justify_center().text_color(theme::fg_muted()).child(if waiting {
+                            "Waiting for the agent's session. Send the first message."
+                        } else {
+                            "No messages yet."
+                        }))
+                    })
+                    .children(chat.log.items.iter().map(render_item))
+                    .when(working, |el| el.child(div().text_xs().text_color(theme::fg_muted()).child("Working…  Esc stops it."))),
+            );
+        let can_send = !chat.composer.text.trim().is_empty();
+        let composer = div()
+            .id(("chat-composer", id))
+            .flex_none()
+            .px_3()
+            .pt_2()
+            .pb_3()
+            .track_focus(&chat.focus)
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| this.chat_key(&key_target, id, event, cx)))
+            .on_click(cx.listener(move |_, _, window, cx| {
+                window.focus(&focus_handle);
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .px_3()
+                    .pt_2p5()
+                    .pb_2()
+                    .rounded_xl()
+                    .bg(theme::panel())
+                    .border_1()
+                    .border_color(if focused { theme::accent() } else { theme::edge() })
+                    .shadow_sm()
+                    .cursor_text()
+                    .child(
+                        div()
+                            .id(("chat-input", id))
+                            .max_h(px(220.0))
+                            .overflow_y_scroll()
+                            .child(chat.composer.render_lines("Message the agent…", focused)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(theme::fg_muted())
+                                    .child("Enter sends · Shift+Enter new line · Esc stops · prompts show in the terminal"),
+                            )
+                            .child(
+                                div()
+                                    .id(("chat-send", id))
+                                    .flex_none()
+                                    .px_3()
+                                    .py_1()
+                                    .rounded_lg()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .when(can_send, |el| {
+                                        el.cursor_pointer().bg(theme::accent()).text_color(gpui::white()).hover(|s| s.opacity(0.9))
+                                    })
+                                    .when(!can_send, |el| el.bg(theme::hover()).text_color(theme::fg_muted()))
+                                    .on_click(cx.listener(move |this, _, _, cx| this.send_chat(&send_target, id, cx)))
+                                    .child("Send"),
+                            ),
+                    ),
+            );
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .bg(theme::c(theme::term_bg()))
+                .child(messages)
+                .child(composer)
+                .into_any_element(),
+        )
+    }
+}

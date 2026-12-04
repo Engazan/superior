@@ -1,6 +1,6 @@
 //! Status bar: workspace, branch, terminal count and account usage per profile.
 
-use super::widgets::{badge, Tooltip};
+use super::widgets::badge;
 use crate::icons::provider_icon;
 use super::Superior;
 use crate::theme;
@@ -8,7 +8,7 @@ use crate::usage::{now_ms, UsageReading, UsageStatus};
 use gpui::{div, prelude::*, px, AnyElement, Context, Window};
 
 /// Percent of the limit that is still available.
-fn remaining(used: f64) -> f64 {
+pub(super) fn remaining(used: f64) -> f64 {
     (100.0 - used).clamp(0.0, 100.0)
 }
 
@@ -28,23 +28,6 @@ pub fn until(reset_ms: i64) -> Option<String> {
     })
 }
 
-/// Full detail for the hover tooltip of a usage chip.
-fn tooltip_text(label: &str, reading: Option<&UsageReading>) -> String {
-    let Some(r) = reading else { return format!("{label}: loading…") };
-    if r.status != UsageStatus::Ready {
-        return format!("{label}: {}", r.status.label());
-    }
-    let mut parts = vec![match &r.plan {
-        Some(plan) => format!("{label} ({plan})"),
-        None => label.to_string(),
-    }];
-    for w in &r.windows {
-        let reset = w.resets_at.and_then(until).map(|t| format!(", resets in {t}")).unwrap_or_default();
-        parts.push(format!("{}: {:.0}% left ({:.0}% used){reset}", w.label, remaining(w.used_percent), w.used_percent));
-    }
-    parts.join("\n")
-}
-
 impl Superior {
     pub(super) fn render_footer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let shown: Vec<_> = self.state.profiles.iter().filter(|p| p.show_usage).cloned().collect();
@@ -60,9 +43,13 @@ impl Superior {
                 .items_center()
                 .gap_1()
                 .child(provider_icon(profile.provider, 13.0))
-                .tooltip(Tooltip::text(tooltip_text(&profile.label(), reading)));
+                .hoverable_tooltip(super::usage_card::card(cx.entity().downgrade(), profile.id.clone()));
             if !compact {
                 chip = chip.child(div().pl_0p5().text_color(theme::fg_dim()).child(profile.label()));
+            }
+            let stale = self.usage_meta.get(&profile.id).is_some_and(|m| m.error.is_some());
+            if stale && reading.is_some_and(|r| r.status == UsageStatus::Ready) {
+                chip = chip.opacity(0.6);
             }
             match reading {
                 Some(r) if r.status == UsageStatus::Ready => {
@@ -93,10 +80,20 @@ impl Superior {
             .text_xs()
             .text_color(theme::fg_muted())
             .overflow_x_scroll()
-            .cursor_pointer()
+            .child(
+                div()
+                    .id("usage-refresh")
+                    .flex_none()
+                    .px_1()
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .text_color(if self.usage_loading { theme::accent() } else { theme::fg_muted() })
+                    .hover(|s| s.bg(theme::hover()).text_color(theme::fg()))
+                    .tooltip(super::widgets::Tooltip::text("Refresh usage (each account at most once a minute)"))
+                    .on_click(cx.listener(|this, _, _, cx| this.refresh_usage(crate::usage_cache::Refresh::Manual, cx)))
+                    .child("↻"),
+            )
             .children(chips)
-            .child(div().text_color(if self.usage_loading { theme::accent() } else { theme::fg_muted() }).child("↻"))
-            .on_click(cx.listener(|this, _, _, cx| this.refresh_usage(cx)))
             .into_any_element()
     }
 }

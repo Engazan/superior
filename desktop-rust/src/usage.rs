@@ -3,12 +3,13 @@
 
 use crate::agents::Provider;
 use crate::state::AgentProfile;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UsageStatus {
     Ready,
     NotSignedIn,
@@ -31,7 +32,7 @@ impl UsageStatus {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct UsageWindow {
     pub label: String,
     pub used_percent: f64,
@@ -39,16 +40,25 @@ pub struct UsageWindow {
     pub resets_at: Option<i64>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UsageReading {
     pub status: UsageStatus,
     pub plan: Option<String>,
     pub windows: Vec<UsageWindow>,
+    /// Codex free resets; `None` for Claude or when unknown.
+    pub reset_credits: Option<crate::usage_reset::ResetCredits>,
+    /// Codex account the credits belong to (see `usage_reset::fingerprint`).
+    /// Not cached: a reset needs a fresh reading.
+    #[serde(skip)]
+    pub fingerprint: Option<String>,
+    /// Wait the server asked for after a 429.
+    #[serde(skip)]
+    pub retry_after_ms: Option<i64>,
 }
 
 impl UsageReading {
-    fn status(status: UsageStatus) -> Self {
-        Self { status, plan: None, windows: Vec::new() }
+    pub fn status(status: UsageStatus) -> Self {
+        Self { status, plan: None, windows: Vec::new(), reset_credits: None, fingerprint: None, retry_after_ms: None }
     }
 
 }
@@ -154,41 +164,65 @@ fn keychain_credentials(_profile: &AgentProfile) -> Option<Value> {
     None
 }
 
-/// Read the profile's OAuth token and ask the provider for its usage windows.
-/// Errors map to a fixed status so tokens never reach logs or the UI.
-pub fn fetch(profile: &AgentProfile) -> UsageReading {
+/// A profile's OAuth token, read locally. Never logged or shown.
+pub struct Credentials {
+    provider: Provider,
+    token: String,
+    account: Option<String>,
+    plan: Option<String>,
+}
+
+impl Credentials {
+    /// Same value for profiles signed in to the same account.
+    pub fn account_key(&self) -> String {
+        crate::usage_reset::fingerprint(self.account.as_deref().unwrap_or(""), &self.token)
+    }
+}
+
+/// Read the profile's token. Errors are final readings (not signed in, expired).
+pub fn credentials(profile: &AgentProfile) -> Result<Credentials, UsageReading> {
     let credentials = match profile.provider {
         Provider::Claude => keychain_credentials(profile).or_else(|| read_json(&profile.dir.join(".credentials.json"))),
         Provider::Codex => read_json(&profile.dir.join("auth.json")),
     };
-    let Some(credentials) = credentials else { return UsageReading::status(UsageStatus::NotSignedIn) };
+    let Some(credentials) = credentials else { return Err(UsageReading::status(UsageStatus::NotSignedIn)) };
     let (auth_key, token_key) = match profile.provider {
         Provider::Claude => ("claudeAiOauth", "accessToken"),
         Provider::Codex => ("tokens", "access_token"),
     };
     let auth = credentials.get(auth_key).cloned().unwrap_or(Value::Null);
     let Some(token) = auth.get(token_key).and_then(Value::as_str).filter(|t| !t.is_empty()) else {
-        return UsageReading::status(UsageStatus::Unavailable);
+        return Err(UsageReading::status(UsageStatus::Unavailable));
     };
     if auth.get("expiresAt").and_then(Value::as_i64).is_some_and(|exp| exp < now_ms()) {
-        return UsageReading::status(UsageStatus::Expired);
+        return Err(UsageReading::status(UsageStatus::Expired));
     }
+    Ok(Credentials {
+        provider: profile.provider,
+        token: token.to_string(),
+        account: auth.get("account_id").and_then(Value::as_str).map(str::to_string),
+        plan: auth.get("subscriptionType").and_then(Value::as_str).map(str::to_string),
+    })
+}
 
+/// Ask the provider for the usage windows. Errors map to a fixed status so
+/// tokens never reach logs or the UI. A 429 keeps the server's Retry-After.
+pub fn fetch(creds: &Credentials) -> UsageReading {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(10)))
         .max_redirects(0)
         .http_status_as_error(false)
         .build()
         .into();
-    let url = match profile.provider {
+    let url = match creds.provider {
         Provider::Claude => "https://api.anthropic.com/api/oauth/usage",
         Provider::Codex => "https://chatgpt.com/backend-api/wham/usage",
     };
-    let mut request = agent.get(url).header("Authorization", &format!("Bearer {token}"));
-    match profile.provider {
+    let mut request = agent.get(url).header("Authorization", &format!("Bearer {}", creds.token));
+    match creds.provider {
         Provider::Claude => request = request.header("anthropic-beta", "oauth-2025-04-20"),
         Provider::Codex => {
-            if let Some(account) = auth.get("account_id").and_then(Value::as_str) {
+            if let Some(account) = &creds.account {
                 request = request.header("ChatGPT-Account-Id", account);
             }
         }
@@ -197,22 +231,36 @@ pub fn fetch(profile: &AgentProfile) -> UsageReading {
     match response.status().as_u16() {
         200..=299 => {}
         401 | 403 => return UsageReading::status(UsageStatus::Expired),
-        429 => return UsageReading::status(UsageStatus::RateLimited),
+        429 => {
+            let retry = response
+                .headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.trim().parse::<i64>().ok())
+                .filter(|s| *s > 0 && *s < 86_400);
+            return UsageReading { retry_after_ms: retry.map(|s| s * 1000), ..UsageReading::status(UsageStatus::RateLimited) };
+        }
         _ => return UsageReading::status(UsageStatus::Unavailable),
     }
     let Ok(data) = response.body_mut().read_json::<Value>() else {
         return UsageReading::status(UsageStatus::Unavailable);
     };
-    let windows = parse_windows(profile.provider, &data);
-    let plan = data
-        .get("plan_type")
-        .or_else(|| auth.get("subscriptionType"))
-        .and_then(Value::as_str)
-        .map(|p| p.chars().take(80).collect());
+    let windows = parse_windows(creds.provider, &data);
+    let plan = data.get("plan_type").and_then(Value::as_str).map(str::to_string).or_else(|| creds.plan.clone());
+    let (reset_credits, fingerprint) = match creds.provider {
+        Provider::Codex => (
+            crate::usage_reset::fetch_credits(&creds.token, creds.account.as_deref()),
+            Some(creds.account_key()),
+        ),
+        Provider::Claude => (None, None),
+    };
     UsageReading {
         status: if windows.is_empty() { UsageStatus::NoData } else { UsageStatus::Ready },
-        plan,
+        plan: plan.map(|p| p.chars().take(80).collect()),
         windows,
+        reset_credits,
+        fingerprint,
+        retry_after_ms: None,
     }
 }
 

@@ -2,6 +2,7 @@
 //! access token, repository lists, authenticated clone and the dashboard.
 //! Ported from the Electron app's `integrations.service.ts` and `forge-project.ts`.
 
+pub mod attention;
 pub mod dashboard;
 pub mod secrets;
 

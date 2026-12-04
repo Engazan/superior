@@ -52,7 +52,7 @@ impl Superior {
                         profile.show_usage ^= true;
                     }
                     this.save();
-                    this.refresh_usage(cx);
+                    this.refresh_usage(crate::usage_cache::Refresh::Due, cx);
                     cx.notify();
                 })))
                 .child(if p.builtin {
@@ -93,7 +93,7 @@ impl Superior {
                         let added = this.state.discover_profiles();
                         this.notice = (added == 0).then(|| "No new agent folders found in your home folder.".to_string());
                         this.save();
-                        this.refresh_usage(cx);
+                        this.refresh_usage(crate::usage_cache::Refresh::Due, cx);
                         cx.notify();
                     }))),
             );

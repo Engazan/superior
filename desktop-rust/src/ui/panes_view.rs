@@ -62,23 +62,23 @@ pub fn drop_side(bounds: Bounds<Pixels>, position: Point<Pixels>) -> Option<Dire
 }
 
 impl Superior {
-    pub(super) fn render_panes(&mut self, target: &Target, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_panes(&mut self, target: &Target, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let panes = self.panes.get(target)?;
         let tree = match panes.maximized.filter(|id| panes.session(*id).is_some()) {
             Some(id) => PaneNode::Leaf(id),
             None => panes.tree.clone()?,
         };
-        Some(div().size_full().p_1().child(self.render_node(target, &tree, cx)).into_any_element())
+        Some(div().size_full().p_1().child(self.render_node(target, &tree, window, cx)).into_any_element())
     }
 
-    fn render_node(&mut self, target: &Target, node: &PaneNode, cx: &mut Context<Self>) -> AnyElement {
+    fn render_node(&mut self, target: &Target, node: &PaneNode, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match node {
-            PaneNode::Leaf(id) => self.render_pane(target, *id, cx),
+            PaneNode::Leaf(id) => self.render_pane(target, *id, window, cx),
             PaneNode::Split { id, axis, ratio, first, second } => {
                 let (split, axis, ratio) = (*id, *axis, *ratio);
                 let row = axis == Axis::Horizontal;
-                let first = self.render_node(target, first, cx);
-                let second = self.render_node(target, second, cx);
+                let first = self.render_node(target, first, window, cx);
+                let second = self.render_node(target, second, window, cx);
                 let first_box = div().flex_none().overflow_hidden().child(first);
                 let first_box = if row { first_box.h_full().w(relative(ratio)) } else { first_box.w_full().h(relative(ratio)) };
                 let divider = div()
@@ -115,7 +115,7 @@ impl Superior {
         }
     }
 
-    fn render_pane(&mut self, target: &Target, id: u64, cx: &mut Context<Self>) -> AnyElement {
+    fn render_pane(&mut self, target: &Target, id: u64, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(panes) = self.panes.get(target) else { return div().into_any_element() };
         let Some(session) = panes.session(id) else { return div().into_any_element() };
         let several = panes.sessions.len() > 1;
@@ -132,6 +132,11 @@ impl Superior {
         let hint = self.drop_hint.filter(|(pane, _)| *pane == id).map(|(_, side)| side);
         let close_target = target.clone();
         let max_target = target.clone();
+        let chat_target = target.clone();
+        let has_chat = session.chat.is_some();
+        let show_chat = has_chat && session.show_chat;
+        let chat = if show_chat { self.render_chat(target, id, window, cx) } else { None };
+        let body = chat.unwrap_or_else(|| term.into_any_element());
 
         let header = div()
             .id(("pane-header", id))
@@ -178,6 +183,28 @@ impl Superior {
                             this.toggle_maximize(&max_target, id, window, cx);
                         }))
                         .child(crate::icons::icon(if maximized { "restore" } else { "maximize" }, 12.0, theme::fg_muted())),
+                )
+            })
+            .when(has_chat, |el| {
+                el.child(
+                    div()
+                        .id(("pane-chat", id))
+                        .p_1()
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .when(show_chat, |el| el.bg(theme::accent_bg()))
+                        .hover(|s| s.bg(theme::hover()))
+                        .tooltip(super::widgets::Tooltip::text(if show_chat { "Show terminal" } else { "Show chat" }))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.toggle_chat(&chat_target, id, window, cx);
+                        }))
+                        .child(crate::icons::icon(
+                            if show_chat { "terminal" } else { "chat" },
+                            12.0,
+                            if show_chat { theme::accent() } else { theme::fg_muted() },
+                        )),
                 )
             })
             .child(
@@ -241,7 +268,7 @@ impl Superior {
                 cx.notify();
             }))
             .child(header)
-            .child(div().flex_1().min_h_0().child(term))
+            .child(div().flex_1().min_h_0().child(body))
             .children(overlay)
             .into_any_element()
     }

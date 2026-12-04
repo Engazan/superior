@@ -85,7 +85,8 @@ pub fn default_shell(settings: &Settings) -> String {
     }
 }
 
-pub fn process_spec(launch: &Launch, settings: &Settings) -> ProcessSpec {
+/// `session_id`: Claude Code session to create, so its log can be found.
+pub fn process_spec(launch: &Launch, settings: &Settings, session_id: Option<&str>) -> ProcessSpec {
     let shell = default_shell(settings);
     let mut env = HashMap::from([
         ("TERM".to_string(), "xterm-256color".to_string()),
@@ -109,6 +110,12 @@ pub fn process_spec(launch: &Launch, settings: &Settings) -> ProcessSpec {
             if settings.skip_permissions {
                 command.push(' ');
                 command.push_str(profile.provider.skip_permissions_flag());
+            }
+            if let (Provider::Claude, Some(id)) = (profile.provider, session_id) {
+                if id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+                    command.push_str(" --session-id ");
+                    command.push_str(id);
+                }
             }
             let args = if cfg!(windows) {
                 vec!["-NoLogo".into(), "-NoExit".into(), "-Command".into(), command]
@@ -148,7 +155,7 @@ mod tests {
     #[test]
     fn custom_profile_sets_config_dir() {
         let settings = Settings { shell: Some("/bin/zsh".into()), ..Settings::default() };
-        let spec = process_spec(&Launch::Agent(profile(false)), &settings);
+        let spec = process_spec(&Launch::Agent(profile(false)), &settings, None);
         assert_eq!(spec.env.get("CLAUDE_CONFIG_DIR").map(String::as_str), Some("/h/.claude-work"));
         assert!(spec.args[3].starts_with("claude --dangerously-skip-permissions;"));
         assert_eq!(spec.title, "Claude · work");
@@ -157,7 +164,7 @@ mod tests {
     #[test]
     fn builtin_profile_keeps_default_dir() {
         let settings = Settings { shell: Some("/bin/zsh".into()), skip_permissions: false, ..Settings::default() };
-        let spec = process_spec(&Launch::Agent(profile(true)), &settings);
+        let spec = process_spec(&Launch::Agent(profile(true)), &settings, None);
         assert!(!spec.env.contains_key("CLAUDE_CONFIG_DIR"));
         assert!(spec.args[3].starts_with("claude;"));
     }

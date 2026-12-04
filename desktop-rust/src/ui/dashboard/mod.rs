@@ -1,7 +1,10 @@
 //! Forge dashboard: issues and pull / merge requests of the active
 //! workspace's repository (GitHub, GitLab or Gitea).
 
+mod tiles;
 mod view;
+
+pub use tiles::DashView;
 
 use super::text_field::TextField;
 use super::Superior;
@@ -26,6 +29,14 @@ pub struct Dashboard {
     loaded_for: Option<(String, Filter)>,
     pub selected: Option<u64>,
     request: u64,
+    /// Which list the tiles picked: the filtered list, review requests or blocked changes.
+    pub view: DashView,
+    pub summary: Option<crate::forge::attention::Summary>,
+    pub summary_loading: bool,
+    pub summary_error: Option<String>,
+    /// Workspace of `summary`.
+    summary_for: Option<String>,
+    summary_request: u64,
 }
 
 impl Dashboard {
@@ -44,6 +55,12 @@ impl Dashboard {
             loaded_for: None,
             selected: None,
             request: 0,
+            view: DashView::Items,
+            summary: None,
+            summary_loading: false,
+            summary_error: None,
+            summary_for: None,
+            summary_request: 0,
         }
     }
 
@@ -54,8 +71,8 @@ impl Dashboard {
     /// Items that match the search text: open ones first, newest first.
     pub fn visible(&self) -> Vec<&Item> {
         let q = self.query.text.trim().to_lowercase();
-        self.items
-            .iter()
+        self.source()
+            .into_iter()
             .filter(|i| {
                 if q.is_empty() {
                     return true;
@@ -120,6 +137,9 @@ impl Superior {
     pub fn load_dashboard(&mut self, force: bool, cx: &mut Context<Self>) {
         let Some((integration, full_name)) = self.active_forge() else { return };
         let Some(ws) = self.state.active_workspace.clone() else { return };
+        if force || self.dashboard.summary_for.as_deref() != Some(ws.as_str()) {
+            self.load_summary(cx);
+        }
         let filter = self.dashboard.filter();
         let key = (ws, filter);
         if !force && self.dashboard.loaded_for.as_ref() == Some(&key) {
@@ -167,6 +187,7 @@ impl Superior {
 
     pub fn set_dashboard_filter(&mut self, change: impl FnOnce(&mut Dashboard), cx: &mut Context<Self>) {
         let before = self.dashboard.filter();
+        self.dashboard.view = DashView::Items;
         change(&mut self.dashboard);
         if self.dashboard.filter() != before {
             if self.dashboard.kind != before.kind {
