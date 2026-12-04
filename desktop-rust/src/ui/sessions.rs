@@ -102,6 +102,32 @@ impl Superior {
         }
     }
 
+    /// Close from a × button: a working agent needs a second click within 4 s.
+    pub fn request_close(&mut self, target: &Target, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let working = self
+            .panes
+            .get(target)
+            .and_then(|p| p.session(id))
+            .is_some_and(|s| s.provider.is_some() && s.term.read(cx).activity() == crate::terminal::Activity::Working);
+        if working && self.confirm_close != Some(id) {
+            self.confirm_close = Some(id);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_secs(4)).await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.confirm_close == Some(id) {
+                        this.confirm_close = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+            cx.notify();
+            return;
+        }
+        self.confirm_close = None;
+        self.close_pane(target, id, window, cx);
+    }
+
     pub fn close_pane(&mut self, target: &Target, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(panes) = self.panes.get_mut(target) {
             // Dropping the entity shuts the process down.

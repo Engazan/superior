@@ -106,6 +106,8 @@ pub struct Superior {
     pub git: HashMap<Target, git_bar::GitState>,
     /// Pane under the cursor while a pane header is dragged, and the drop side.
     pub drop_hint: Option<(u64, Direction)>,
+    /// Pane whose × was clicked once while its agent works.
+    pub confirm_close: Option<u64>,
     pub settings_section: settings::SettingsSection,
     pub integration_form: Option<settings_integrations::IntegrationForm>,
     /// Workspace id → its forge repository, when one integration hosts it.
@@ -175,6 +177,7 @@ impl Superior {
             profile_menu: None,
             git: HashMap::new(),
             drop_hint: None,
+            confirm_close: None,
             settings_section: settings::SettingsSection::General,
             integration_form: None,
             forge_projects: HashMap::new(),

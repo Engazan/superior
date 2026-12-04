@@ -3,7 +3,8 @@
 use super::widgets::{button, outlined};
 use super::Superior;
 use crate::theme;
-use gpui::{div, prelude::*, AnyElement, Context, Window};
+use crate::icons::{provider_icon, terminal_icon};
+use gpui::{div, prelude::*, px, AnyElement, Context, Window};
 
 impl Superior {
     pub(super) fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -34,13 +35,8 @@ impl Superior {
         } else if let Some(panes) = self.state.active_target().and_then(|t| self.render_panes(&t, window, cx)) {
             div().flex_1().min_h_0().bg(theme::c(theme::term_bg())).child(panes).into_any_element()
         } else {
-            self.empty_state(
-                "No terminals here yet",
-                "Click + in the top bar to start a shell or an agent.",
-                outlined("empty-launch", "New terminal…")
-                    .on_click(cx.listener(|this, _, window, cx| this.open_launcher(window, cx)))
-                    .into_any_element(),
-            )
+            let quick = self.quick_launch(cx);
+            self.empty_state("Start something here", "Pick a shell or an agent account. Cmd+T opens the full list.", quick)
         };
         div()
             .flex()
@@ -64,6 +60,62 @@ impl Superior {
             .child(div().text_lg().child(title.to_string()))
             .child(div().text_color(theme::fg_muted()).child(hint.to_string()))
             .child(div().pt_2().child(action))
+            .into_any_element()
+    }
+
+    /// Cards for the shell and every agent account, with the usage left.
+    fn quick_launch(&self, cx: &mut Context<Self>) -> AnyElement {
+        let cards = self.choices().into_iter().enumerate().map(|(ix, choice)| {
+            let usage = choice.profile.as_deref().and_then(|p| self.usage_badges(p));
+            let launch = choice.launch.clone();
+            div()
+                .id(("quick-launch", ix))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_2p5()
+                .w(px(296.0))
+                .h(px(54.0))
+                .px_3()
+                .py_2()
+                .rounded_lg()
+                .border_1()
+                .border_color(theme::edge())
+                .bg(theme::panel())
+                .cursor_pointer()
+                .hover(|s| s.border_color(theme::accent()).bg(theme::hover()))
+                .on_click(cx.listener(move |this, _, window, cx| this.launch(launch.clone(), window, cx)))
+                .child(match choice.provider {
+                    Some(p) => provider_icon(p, 18.0),
+                    None => terminal_icon(18.0),
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().truncate().font_weight(gpui::FontWeight::MEDIUM).child(choice.title))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(div().min_w_0().truncate().text_xs().text_color(theme::fg_muted()).child(choice.detail))
+                                .children(usage),
+                        ),
+                )
+        });
+        div()
+            .id("quick-launch")
+            .flex()
+            .flex_wrap()
+            .justify_center()
+            .gap_2()
+            .w(px(604.0))
+            .max_h(px(420.0))
+            .overflow_y_scroll()
+            .children(cards)
             .into_any_element()
     }
 }

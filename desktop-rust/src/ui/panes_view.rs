@@ -120,6 +120,7 @@ impl Superior {
         let Some(session) = panes.session(id) else { return div().into_any_element() };
         let several = panes.sessions.len() > 1;
         let focused = panes.focused == Some(id) && several && panes.maximized.is_none();
+        let confirming = self.confirm_close == Some(id);
         let maximized = panes.maximized == Some(id);
         let term = session.term.clone();
         let t = term.read(cx);
@@ -147,7 +148,7 @@ impl Superior {
             .h(px(28.0))
             .pl_2()
             .pr_1()
-            .bg(theme::bar())
+            .bg(if focused { theme::accent_bg() } else { theme::bar() })
             .border_b_1()
             .border_color(theme::edge())
             .text_xs()
@@ -164,7 +165,13 @@ impl Superior {
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
-                    .text_color(if exited { theme::fg_muted() } else { theme::fg_dim() })
+                    .text_color(if exited {
+                        theme::fg_muted()
+                    } else if focused {
+                        theme::fg()
+                    } else {
+                        theme::fg_dim()
+                    })
                     .child(div().flex_none().font_weight(gpui::FontWeight::MEDIUM).child(title))
                     .children(detail.map(|d| div().min_w_0().truncate().text_color(theme::fg_muted()).child(format!("·  {d}")))),
             )
@@ -213,14 +220,14 @@ impl Superior {
                     .px_1p5()
                     .rounded_sm()
                     .cursor_pointer()
-                    .text_color(theme::fg_muted())
-                    .hover(|s| s.text_color(theme::fg()).bg(theme::hover()))
+                    .when(confirming, |el| el.bg(theme::danger_bg()).text_color(theme::danger()).text_xs())
+                    .when(!confirming, |el| el.text_color(theme::fg_muted()).hover(|s| s.text_color(theme::fg()).bg(theme::hover())))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
-                        this.close_pane(&close_target, id, window, cx);
+                        this.request_close(&close_target, id, window, cx);
                     }))
-                    .child("×"),
+                    .child(if confirming { "Agent is working · click to stop" } else { "×" }),
             );
 
         let overlay = hint.map(|side| {
@@ -242,7 +249,7 @@ impl Superior {
             .rounded_md()
             .overflow_hidden()
             .border_1()
-            .border_color(if focused { theme::accent_bg() } else { theme::edge() })
+            .border_color(if focused { gpui::Hsla { a: 0.7, ..theme::accent() } } else { theme::edge() })
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| this.mark_focused(id, cx)))
             .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<DraggedPane>, _, cx| {
                 let source = event.drag(cx).id;

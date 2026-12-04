@@ -158,7 +158,7 @@ impl Superior {
                 .child(row_action(("sidebar-terminal-close", id), "×", "terminal-row").on_click(cx.listener(
                     move |this, _, window, cx| {
                         cx.stop_propagation();
-                        this.close_pane(&close_target, id, window, cx);
+                        this.request_close(&close_target, id, window, cx);
                     },
                 )))
         });
@@ -170,6 +170,30 @@ impl Superior {
         let (toggle_id, add_id, remove_id) = (ws.id.clone(), ws.id.clone(), ws.id.clone());
         let (image_id, clear_id, drop_id) = (ws.id.clone(), ws.id.clone(), ws.id.clone());
         let has_image = ws.image.is_some();
+        // Collapsed: how many terminals run inside, and whether one works.
+        let summary = ws.collapsed.then(|| {
+            let activities: Vec<Activity> = self
+                .panes
+                .iter()
+                .filter(|(t, _)| t.workspace == ws.id)
+                .flat_map(|(_, p)| p.sessions.iter().map(|s| s.term.read(cx).activity()))
+                .collect();
+            (!activities.is_empty()).then(|| {
+                let working = activities.iter().filter(|a| **a == Activity::Working).count();
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_1()
+                    .px_1p5()
+                    .rounded_full()
+                    .bg(theme::hover())
+                    .text_xs()
+                    .text_color(theme::fg_muted())
+                    .when(working > 0, |el| el.child(div().size(px(6.0)).rounded_full().bg(theme::status())))
+                    .child(activities.len().to_string())
+            })
+        }).flatten();
         let picture = div()
             .id(("workspace-image", ix))
             .flex_none()
@@ -211,6 +235,7 @@ impl Superior {
                     .font_weight(if is_active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                     .child(ws.name.clone()),
             )
+            .children(summary)
             .child(row_action(("add-worktree", ix), "⎇+", "workspace-row").on_click(cx.listener(
                 move |this, _, window, cx| {
                     cx.stop_propagation();
