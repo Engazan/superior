@@ -173,7 +173,7 @@ impl Superior {
             ],
         );
 
-        let system = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+        let system = crate::agents::default_shell(&crate::state::Settings::default());
         let mut shell_rows: Vec<(Option<String>, String)> = vec![(None, format!("System default ({system})"))];
         shell_rows.extend(installed_shells().into_iter().map(|p| (Some(p.clone()), p)));
         let shells = shell_rows.into_iter().enumerate().map(|(ix, (value, label))| {

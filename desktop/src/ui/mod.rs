@@ -19,6 +19,7 @@ mod settings;
 mod settings_agents;
 mod settings_kit;
 mod settings_mobile;
+mod settings_presets;
 mod settings_terminal;
 mod settings_integrations;
 mod sidebar;
@@ -132,6 +133,7 @@ pub struct Superior {
     /// Pane whose × was clicked once while its agent works.
     pub confirm_close: Option<u64>,
     pub settings_section: settings::SettingsSection,
+    terminal_preset_form: Option<settings_presets::TerminalPresetForm>,
     pub integration_form: Option<settings_integrations::IntegrationForm>,
     /// Workspace id → its forge repository, when one integration hosts it.
     pub forge_projects: HashMap<String, crate::forge::ForgeBinding>,
@@ -236,6 +238,7 @@ impl Superior {
             sidebar_menu: None,
             relay: relay::RelayRuntime::new(),
             settings_section: settings::SettingsSection::General,
+            terminal_preset_form: None,
             integration_form: None,
             forge_projects: HashMap::new(),
             dashboard: dashboard::Dashboard::new(cx),
@@ -332,6 +335,7 @@ impl Superior {
     }
 
     pub fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.terminal_preset_form = None;
         self.view = if self.view == MainView::Settings { MainView::Terminals } else { MainView::Settings };
         self.focus_active(window, cx);
         cx.notify();
@@ -508,6 +512,7 @@ impl Render for Superior {
             .children(self.render_branch_picker(cx))
             .children(self.render_profile_menu(cx))
             .children(self.render_add_project(cx))
+            .children(self.render_terminal_preset_form(window, cx))
             .children(self.render_sidebar_menu(cx))
     }
 }

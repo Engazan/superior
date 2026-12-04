@@ -27,11 +27,14 @@ pub(super) struct Choice {
     pub launch: Launch,
 }
 
-fn section(provider: Option<Provider>) -> &'static str {
-    match provider {
-        None => "Shell",
-        Some(Provider::Claude) => "Claude Code",
-        Some(Provider::Codex) => "Codex",
+fn section(choice: &Choice) -> &'static str {
+    match &choice.launch {
+        Launch::Shell => "Shell",
+        Launch::Preset(_) => "Terminal presets",
+        Launch::Agent(profile) => match profile.provider {
+            Provider::Claude => "Claude Code",
+            Provider::Codex => "Codex",
+        },
     }
 }
 
@@ -54,6 +57,22 @@ impl Superior {
                 launch: Launch::Agent(p.clone()),
             }));
         }
+        out.extend(self.state.terminal_presets.iter().map(|preset| {
+            let detail = if !preset.description.is_empty() {
+                preset.description.clone()
+            } else if preset.command.is_empty() {
+                "Interactive shell".into()
+            } else {
+                preset.command.clone()
+            };
+            Choice {
+                title: preset.name.clone(),
+                detail,
+                provider: None,
+                profile: None,
+                launch: Launch::Preset(preset.clone()),
+            }
+        }));
         out
     }
 
@@ -61,7 +80,11 @@ impl Superior {
         let q = self.launcher.as_ref().map(|l| l.query.text.trim().to_lowercase()).unwrap_or_default();
         self.choices()
             .into_iter()
-            .filter(|c| q.is_empty() || format!("{} {} {}", c.title, c.detail, section(c.provider)).to_lowercase().contains(&q))
+            .filter(|c| {
+                q.is_empty()
+                    || format!("{} {} {}", c.title, c.detail, section(c)).to_lowercase().contains(&q)
+                    || matches!(&c.launch, Launch::Preset(p) if p.command.to_lowercase().contains(&q))
+            })
             .collect()
     }
 
@@ -160,7 +183,7 @@ impl Superior {
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut last_section = "";
         for (ix, choice) in choices.iter().enumerate() {
-            let name = section(choice.provider);
+            let name = section(choice);
             if !filtering && name != last_section {
                 last_section = name;
                 rows.push(
@@ -247,7 +270,7 @@ impl Superior {
                             .child(div().font_weight(FontWeight::SEMIBOLD).child("New terminal"))
                             .child(div().text_xs().text_color(theme::fg_muted()).child(format!("in {workspace}"))),
                     )
-                    .child(launcher.query.render_field("Type to filter: shell, claude, codex, account…", true)),
+                    .child(launcher.query.render_field("Search shells, agent accounts, and presets", true)),
             )
             .child(div().id("launch-list").flex().flex_col().flex_1().min_h_0().p_1().overflow_y_scroll().children(rows))
             .child(

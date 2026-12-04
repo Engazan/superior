@@ -238,6 +238,7 @@ struct Replay {
     bytes: usize,
     first_size: WindowSize,
     client: Option<Client>,
+    exit_code: Option<i32>,
 }
 
 struct Client {
@@ -254,6 +255,7 @@ impl Replay {
             bytes: 0,
             first_size: INITIAL_SIZE,
             client: None,
+            exit_code: None,
         }
     }
 
@@ -266,6 +268,10 @@ impl Replay {
         }
         let bytes = match &frame {
             Frame::Output(data) => data.len() + 16,
+            Frame::Exit(code) => {
+                self.exit_code = Some(*code);
+                return;
+            }
             _ => 32,
         };
         self.history.push_back((frame, bytes));
@@ -369,12 +375,13 @@ fn serve_client(
     mut socket: TcpStream,
     replay: Arc<Mutex<Replay>>,
     pty: EventLoopSender,
+    attached: mpsc::SyncSender<()>,
 ) -> io::Result<()> {
     let mut output = socket.try_clone()?;
     let (send, receive) = mpsc::sync_channel(256);
     let (done, finished) = mpsc::channel();
     let id = Uuid::new_v4();
-    let (initial_size, initial) = {
+    let (initial_size, initial, exit_code) = {
         let mut replay = replay.lock().unwrap();
         let client = Client {
             id,
@@ -392,6 +399,7 @@ fn serve_client(
                 .iter()
                 .map(|(frame, _)| frame.clone())
                 .collect::<Vec<_>>(),
+            replay.exit_code,
         )
     };
     thread::spawn(move || {
@@ -401,6 +409,9 @@ fn serve_client(
                 frame.write_to(&mut output)?;
             }
             Frame::Ready.write_to(&mut output)?;
+            if let Some(code) = exit_code {
+                return Frame::Exit(code).write_to(&mut output);
+            }
             for frame in receive {
                 frame.write_to(&mut output)?;
                 if matches!(frame, Frame::Exit(_)) {
@@ -414,6 +425,7 @@ fn serve_client(
         }
         let _ = done.send(());
     });
+    let _ = attached.try_send(());
     while let Ok(frame) = Frame::read_from(&mut socket) {
         let message = match frame {
             Frame::Input(input) => Msg::Input(input.to_vec().into()),
@@ -462,7 +474,7 @@ pub fn run() -> anyhow::Result<()> {
         drain_on_exit: true,
         env: start.spec.env,
         #[cfg(windows)]
-        escape_args: true,
+        escape_args: !start.spec.windows_verbatim_args,
     };
     let listener_socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let pty = match tty::new(&options, INITIAL_SIZE, 1) {
@@ -507,6 +519,7 @@ pub fn run() -> anyhow::Result<()> {
     });
     let port = listener_socket.local_addr()?.port();
     let server_replay = replay.clone();
+    let (attached, wait_for_attachment) = mpsc::sync_channel(1);
     thread::spawn(move || {
         for mut socket in listener_socket.incoming().flatten() {
             if wire::authenticate(&mut socket, &start.token).is_err() {
@@ -514,8 +527,9 @@ pub fn run() -> anyhow::Result<()> {
             }
             let replay = server_replay.clone();
             let pty = pty_sender.clone();
+            let attached = attached.clone();
             thread::spawn(move || {
-                let _ = serve_client(socket, replay, pty);
+                let _ = serve_client(socket, replay, pty, attached);
             });
         }
     });
@@ -525,11 +539,11 @@ pub fn run() -> anyhow::Result<()> {
     drop(io_thread.join());
     let _ = stop_responder.send(Event::Exit);
     let exit = responder.join().unwrap_or(-1);
-    let client = {
-        let mut replay = replay.lock().unwrap();
-        replay.send(Frame::Exit(exit));
-        replay.client.take()
-    };
+    replay.lock().unwrap().send(Frame::Exit(exit));
+    // A short preset can finish before the window connects. Keep its final
+    // output and exit status available for the first attachment.
+    let _ = wait_for_attachment.recv_timeout(wire::TIMEOUT);
+    let client = replay.lock().unwrap().client.take();
     if let Some(client) = client {
         let _ = client.finished.recv_timeout(wire::TIMEOUT);
     }

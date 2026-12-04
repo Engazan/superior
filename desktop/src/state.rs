@@ -56,6 +56,36 @@ pub struct AgentProfile {
     pub show_usage: bool,
 }
 
+/// A named shell command available in the terminal launcher.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TerminalPreset {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub command: String,
+}
+
+impl TerminalPreset {
+    pub fn from_fields(id: Option<String>, name: &str, description: &str, command: &str) -> Result<Self, &'static str> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Enter a preset name.");
+        }
+        let command = command.trim();
+        if command.contains(['\n', '\r', '\0']) {
+            return Err("Enter a single-line command.");
+        }
+        Ok(Self {
+            id: id.unwrap_or_else(new_id),
+            name: name.into(),
+            description: description.trim().into(),
+            command: command.into(),
+        })
+    }
+}
+
 impl AgentProfile {
     pub fn label(&self) -> String {
         if self.builtin {
@@ -199,6 +229,7 @@ pub struct AppState {
     /// Width of the open sidebar in pixels.
     pub sidebar_width: f32,
     pub profiles: Vec<AgentProfile>,
+    pub terminal_presets: Vec<TerminalPreset>,
     pub settings: Settings,
     /// Named groups of workspaces; a workspace may be in several.
     pub workspace_profiles: Vec<crate::profiles::WorkspaceProfile>,

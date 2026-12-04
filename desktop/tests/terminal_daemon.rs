@@ -1,5 +1,3 @@
-#![cfg(unix)]
-
 #[path = "../src/terminal/daemon/wire.rs"]
 #[allow(dead_code)]
 mod wire;
@@ -8,7 +6,9 @@ use serde_json::json;
 use std::io::{BufRead, BufReader};
 use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 use wire::Frame;
 
 struct Daemon(Child);
@@ -20,6 +20,7 @@ impl Drop for Daemon {
     }
 }
 
+#[cfg(unix)]
 fn output_until(socket: &mut TcpStream, find: impl Fn(&str) -> bool) -> String {
     let mut output = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -37,10 +38,7 @@ fn output_until(socket: &mut TcpStream, find: impl Fn(&str) -> bool) -> String {
     panic!("expected terminal output did not arrive");
 }
 
-#[test]
-fn reconnects_to_the_same_shell_and_stops_it_explicitly() {
-    let token = [23; 32];
-    let path = std::env::temp_dir();
+fn start_daemon(token: [u8; 32], cwd: &std::path::Path, spec: serde_json::Value) -> (Daemon, u16) {
     let mut daemon = Daemon(
         Command::new(env!("CARGO_BIN_EXE_superior"))
             .arg("--terminal-daemon")
@@ -51,25 +49,7 @@ fn reconnects_to_the_same_shell_and_stops_it_explicitly() {
     );
     serde_json::to_writer(
         daemon.0.stdin.take().unwrap(),
-        &json!({
-            "token": token,
-            "cwd": path,
-            "spec": {
-                "program": "/bin/sh",
-                "args": ["-c", r#"
-                printf 'original-pid=%s\n' "$$"
-                while IFS= read -r line; do
-                    printf 'answer=%s:%s\n' "$$" "$line"
-                    if [ "$line" = 'detached' ]; then
-                        sleep 0.2
-                        printf 'output-while-detached\n'
-                    fi
-                done
-            "#],
-                "env": {},
-                "title": "test shell"
-            }
-        }),
+        &json!({ "token": token, "cwd": cwd, "spec": spec }),
     )
     .unwrap();
     let mut ready = String::new();
@@ -79,16 +59,44 @@ fn reconnects_to_the_same_shell_and_stops_it_explicitly() {
     let port = serde_json::from_str::<Result<u16, String>>(&ready)
         .unwrap()
         .unwrap();
+    (daemon, port)
+}
+
+fn connect(port: u16, token: &[u8; 32]) -> TcpStream {
+    let socket = wire::connect(port, token).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    socket
+}
+
+#[cfg(unix)]
+#[test]
+fn reconnects_to_the_same_shell_and_stops_it_explicitly() {
+    let token = [23; 32];
+    let path = std::env::temp_dir();
+    let (mut daemon, port) = start_daemon(
+        token,
+        &path,
+        json!({
+            "program": "/bin/sh",
+            "args": ["-c", r#"
+            printf 'original-pid=%s\n' "$$"
+            while IFS= read -r line; do
+                printf 'answer=%s:%s\n' "$$" "$line"
+                if [ "$line" = 'detached' ]; then
+                    sleep 0.2
+                    printf 'output-while-detached\n'
+                fi
+            done
+        "#],
+            "env": {},
+            "title": "test shell"
+        }),
+    );
     assert!(wire::connect(port, &[7; 32]).is_err());
 
-    let connect = || {
-        let socket = wire::connect(port, &token).unwrap();
-        socket
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
-        socket
-    };
-    let mut first = connect();
+    let mut first = connect(port, &token);
     let initial = output_until(&mut first, |text| {
         text.contains("original-pid=") && text.contains('\n')
     });
@@ -103,7 +111,7 @@ fn reconnects_to_the_same_shell_and_stops_it_explicitly() {
     Frame::write_input(&mut first, b"detached\n").unwrap();
     drop(first);
 
-    let mut second = connect();
+    let mut second = connect(port, &token);
     let restored = output_until(&mut second, |text| text.contains("output-while-detached"));
     assert!(restored.contains(&format!("original-pid={pid}")));
     assert!(restored.contains(&format!("answer={pid}:detached")));
@@ -139,5 +147,51 @@ fn reconnects_to_the_same_shell_and_stops_it_explicitly() {
         }
         assert!(Instant::now() < deadline, "terminal daemon did not exit");
         std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_short_preset_keeps_output_available_until_the_window_attaches() {
+    let dir = std::env::temp_dir().join(format!("superior preset {}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("file with spaces.txt"), "preset output").unwrap();
+    let spec = if cfg!(windows) {
+        json!({
+            "program": "cmd.exe",
+            "args": ["/d", "/s", "/c", r#""set "SUPERIOR_TEST_VALUE=quoted value"&& set SUPERIOR_TEST_VALUE&& type "file with spaces.txt"""#],
+            "windows_verbatim_args": true,
+            "env": {},
+            "title": "Short preset",
+        })
+    } else {
+        json!({
+            "program": "/bin/sh",
+            "args": ["-l", "-c", r#"cat "file with spaces.txt""#],
+            "env": {},
+            "title": "Short preset",
+        })
+    };
+    let token = [24; 32];
+    let (_daemon, port) = start_daemon(token, &dir, spec);
+    std::thread::sleep(Duration::from_millis(350));
+
+    let mut socket = connect(port, &token);
+    let mut output = Vec::new();
+    let exit_code = loop {
+        match Frame::read_from(&mut socket).unwrap() {
+            Frame::Output(data) => output.extend_from_slice(&data),
+            Frame::Exit(code) => break code,
+            _ => {}
+        }
+    };
+    std::fs::remove_dir_all(dir).unwrap();
+    let output = String::from_utf8_lossy(&output);
+    assert_eq!(exit_code, 0, "{output}");
+    assert!(output.contains("preset output"), "{output}");
+    if cfg!(windows) {
+        assert!(
+            output.contains("SUPERIOR_TEST_VALUE=quoted value"),
+            "{output}"
+        );
     }
 }

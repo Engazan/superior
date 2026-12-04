@@ -46,6 +46,7 @@ impl Superior {
         let content: Vec<AnyElement> = match section {
             SettingsSection::General => self.render_general_settings(cx),
             SettingsSection::Terminal => self.render_terminal_settings(cx),
+            SettingsSection::TerminalPresets => vec![self.render_terminal_presets(cx)],
             SettingsSection::Agents => self.render_agent_settings(cx),
             SettingsSection::Integrations => self.render_integration_settings(window, cx),
             SettingsSection::Mobile => self.render_mobile_settings(cx),
@@ -131,15 +132,17 @@ impl Superior {
 pub enum SettingsSection {
     General,
     Terminal,
+    TerminalPresets,
     Agents,
     Integrations,
     Mobile,
 }
 
 impl SettingsSection {
-    pub const ALL: [SettingsSection; 5] = [
+    pub const ALL: [SettingsSection; 6] = [
         SettingsSection::General,
         SettingsSection::Terminal,
+        SettingsSection::TerminalPresets,
         SettingsSection::Agents,
         SettingsSection::Integrations,
         SettingsSection::Mobile,
@@ -149,6 +152,7 @@ impl SettingsSection {
         match self {
             SettingsSection::General => "General",
             SettingsSection::Terminal => "Terminal",
+            SettingsSection::TerminalPresets => "Terminal presets",
             SettingsSection::Agents => "Agents",
             SettingsSection::Integrations => "Integrations",
             SettingsSection::Mobile => "Mobile",
@@ -159,6 +163,7 @@ impl SettingsSection {
         match self {
             SettingsSection::General => "◐",
             SettingsSection::Terminal => "›_",
+            SettingsSection::TerminalPresets => "⊞",
             SettingsSection::Agents => "✳",
             SettingsSection::Integrations => "⇄",
             SettingsSection::Mobile => "▯",
@@ -169,6 +174,7 @@ impl SettingsSection {
         match self {
             SettingsSection::General => "Theme and account usage",
             SettingsSection::Terminal => "Font, cursor, shell",
+            SettingsSection::TerminalPresets => "Saved launch commands",
             SettingsSection::Agents => "Launch, accounts",
             SettingsSection::Integrations => "GitHub, GitLab, Gitea",
             SettingsSection::Mobile => "Phone access via relay",

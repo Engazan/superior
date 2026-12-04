@@ -1,6 +1,6 @@
 //! Agent CLI providers and how a terminal launches them.
 
-use crate::state::{home_dir, AgentProfile, Settings};
+use crate::state::{home_dir, AgentProfile, Settings, TerminalPreset};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -64,6 +64,7 @@ impl Provider {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Launch {
     Shell,
+    Preset(TerminalPreset),
     Agent(AgentProfile),
 }
 
@@ -74,6 +75,9 @@ pub struct ProcessSpec {
     pub args: Vec<String>,
     pub env: HashMap<String, String>,
     pub title: String,
+    /// cmd.exe needs its command line as typed, with the original inner quotes.
+    #[serde(default)]
+    pub windows_verbatim_args: bool,
 }
 
 pub fn default_shell(settings: &Settings) -> String {
@@ -83,7 +87,15 @@ pub fn default_shell(settings: &Settings) -> String {
     if cfg!(windows) {
         "powershell.exe".into()
     } else {
-        std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into())
+        std::env::var("SHELL").ok().filter(|shell| !shell.is_empty()).unwrap_or_else(|| {
+            if cfg!(target_os = "macos") {
+                "/bin/zsh".into()
+            } else if std::path::Path::new("/bin/bash").is_file() {
+                "/bin/bash".into()
+            } else {
+                "/bin/sh".into()
+            }
+        })
     }
 }
 
@@ -96,12 +108,20 @@ pub fn process_spec(launch: &Launch, settings: &Settings, session_id: Option<&st
         ("TERM_PROGRAM".to_string(), "Superior".to_string()),
     ]);
     match launch {
-        Launch::Shell => ProcessSpec {
-            args: if cfg!(windows) { vec!["-NoLogo".into()] } else { vec!["-l".into()] },
-            title: shell_name(&shell),
-            program: shell,
-            env,
-        },
+        Launch::Shell => interactive_shell(shell, None, env),
+        Launch::Preset(preset) if preset.command.trim().is_empty() => {
+            interactive_shell(shell, Some(preset.name.clone()), env)
+        }
+        Launch::Preset(preset) => {
+            let (program, args, windows_verbatim_args) = if cfg!(windows) {
+                let comspec = std::env::var("COMSPEC").ok().filter(|path| !path.trim().is_empty());
+                let (program, args) = cmd_command(comspec.as_deref().unwrap_or("cmd.exe"), &preset.command);
+                (program, args, true)
+            } else {
+                (shell, vec!["-l".into(), "-c".into(), preset.command.clone()], false)
+            };
+            ProcessSpec { program, args, env, title: preset.name.clone(), windows_verbatim_args }
+        }
         Launch::Agent(profile) => {
             // The default profile must not set the env var: a custom
             // CLAUDE_CONFIG_DIR changes where the CLI stores its credentials.
@@ -127,9 +147,26 @@ pub fn process_spec(launch: &Launch, settings: &Settings, session_id: Option<&st
                 let quoted = shell.replace('\'', r"'\''");
                 vec!["-l".into(), "-i".into(), "-c".into(), format!("{command}; exec '{quoted}' -l")]
             };
-            ProcessSpec { program: shell, args, env, title: profile.label() }
+            ProcessSpec { program: shell, args, env, title: profile.label(), windows_verbatim_args: false }
         }
     }
+}
+
+fn interactive_shell(shell: String, title: Option<String>, env: HashMap<String, String>) -> ProcessSpec {
+    ProcessSpec {
+        args: if cfg!(windows) { vec!["-NoLogo".into()] } else { vec!["-l".into()] },
+        title: title.unwrap_or_else(|| shell_name(&shell)),
+        program: shell,
+        env,
+        windows_verbatim_args: false,
+    }
+}
+
+fn cmd_command(comspec: &str, command: &str) -> (String, Vec<String>) {
+    // Alacritty appends the executable directly to the CreateProcessW command line.
+    let program = comspec.trim().trim_matches('"');
+    let program = if program.contains(char::is_whitespace) { format!("\"{program}\"") } else { program.into() };
+    (program, vec!["/d".into(), "/s".into(), "/c".into(), format!("\"{command}\"")])
 }
 
 fn shell_name(shell: &str) -> String {
@@ -139,10 +176,11 @@ fn shell_name(shell: &str) -> String {
         .unwrap_or_else(|| "Terminal".into())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn profile(builtin: bool) -> AgentProfile {
         AgentProfile {
             id: "p".into(),
@@ -155,6 +193,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn custom_profile_sets_config_dir() {
         let settings = Settings { shell: Some("/bin/zsh".into()), ..Settings::default() };
         let spec = process_spec(&Launch::Agent(profile(false)), &settings, None);
@@ -164,10 +203,48 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn builtin_profile_keeps_default_dir() {
         let settings = Settings { shell: Some("/bin/zsh".into()), skip_permissions: false, ..Settings::default() };
         let spec = process_spec(&Launch::Agent(profile(true)), &settings, None);
         assert!(!spec.env.contains_key("CLAUDE_CONFIG_DIR"));
         assert!(spec.args[3].starts_with("claude;"));
+    }
+
+    #[test]
+    fn cmd_keeps_inner_quotes_for_native_and_wsl_commands() {
+        let native = r#"set "PRESET_VALUE=two words"&& set PRESET_VALUE"#;
+        let (program, args) = cmd_command(r"C:\Windows Kits\cmd.exe", native);
+        assert_eq!(program, r#""C:\Windows Kits\cmd.exe""#);
+        assert_eq!(args, ["/d", "/s", "/c", r#""set "PRESET_VALUE=two words"&& set PRESET_VALUE""#]);
+
+        let wsl = r#"wsl.exe -d Ubuntu --exec bash -lic "npm run dev""#;
+        let (program, args) = cmd_command("cmd.exe", wsl);
+        assert_eq!(program, "cmd.exe");
+        assert_eq!(args[3], r#""wsl.exe -d Ubuntu --exec bash -lic "npm run dev"""#);
+    }
+
+    #[test]
+    fn presets_use_platform_shell_and_keep_their_title() {
+        let preset = TerminalPreset::from_fields(None, "Logs", "", "npm run dev").unwrap();
+        let settings = Settings::default();
+        let spec = process_spec(&Launch::Preset(preset), &settings, None);
+        assert_eq!(spec.title, "Logs");
+        if cfg!(windows) {
+            assert_eq!(spec.args, ["/d", "/s", "/c", "\"npm run dev\""]);
+            assert!(spec.windows_verbatim_args);
+        } else {
+            assert_eq!(spec.program, default_shell(&settings));
+            assert_eq!(spec.args, ["-l", "-c", "npm run dev"]);
+            assert!(!spec.windows_verbatim_args);
+        }
+
+        let blank = TerminalPreset::from_fields(None, "Plain", "", " ").unwrap();
+        let interactive = process_spec(&Launch::Preset(blank), &settings, None);
+        let shell = process_spec(&Launch::Shell, &settings, None);
+        assert_eq!(interactive.title, "Plain");
+        assert_eq!(interactive.program, shell.program);
+        assert_eq!(interactive.args, shell.args);
+        assert!(!interactive.windows_verbatim_args);
     }
 }

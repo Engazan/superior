@@ -98,6 +98,9 @@ impl Superior {
         for p in &s.profiles {
             rows.push(json!({ "kind": "presets", "value": { "id": p.id, "name": p.label() } }));
         }
+        for p in &s.terminal_presets {
+            rows.push(json!({ "kind": "presets", "value": { "id": p.id, "name": p.name } }));
+        }
         rows
     }
 
@@ -203,7 +206,9 @@ impl Superior {
                 let preset = msg["presetId"].as_str().unwrap_or("");
                 let launch = match preset {
                     "shell" => Launch::Shell,
-                    id => Launch::Agent(self.state.profiles.iter().find(|p| p.id == id).cloned().ok_or("not_found")?),
+                    id => self.state.terminal_presets.iter().find(|p| p.id == id).cloned().map(Launch::Preset)
+                        .or_else(|| self.state.profiles.iter().find(|p| p.id == id).cloned().map(Launch::Agent))
+                        .ok_or("not_found")?,
                 };
                 self.launch_at(target, launch, cx).map(|(id, _)| json!({ "sessionId": id })).map_err(|_| "launch_failed".into())
             }

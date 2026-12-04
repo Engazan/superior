@@ -59,7 +59,7 @@ impl Superior {
         let id = self.next_id();
         let otel_status = match &launch {
             Launch::Agent(_) => otel::Status::Checking,
-            Launch::Shell => otel::Status::Shell,
+            Launch::Shell | Launch::Preset(_) => otel::Status::Shell,
         };
         let record = store::Session {
             id, uuid: uuid.clone(), launch, title, endpoint: spawned.endpoint(),
@@ -100,6 +100,7 @@ impl Superior {
                 let log = ChatLog::new(p.provider, p.dir.clone(), cwd.clone(), uuid.clone());
                 (Some(p.provider), Some(label.into()), Some(p.id.clone()), Some(super::chat_view::ChatPane::new(log, cx)))
             }
+            Launch::Preset(preset) => (None, Some(preset.name.clone().into()), None, None),
             Launch::Shell => (None, None, None, None),
         };
         let style = self.style();
