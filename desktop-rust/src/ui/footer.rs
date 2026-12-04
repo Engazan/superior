@@ -1,6 +1,6 @@
-//! Status bar: workspace, branch, terminal count and account usage per profile.
+//! Status bar: account usage per agent profile, with a refresh button and
+//! the time of the last good reading.
 
-use super::widgets::badge;
 use crate::icons::provider_icon;
 use super::Superior;
 use crate::theme;
@@ -28,64 +28,155 @@ pub fn until(reset_ms: i64) -> Option<String> {
     })
 }
 
+/// Below this much left, the chip also shows when the window resets.
+const LOW_LEFT: f64 = 20.0;
+
+/// A short bar of what is left, colored by how much is used.
+fn meter(used: f64) -> gpui::Div {
+    let color = theme::usage_color(used);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .child(
+            div()
+                .w(px(26.0))
+                .h(px(4.0))
+                .rounded_full()
+                .bg(theme::edge())
+                .child(div().h_full().rounded_full().bg(color).w(gpui::relative((remaining(used) / 100.0) as f32))),
+        )
+        .child(div().text_color(color).font_weight(gpui::FontWeight::MEDIUM).child(format!("{:.0}%", remaining(used))))
+}
+
+/// Short words for states that have no numbers.
+fn status_text(status: UsageStatus) -> (&'static str, &'static str) {
+    match status {
+        UsageStatus::RateLimited => ("⚠", "limited"),
+        UsageStatus::Expired => ("⚠", "sign in again"),
+        UsageStatus::NotSignedIn => ("○", "signed out"),
+        UsageStatus::Unavailable => ("⚠", "offline"),
+        UsageStatus::NoData => ("·", "no data"),
+        UsageStatus::Ready => ("", ""),
+    }
+}
+
 impl Superior {
+    /// 5h / 7d meters of one profile from the data already read for the
+    /// footer (no request). Hover shows the detail card.
+    pub(super) fn usage_meters(&self, profile: &str, id: impl Into<gpui::ElementId>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let reading = self.usage.get(profile)?;
+        let stale = self.usage_meta.get(profile).is_some_and(|m| m.error.is_some());
+        let mut row = div()
+            .id(id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1p5()
+            .px_1p5()
+            .rounded_md()
+            .text_xs()
+            .text_color(theme::fg_muted())
+            .hover(|s| s.bg(theme::hover()))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .hoverable_tooltip(super::usage_card::card(cx.entity().downgrade(), profile.to_string()));
+        if reading.status != UsageStatus::Ready {
+            let (glyph, text) = status_text(reading.status);
+            return Some(row.child(div().flex().gap_1().text_color(theme::warn()).child(glyph).child(text)).into_any_element());
+        }
+        for w in shown_windows(reading, true) {
+            row = row.child(w.label.clone()).child(meter(w.used_percent));
+            if let Some(reset) = w.resets_at.and_then(until).filter(|_| remaining(w.used_percent) < LOW_LEFT) {
+                row = row.child(div().text_color(theme::warn()).child(format!("↻{reset}")));
+            }
+        }
+        Some(row.when(stale, |el| el.opacity(0.55)).into_any_element())
+    }
+
     pub(super) fn render_footer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let shown: Vec<_> = self.state.profiles.iter().filter(|p| p.show_usage).cloned().collect();
-        // Show names while everything fits; otherwise only logo + 5h / 7d badges.
+        // Show names while everything fits; otherwise only logo + 5h / 7d meters.
         let full_width: f32 = shown.iter().map(|p| chip_width(&p.label(), self.usage.get(&p.id), false)).sum();
-        let compact = full_width + 48.0 > f32::from(window.viewport_size().width);
+        let compact = full_width + 160.0 > f32::from(window.viewport_size().width);
         let chips = shown.into_iter().enumerate().map(|(ix, profile)| {
             let reading = self.usage.get(&profile.id);
+            let stale = self.usage_meta.get(&profile.id).is_some_and(|m| m.error.is_some());
             let mut chip = div()
                 .id(("usage-chip", ix))
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap_1()
-                .child(provider_icon(profile.provider, 13.0))
+                .gap_1p5()
+                .h(px(20.0))
+                .px_1p5()
+                .rounded_md()
+                .cursor_default()
+                .hover(|s| s.bg(theme::hover()))
+                .child(provider_icon(profile.provider, 12.0))
                 .hoverable_tooltip(super::usage_card::card(cx.entity().downgrade(), profile.id.clone()));
             if !compact {
-                chip = chip.child(div().pl_0p5().text_color(theme::fg_dim()).child(profile.label()));
+                chip = chip.child(div().text_color(theme::fg_dim()).child(profile.label()));
             }
-            let stale = self.usage_meta.get(&profile.id).is_some_and(|m| m.error.is_some());
             if stale && reading.is_some_and(|r| r.status == UsageStatus::Ready) {
-                chip = chip.opacity(0.6);
+                chip = chip.opacity(0.55);
             }
             match reading {
                 Some(r) if r.status == UsageStatus::Ready => {
                     for w in shown_windows(r, compact) {
-                        chip = chip
-                            .child(div().pl_1().text_color(theme::fg_muted()).child(w.label.clone()))
-                            .child(badge(format!("{:.0}%", remaining(w.used_percent)), theme::usage_color(w.used_percent)));
+                        chip = chip.child(div().pl_0p5().text_color(theme::fg_muted()).child(w.label.clone())).child(meter(w.used_percent));
+                        let low = remaining(w.used_percent) < LOW_LEFT;
+                        if let Some(reset) = w.resets_at.and_then(until).filter(|_| low) {
+                            chip = chip.child(div().text_color(theme::warn()).child(format!("↻{reset}")));
+                        }
                     }
                 }
-                Some(_) if compact => chip = chip.child(badge("–".into(), theme::fg_muted())),
-                Some(r) => chip = chip.child(div().text_color(theme::fg_muted()).child(r.status.label())),
+                Some(r) => {
+                    let (glyph, text) = status_text(r.status);
+                    let color = if r.status == UsageStatus::NoData { theme::fg_muted() } else { theme::warn() };
+                    chip = chip.child(div().flex().gap_1().text_color(color).child(glyph).when(!compact, |el| el.child(text)));
+                }
                 None => chip = chip.child(div().text_color(theme::fg_muted()).child("…")),
             }
-            chip
+            chip.into_any_element()
         });
+        // Thin separators between accounts.
+        let mut items: Vec<AnyElement> = Vec::new();
+        for (ix, chip) in chips.enumerate() {
+            if ix > 0 {
+                items.push(div().flex_none().w(px(1.0)).h(px(12.0)).bg(theme::edge()).into_any_element());
+            }
+            items.push(chip);
+        }
+        let updated = self.usage_meta.values().filter_map(|m| m.last_good).max();
+        let status = if self.usage_loading {
+            "Refreshing…".to_string()
+        } else {
+            updated.map(|t| format!("Updated {}", crate::gitdata::relative_time(t / 1000, now_ms() / 1000))).unwrap_or_default()
+        };
 
         div()
             .id("usage")
             .flex()
             .flex_none()
             .items_center()
-            .gap_4()
-            .h(px(26.0))
-            .px_3()
+            .gap_1()
+            .h(px(28.0))
+            .px_2()
             .bg(theme::bar())
             .border_t_1()
             .border_color(theme::edge())
             .text_xs()
             .text_color(theme::fg_muted())
-            .overflow_x_scroll()
             .child(
                 div()
                     .id("usage-refresh")
+                    .flex()
                     .flex_none()
-                    .px_1()
-                    .rounded_sm()
+                    .items_center()
+                    .justify_center()
+                    .size(px(20.0))
+                    .rounded_md()
                     .cursor_pointer()
                     .text_color(if self.usage_loading { theme::accent() } else { theme::fg_muted() })
                     .hover(|s| s.bg(theme::hover()).text_color(theme::fg()))
@@ -93,7 +184,18 @@ impl Superior {
                     .on_click(cx.listener(|this, _, _, cx| this.refresh_usage(crate::usage_cache::Refresh::Manual, cx)))
                     .child("↻"),
             )
-            .children(chips)
+            .child(
+                div()
+                    .id("usage-chips")
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap_1()
+                    .overflow_x_scroll()
+                    .children(items),
+            )
+            .when(!status.is_empty(), |el| el.child(div().flex_none().pl_2().text_color(theme::fg_muted()).child(status)))
             .into_any_element()
     }
 }
@@ -105,17 +207,20 @@ fn shown_windows(r: &UsageReading, compact: bool) -> impl Iterator<Item = &crate
 /// Rough pixel width of a chip at the footer's 12px text size.
 fn chip_width(label: &str, reading: Option<&UsageReading>, compact: bool) -> f32 {
     const CH: f32 = 6.8;
-    let mut w = 13.0 + 16.0;
+    let mut w = 12.0 + 12.0 + 10.0;
     if !compact {
         w += 6.0 + label.chars().count() as f32 * CH;
     }
     match reading {
         Some(r) if r.status == UsageStatus::Ready => {
             for win in shown_windows(r, compact) {
-                w += 8.0 + win.label.chars().count() as f32 * CH + 12.0 + 4.0 * CH;
+                w += 8.0 + win.label.chars().count() as f32 * CH + 30.0 + 4.0 * CH;
+                if remaining(win.used_percent) < LOW_LEFT {
+                    w += 6.0 * CH;
+                }
             }
         }
-        Some(r) => w += 6.0 + r.status.label().len() as f32 * CH,
+        Some(r) => w += 16.0 + status_text(r.status).1.len() as f32 * CH,
         None => w += 12.0,
     }
     w

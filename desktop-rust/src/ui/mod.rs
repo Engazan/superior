@@ -56,6 +56,8 @@ pub struct Session {
     pub provider: Option<Provider>,
     /// Agent account the terminal was started with ("Claude · work").
     pub account: Option<SharedString>,
+    /// Agent profile id, for its usage (read from the footer's data).
+    pub profile: Option<String>,
     /// Chat layer of an agent terminal; kept up to date while hidden.
     pub chat: Option<chat_view::ChatPane>,
     /// The pane shows the chat instead of the terminal.

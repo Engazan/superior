@@ -33,6 +33,10 @@ impl Superior {
             return;
         };
         let Some(cwd) = self.state.target_path(&target) else { return };
+        let profile = match &launch {
+            Launch::Agent(p) => Some(p.id.clone()),
+            Launch::Shell => None,
+        };
         let (provider, account) = match &launch {
             Launch::Agent(p) if p.builtin => (Some(p.provider), Some(format!("{} · default", p.provider.label()).into())),
             Launch::Agent(p) => (Some(p.provider), Some(p.label().into())),
@@ -67,7 +71,7 @@ impl Superior {
             }
             (None, _) => PaneNode::Leaf(id),
         });
-        panes.sessions.push(Session { id, term: term.clone(), provider, account, chat, show_chat: false });
+        panes.sessions.push(Session { id, term: term.clone(), provider, account, profile, chat, show_chat: false });
         panes.maximized = None;
         panes.focused = Some(id);
         self.view = MainView::Terminals;

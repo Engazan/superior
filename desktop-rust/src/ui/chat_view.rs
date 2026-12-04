@@ -13,6 +13,8 @@ use std::path::PathBuf;
 
 pub struct ChatPane {
     pub log: ChatLog,
+    /// Files to send with the next message (dropped or pasted images).
+    pub attachments: Vec<PathBuf>,
     pub composer: TextField,
     pub focus: FocusHandle,
     pub scroll: ScrollHandle,
@@ -20,7 +22,7 @@ pub struct ChatPane {
 
 impl ChatPane {
     pub fn new(log: ChatLog, cx: &mut Context<Superior>) -> Self {
-        Self { log, composer: TextField::multiline(), focus: cx.focus_handle(), scroll: ScrollHandle::new() }
+        Self { log, attachments: Vec::new(), composer: TextField::multiline(), focus: cx.focus_handle(), scroll: ScrollHandle::new() }
     }
 
     fn near_bottom(&self) -> bool {
@@ -151,12 +153,33 @@ impl Superior {
         let Some(session) = self.panes.get_mut(target).and_then(|p| p.sessions.iter_mut().find(|s| s.id == id)) else { return };
         let Some(chat) = session.chat.as_mut() else { return };
         let text = chat.composer.text.trim().to_string();
-        if text.is_empty() {
+        if text.is_empty() && chat.attachments.is_empty() {
             return;
         }
         chat.composer.text.clear();
+        let files = std::mem::take(&mut chat.attachments);
         chat.scroll.scroll_to_bottom();
-        session.term.update(cx, |term, cx| term.submit(&text, cx));
+        session.term.update(cx, |term, cx| term.submit(&files, &text, cx));
+        cx.notify();
+    }
+
+    fn attach_files(&mut self, target: &Target, id: u64, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+        let Some(chat) = self.panes.get_mut(target).and_then(|p| p.sessions.iter_mut().find(|s| s.id == id)).and_then(|s| s.chat.as_mut()) else { return };
+        for path in paths {
+            if !chat.attachments.contains(path) {
+                chat.attachments.push(path.clone());
+            }
+        }
+        window.focus(&chat.focus);
+        cx.notify();
+    }
+
+    fn remove_attachment(&mut self, target: &Target, id: u64, ix: usize, cx: &mut Context<Self>) {
+        if let Some(chat) = self.panes.get_mut(target).and_then(|p| p.sessions.iter_mut().find(|s| s.id == id)).and_then(|s| s.chat.as_mut()) {
+            if ix < chat.attachments.len() {
+                chat.attachments.remove(ix);
+            }
+        }
         cx.notify();
     }
 
@@ -173,6 +196,17 @@ impl Superior {
             return;
         }
         let Some(chat) = session.chat.as_mut() else { return };
+        // Cmd+V with an image (no text): attach it as a file.
+        if (k.modifiers.platform || k.modifiers.control) && k.key == "v" {
+            if let Some(item) = cx.read_from_clipboard().filter(|i| i.text().is_none_or(|t| t.is_empty())) {
+                if let Some(path) = crate::attachments::save_clipboard_image(&item) {
+                    chat.attachments.push(path);
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+            }
+        }
         // Shift+Enter adds a line; the field treats Enter as a new line.
         if chat.composer.key(k, || cx.read_from_clipboard().and_then(|c| c.text())) {
             cx.stop_propagation();
@@ -213,7 +247,45 @@ impl Superior {
                     .children(chat.log.items.iter().map(render_item))
                     .when(working, |el| el.child(div().text_xs().text_color(theme::fg_muted()).child("Working…  Esc stops it."))),
             );
-        let can_send = !chat.composer.text.trim().is_empty();
+        let can_send = !chat.composer.text.trim().is_empty() || !chat.attachments.is_empty();
+        let chips = chat.attachments.iter().enumerate().map(|(ix, path)| {
+            let remove_target = target.clone();
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_1p5()
+                .pl_1()
+                .pr_1()
+                .py_1()
+                .rounded_lg()
+                .border_1()
+                .border_color(theme::edge())
+                .bg(theme::bar())
+                .text_xs()
+                .child(if crate::attachments::is_image(path) {
+                    gpui::img(path.clone()).size(px(28.0)).rounded_md().object_fit(gpui::ObjectFit::Cover).into_any_element()
+                } else {
+                    div().size(px(28.0)).flex().items_center().justify_center().rounded_md().bg(theme::hover()).child("📄").into_any_element()
+                })
+                .child(div().max_w(px(160.0)).truncate().child(name))
+                .child(
+                    div()
+                        .id(("chat-attachment-remove", ix))
+                        .px_1()
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .text_color(theme::fg_muted())
+                        .hover(|s| s.bg(theme::hover()).text_color(theme::fg()))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.remove_attachment(&remove_target, id, ix, cx);
+                        }))
+                        .child("×"),
+                )
+        });
+        let has_chips = !chat.attachments.is_empty();
         let composer = div()
             .id(("chat-composer", id))
             .flex_none()
@@ -240,6 +312,7 @@ impl Superior {
                     .border_color(if focused { theme::accent() } else { theme::edge() })
                     .shadow_sm()
                     .cursor_text()
+                    .when(has_chips, |el| el.child(div().flex().flex_wrap().gap_1p5().children(chips)))
                     .child(
                         div()
                             .id(("chat-input", id))
@@ -259,7 +332,7 @@ impl Superior {
                                     .truncate()
                                     .text_xs()
                                     .text_color(theme::fg_muted())
-                                    .child("Enter sends · Shift+Enter new line · Esc stops · prompts show in the terminal"),
+                                    .child("Enter sends · Shift+Enter new line · drop or paste files and images · Esc stops"),
                             )
                             .child(
                                 div()
@@ -279,12 +352,18 @@ impl Superior {
                             ),
                     ),
             );
+        let drop_target = target.clone();
         Some(
             div()
+                .id(("chat-pane", id))
                 .flex()
                 .flex_col()
                 .size_full()
                 .bg(theme::c(theme::term_bg()))
+                .drag_over::<gpui::ExternalPaths>(|s, _, _, _| s.bg(theme::accent_bg()))
+                .on_drop(cx.listener(move |this, paths: &gpui::ExternalPaths, window, cx| {
+                    this.attach_files(&drop_target, id, paths.paths(), window, cx);
+                }))
                 .child(messages)
                 .child(composer)
                 .into_any_element(),

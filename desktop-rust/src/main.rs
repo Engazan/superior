@@ -1,6 +1,7 @@
 //! Superior desktop app, Rust + GPUI rewrite (work in progress).
 
 mod agents;
+mod attachments;
 mod chat;
 mod forge;
 mod git;

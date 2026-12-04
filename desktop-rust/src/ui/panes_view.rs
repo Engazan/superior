@@ -125,6 +125,7 @@ impl Superior {
         let term = session.term.clone();
         let t = term.read(cx);
         let (title, detail) = session.titles(&t.title);
+        let profile = session.profile.clone();
         let exited = t.exited.is_some();
         let icon = match session.provider {
             Some(p) => provider_icon(p, 13.0),
@@ -175,6 +176,7 @@ impl Superior {
                     .child(div().flex_none().font_weight(gpui::FontWeight::MEDIUM).child(title))
                     .children(detail.map(|d| div().min_w_0().truncate().text_color(theme::fg_muted()).child(format!("·  {d}")))),
             )
+            .children(profile.and_then(|p| self.usage_meters(&p, ("pane-usage", id), cx)))
             .when(several, |el| {
                 el.child(
                     div()

@@ -262,8 +262,26 @@ impl Terminal {
         }
     }
 
+    /// Cmd+V: text as is; an image is saved to a file and its path pasted.
     pub fn paste(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else { return };
+        let Some(item) = cx.read_from_clipboard() else { return };
+        match item.text().filter(|t| !t.is_empty()) {
+            Some(text) => self.paste_text(&text),
+            None => {
+                if let Some(path) = crate::attachments::save_clipboard_image(&item) {
+                    self.paste_text(&crate::attachments::quote_paths(&[path]));
+                }
+            }
+        }
+    }
+
+    /// Dropped files: their paths, quoted for the shell.
+    pub fn paste_paths(&mut self, paths: &[std::path::PathBuf]) {
+        self.paste_text(&crate::attachments::quote_paths(paths));
+    }
+
+    /// Send text as a paste (bracketed when the program asked for it).
+    pub fn paste_text(&mut self, text: &str) {
         let bracketed = self.term.lock().mode().contains(TermMode::BRACKETED_PASTE);
         let text = if bracketed {
             format!("\x1b[200~{}\x1b[201~", text.replace('\x1b', ""))
@@ -274,10 +292,15 @@ impl Terminal {
     }
 
     /// Type `text` as one prompt and press Enter (used by the chat view).
-    pub fn submit(&mut self, text: &str, cx: &mut Context<Self>) {
+    /// Each file goes first as its own paste, so agents attach images.
+    pub fn submit(&mut self, files: &[std::path::PathBuf], text: &str, cx: &mut Context<Self>) {
+        for file in files {
+            self.paste_text(&crate::attachments::quote_paths(std::slice::from_ref(file)));
+        }
         let text = text.replace('\x1b', "").replace("\r\n", "\n");
         let bracketed = self.term.lock().mode().contains(TermMode::BRACKETED_PASTE);
-        let body = if text.contains('\n') && bracketed {
+        // Bracketed, so agents see attached image paths as pasted files.
+        let body = if bracketed {
             format!("\x1b[200~{text}\x1b[201~")
         } else {
             text.replace('\n', " ")

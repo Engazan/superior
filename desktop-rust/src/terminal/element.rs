@@ -8,7 +8,7 @@ use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::vte::ansi::{CursorShape, Rgb};
 use gpui::{
     canvas, div, fill, font, point, prelude::*, px, size, App, Bounds, Context, FontStyle, FontWeight,
-    Hsla, MouseButton, Pixels, ShapedLine, SharedString, StrikethroughStyle, TextRun, UnderlineStyle,
+    ExternalPaths, Hsla, MouseButton, Pixels, ShapedLine, SharedString, StrikethroughStyle, TextRun, UnderlineStyle,
     Window,
 };
 
@@ -217,6 +217,13 @@ impl Render for Terminal {
             .on_action(cx.listener(|this, _: &Paste, _, cx| this.paste(cx)))
             .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
             .on_action(cx.listener(|this, _: &Clear, _, cx| this.clear(cx)))
+            // Files dropped from Finder: their paths, like other terminals do.
+            .drag_over::<ExternalPaths>(|s, _, _, _| s.border_2().border_color(theme::accent()))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                this.paste_paths(paths.paths());
+                window.focus(&this.focus);
+                cx.notify();
+            }))
             .child(
                 div().flex_1().min_h_0().pl(px(self.style.padding)).pt(px((self.style.padding / 2.0).max(2.0))).child(
                     canvas(
