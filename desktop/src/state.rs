@@ -36,7 +36,7 @@ pub struct Worktree {
 }
 
 /// Where terminals run: a project's default folder or one of its worktrees.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Target {
     pub workspace: String,
     pub worktree: Option<String>,

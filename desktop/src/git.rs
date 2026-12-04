@@ -61,13 +61,13 @@ pub fn parse_worktree_list(raw: &str) -> Vec<WorktreeEntry> {
 }
 
 /// Linked worktrees of `repo` (the main checkout is excluded).
-pub fn list_worktrees(repo: &Path) -> Vec<WorktreeEntry> {
-    let Ok(raw) = git(repo, &["worktree", "list", "--porcelain"]) else { return Vec::new() };
+pub fn list_worktrees(repo: &Path) -> Result<Vec<WorktreeEntry>, String> {
+    let raw = git(repo, &["worktree", "list", "--porcelain"])?;
     let main = repo.canonicalize().unwrap_or_else(|_| repo.to_path_buf());
-    parse_worktree_list(&raw)
+    Ok(parse_worktree_list(&raw)
         .into_iter()
         .filter(|w| w.path.canonicalize().unwrap_or_else(|_| w.path.clone()) != main)
-        .collect()
+        .collect())
 }
 
 /// A git ref name the user can type; rejects what `git check-ref-format` would.
@@ -303,9 +303,9 @@ mod tests {
         assert_eq!(branches, vec![BranchInfo { name: "main".into(), current: true, remote: false }]);
         let wt = add_worktree(&repo, "feat/test").unwrap();
         assert_eq!(read_branch(&wt).as_deref(), Some("feat/test"));
-        assert_eq!(list_worktrees(&repo).len(), 1);
+        assert_eq!(list_worktrees(&repo).unwrap().len(), 1);
         remove_worktree(&repo, &wt).unwrap();
-        assert!(list_worktrees(&repo).is_empty());
+        assert!(list_worktrees(&repo).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(wt.parent().unwrap());
         std::fs::remove_dir_all(root).unwrap();
     }

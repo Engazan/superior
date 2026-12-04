@@ -88,7 +88,7 @@ impl Superior {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(()) => {
-                        this.panes.remove(&target);
+                        this.stop_terminals(|pane_target| *pane_target == target, cx);
                         this.state.remove_worktree(&target.workspace, &wt_id);
                         this.save();
                         this.refresh_branches();

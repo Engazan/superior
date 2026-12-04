@@ -61,14 +61,14 @@ impl Provider {
 }
 
 /// What a new terminal runs.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Launch {
     Shell,
     Agent(AgentProfile),
 }
 
 /// A resolved process: program, arguments and extra environment.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ProcessSpec {
     pub program: String,
     pub args: Vec<String>,

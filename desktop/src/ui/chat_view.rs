@@ -146,6 +146,7 @@ impl Superior {
             crate::terminal::focus(&session.term, window, cx);
         }
         self.mark_focused(id, cx);
+        self.save_terminals();
         cx.notify();
     }
 

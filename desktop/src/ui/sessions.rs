@@ -1,11 +1,13 @@
 //! Terminal sessions per target: start, focus, close, move and resize panes.
 
+pub mod store;
+
 use super::{MainView, Session, Superior, TargetPanes};
 use crate::agents::{otel, process_spec, Launch, Provider};
 use crate::chat::ChatLog;
 use crate::panes::{Direction, PaneNode};
 use crate::state::Target;
-use crate::terminal::{self, Terminal};
+use crate::terminal::{self, daemon, Terminal};
 use gpui::{App, AppContext, Context, Entity, SharedString, Window};
 
 impl Superior {
@@ -13,16 +15,18 @@ impl Superior {
         self.state.active_target().and_then(|t| self.panes.get(&t))
     }
 
-    pub fn active_terminal(&self) -> Option<Entity<Terminal>> {
-        let panes = self.active_panes()?;
-        panes.focused.and_then(|id| panes.session(id)).map(|s| s.term.clone())
-    }
-
     pub fn focus_active(&self, window: &mut Window, cx: &mut App) {
-        match self.active_terminal() {
-            Some(term) if self.view == MainView::Terminals => terminal::focus(&term, window, cx),
-            _ => window.focus(&self.focus),
+        if self.view == MainView::Terminals {
+            if let Some(session) = self.active_panes().and_then(|panes| panes.session(panes.focused?)) {
+                if let Some(chat) = session.chat.as_ref().filter(|_| session.show_chat) {
+                    window.focus(&chat.focus);
+                } else {
+                    terminal::focus(&session.term, window, cx);
+                }
+                return;
+            }
         }
+        window.focus(&self.focus);
     }
 
 
@@ -32,10 +36,10 @@ impl Superior {
             self.add_workspace_dialog(window, cx);
             return;
         };
+        self.notice = None;
         match self.launch_at(target, launch, cx) {
             Ok((_, term)) => {
                 self.view = MainView::Terminals;
-                self.notice = None;
                 terminal::focus(&term, window, cx);
             }
             Err(err) => self.notice = Some(err),
@@ -47,30 +51,21 @@ impl Superior {
     /// paired phones). Returns the session id and its terminal.
     pub fn launch_at(&mut self, target: Target, launch: Launch, cx: &mut Context<Self>) -> Result<(String, Entity<Terminal>), String> {
         let cwd = self.state.target_path(&target).ok_or("Unknown workspace.")?;
-        let profile = match &launch {
-            Launch::Agent(p) => Some(p.id.clone()),
-            Launch::Shell => None,
-        };
-        let (provider, account) = match &launch {
-            Launch::Agent(p) if p.builtin => (Some(p.provider), Some(format!("{} · default", p.provider.label()).into())),
-            Launch::Agent(p) => (Some(p.provider), Some(p.label().into())),
-            Launch::Shell => (None, None),
-        };
-        let session_id = uuid::Uuid::new_v4().to_string();
-        let otel_status = if provider.is_some() { otel::Status::Checking } else { otel::Status::Shell };
-        let spec = process_spec(&launch, &self.state.settings, Some(&session_id));
-        let chat_log = match &launch {
-            Launch::Agent(p) => Some(ChatLog::new(p.provider, p.dir.clone(), cwd.clone(), session_id.clone())),
-            Launch::Shell => None,
-        };
-        let spawned = terminal::spawn(spec, cwd.clone()).map_err(|err| format!("Cannot start terminal: {err}"))?;
-        let style = self.style();
-        let term = cx.new(|cx| Terminal::new(spawned, style, cx));
-        cx.observe(&term, |_, _, cx| cx.notify()).detach();
-        let chat = chat_log.map(|log| super::chat_view::ChatPane::new(log, cx));
+        let uuid = uuid::Uuid::new_v4().to_string();
+        let spec = process_spec(&launch, &self.state.settings, Some(&uuid));
+        let title = spec.title.clone();
+        let spawned = daemon::start(spec, cwd.clone(), self.state.settings.scrollback)
+            .map_err(|err| format!("Cannot start terminal: {err}"))?;
         let id = self.next_id();
+        let otel_status = match &launch {
+            Launch::Agent(_) => otel::Status::Checking,
+            Launch::Shell => otel::Status::Shell,
+        };
+        let record = store::Session { id, uuid: uuid.clone(), launch, title, endpoint: spawned.endpoint(), show_chat: false, otel_status };
+        let session = self.bind_session(record, spawned, &target, cwd, cx);
+        let term = session.term.clone();
         let split_id = self.next_id();
-        let panes = self.panes.entry(target.clone()).or_default();
+        let panes = self.panes.entry(target).or_default();
         panes.tree = Some(match (panes.tree.take(), panes.focused) {
             (Some(tree), Some(focused)) if tree.contains(focused) => tree.insert(focused, id, Direction::Right, split_id),
             (Some(tree), _) => {
@@ -79,10 +74,39 @@ impl Superior {
             }
             (None, _) => PaneNode::Leaf(id),
         });
-        panes.sessions.push(Session { id, uuid: session_id.clone(), term: term.clone(), provider, account, profile, otel_status, chat, show_chat: false });
+        panes.sessions.push(session);
         panes.maximized = None;
         panes.focused = Some(id);
-        if let Launch::Agent(profile) = launch {
+        self.save_terminals();
+        cx.notify();
+        Ok((uuid, term))
+    }
+
+    fn bind_session(
+        &self,
+        record: store::Session,
+        spawned: terminal::Spawned,
+        target: &Target,
+        cwd: std::path::PathBuf,
+        cx: &mut Context<Self>,
+    ) -> Session {
+        let store::Session { id, uuid, launch, title, endpoint, show_chat, otel_status } = record;
+        let (provider, account, profile, chat) = match &launch {
+            Launch::Agent(p) => {
+                let label = if p.builtin { format!("{} · default", p.provider.label()) } else { p.label() };
+                let log = ChatLog::new(p.provider, p.dir.clone(), cwd.clone(), uuid.clone());
+                (Some(p.provider), Some(label.into()), Some(p.id.clone()), Some(super::chat_view::ChatPane::new(log, cx)))
+            }
+            Launch::Shell => (None, None, None, None),
+        };
+        let style = self.style();
+        let term = cx.new(|cx| Terminal::new(spawned, style, cx));
+        cx.observe(&term, |_, _, cx| cx.notify()).detach();
+        let session = Session { id, uuid, term, provider, account, profile, otel_status, chat, show_chat, launch, title, endpoint };
+        let target = target.clone();
+        if let (otel::Status::Checking, Launch::Agent(profile)) = (otel_status, &session.launch) {
+            let profile = profile.clone();
+            let id = session.id;
             let settings = self.state.settings.clone();
             cx.spawn(async move |this, cx| {
                 let background = cx.background_executor().clone();
@@ -102,6 +126,7 @@ impl Superior {
                         else { return false };
                         if session.otel_status != status {
                             session.otel_status = status;
+                            this.terminal_layout_dirty = true;
                             cx.notify();
                         }
                         true
@@ -112,8 +137,90 @@ impl Superior {
                 }
             }).detach();
         }
-        cx.notify();
-        Ok((session_id, term))
+        session
+    }
+
+    pub(super) fn restore_terminals(&mut self, cx: &mut Context<Self>) {
+        let layouts = match store::load() {
+            Ok(layouts) => layouts,
+            Err(error) => {
+                self.notice = Some(format!("Cannot read saved terminals: {error}"));
+                return;
+            }
+        };
+        let mut missing = 0;
+        for store::Layout { target, sessions, mut tree, focused, maximized } in layouts {
+            let cwd = self.state.target_path(&target);
+            let mut attached = Vec::new();
+            for record in sessions {
+                let spawned = daemon::attach(record.endpoint.clone(), record.title.clone(), self.state.settings.scrollback);
+                match (spawned, &cwd) {
+                    (Ok(spawned), Some(cwd)) => attached.push(self.bind_session(record, spawned, &target, cwd.clone(), cx)),
+                    (spawned, _) => {
+                        if let Ok(spawned) = spawned {
+                            spawned.stop();
+                        }
+                        tree = tree.and_then(|tree| tree.remove(record.id));
+                        missing += 1;
+                    }
+                }
+            }
+            if attached.is_empty() {
+                continue;
+            }
+            let contains = |id| attached.iter().any(|session| session.id == id);
+            let focused = focused.filter(|id| contains(*id)).or_else(|| tree.as_ref()?.ids().first().copied());
+            let maximized = maximized.filter(|id| attached.len() > 1 && contains(*id));
+            if let Some(tree) = &tree {
+                self.next_id = self.next_id.max(tree.max_id());
+            }
+            self.next_id = self.next_id.max(attached.iter().map(|session| session.id).max().unwrap_or(0));
+            self.panes.insert(target, TargetPanes { sessions: attached, tree, focused, maximized });
+        }
+        if missing > 0 {
+            self.notice = Some(format!("Could not reconnect to {missing} saved terminal(s)."));
+            self.save_terminals();
+        }
+    }
+
+    pub(super) fn save_terminals(&mut self) {
+        let layouts = self.panes.iter().filter(|(_, panes)| !panes.sessions.is_empty())
+            .map(|(target, panes)| store::Layout {
+                target: target.clone(),
+                sessions: panes.sessions.iter().map(|session| store::Session {
+                    id: session.id,
+                    uuid: session.uuid.clone(),
+                    launch: session.launch.clone(),
+                    title: session.title.clone(),
+                    endpoint: session.endpoint.clone(),
+                    show_chat: session.show_chat,
+                    otel_status: session.otel_status,
+                }).collect(),
+                tree: panes.tree.clone(),
+                focused: panes.focused,
+                maximized: panes.maximized,
+            }).collect::<Vec<_>>();
+        match store::save(&layouts) {
+            Ok(()) => self.terminal_layout_dirty = false,
+            Err(error) => {
+                self.notice = Some(format!("Cannot save terminal layout: {error}"));
+                self.terminal_layout_dirty = false;
+            }
+        }
+    }
+
+    pub(super) fn stop_terminals(&mut self, remove_target: impl Fn(&Target) -> bool, cx: &App) {
+        self.panes.retain(|target, panes| {
+            if remove_target(target) {
+                for session in &panes.sessions {
+                    session.term.read(cx).stop();
+                }
+                false
+            } else {
+                true
+            }
+        });
+        self.save_terminals();
     }
 
     pub fn focus_pane(&mut self, target: &Target, id: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -127,6 +234,7 @@ impl Superior {
         }
         // Picking a terminal (e.g. in the sidebar) shows it, also from Git mode.
         self.mode = super::AppMode::Agents;
+        self.save_terminals();
         self.focus_active(window, cx);
         cx.notify();
     }
@@ -137,6 +245,7 @@ impl Superior {
         if let Some(panes) = self.panes.get_mut(&target) {
             if panes.focused != Some(id) {
                 panes.focused = Some(id);
+                self.terminal_layout_dirty = true;
                 cx.notify();
             }
         }
@@ -176,7 +285,9 @@ impl Superior {
     /// Stop a session and drop its pane; keyboard focus is not touched.
     pub fn remove_session(&mut self, target: &Target, id: u64, cx: &mut Context<Self>) {
         if let Some(panes) = self.panes.get_mut(target) {
-            // Dropping the entity shuts the process down.
+            if let Some(session) = panes.session(id) {
+                session.term.read(cx).stop();
+            }
             panes.sessions.retain(|s| s.id != id);
             panes.tree = panes.tree.take().and_then(|t| t.remove(id));
             if panes.focused == Some(id) {
@@ -186,6 +297,7 @@ impl Superior {
                 panes.maximized = None;
             }
         }
+        self.save_terminals();
         cx.notify();
     }
 
@@ -215,6 +327,7 @@ impl Superior {
             panes.tree = panes.tree.take().map(|t| t.move_pane(source, onto, direction, split_id));
             panes.focused = Some(source);
         }
+        self.save_terminals();
         cx.notify();
     }
 
@@ -232,6 +345,7 @@ impl Superior {
         let Some(target) = self.state.active_target() else { return };
         if let Some(tree) = self.panes.get_mut(&target).and_then(|p| p.tree.as_mut()) {
             tree.set_ratio(split, ratio);
+            self.terminal_layout_dirty = true;
             cx.notify();
         }
     }

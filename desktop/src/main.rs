@@ -76,6 +76,20 @@ fn main() {
     for var in INHERITED_AGENT_VARS {
         std::env::remove_var(var);
     }
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == terminal::daemon::ARG) {
+        if let Err(error) = terminal::daemon::run() {
+            eprintln!("superior terminal daemon: {error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    let _terminal_layout_lock = match ui::lock_terminal_layout() {
+        Ok(lock) => lock,
+        Err(error) => {
+            eprintln!("superior: cannot open terminal layout: {error}");
+            return;
+        }
+    };
     Application::new().with_assets(icons::Assets).run(|cx: &mut App| {
         cx.bind_keys(key_bindings());
         cx.on_action(|_: &Quit, cx| cx.quit());

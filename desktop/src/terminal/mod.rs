@@ -1,21 +1,19 @@
 //! One terminal tab: a PTY process driven by `alacritty_terminal`, rendered with GPUI.
 
 mod colors;
+pub mod daemon;
 mod element;
 mod keys;
 mod snapshot;
 
-use crate::agents::ProcessSpec;
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
-use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
-use alacritty_terminal::grid::Scroll;
+use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point as GridPoint, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::sync::FairMutex;
-use alacritty_terminal::term::test::TermSize;
 use alacritty_terminal::term::{Config, TermMode};
-use alacritty_terminal::{tty, Term};
-use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
+use alacritty_terminal::Term;
+use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender};
 use futures::StreamExt;
 use gpui::{
     px, App, ClipboardItem, Context, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -24,7 +22,7 @@ use gpui::{
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -56,12 +54,37 @@ pub fn activity_from_title(title: &str) -> Option<Activity> {
     }
 }
 
+enum TerminalEvent {
+    Vte(Event),
+    Exited(i32),
+}
+
 #[derive(Clone)]
-pub struct Listener(UnboundedSender<Event>);
+struct Listener {
+    events: UnboundedSender<TerminalEvent>,
+    live: Arc<AtomicBool>,
+}
+
+impl Listener {
+    fn new(events: UnboundedSender<TerminalEvent>) -> Self {
+        Self { events, live: Arc::new(AtomicBool::new(false)) }
+    }
+
+    fn finish_replay(&self) {
+        self.live.store(true, Ordering::Relaxed);
+    }
+}
 
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
-        let _ = self.0.unbounded_send(event);
+        match event {
+            // The daemon answers protocol queries even when the window is detached.
+            Event::PtyWrite(_) | Event::TextAreaSizeRequest(_) | Event::ColorRequest(..) => return,
+            // Historical output must never act on the clipboard.
+            Event::ClipboardStore(..) | Event::ClipboardLoad(..) if !self.live.load(Ordering::Relaxed) => return,
+            _ => {}
+        }
+        let _ = self.events.unbounded_send(TerminalEvent::Vte(event));
     }
 }
 
@@ -80,7 +103,9 @@ pub struct Terminal {
     pub exited: Option<i32>,
     pub style: TerminalStyle,
     term: Arc<FairMutex<Term<Listener>>>,
-    sender: EventLoopSender,
+    connection: daemon::Connection,
+    requested_size: Option<WindowSize>,
+    initial_title: SharedString,
     layout: Rc<RefCell<Layout>>,
     focus: FocusHandle,
     selecting: bool,
@@ -92,43 +117,27 @@ pub struct Terminal {
     _events: Task<()>,
 }
 
-static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-
-/// A started PTY process, before it is bound to a GPUI entity.
+/// A connected terminal before it is bound to a GPUI entity.
 pub struct Spawned {
     term: Arc<FairMutex<Term<Listener>>>,
-    sender: EventLoopSender,
-    events: UnboundedReceiver<Event>,
+    connection: daemon::Connection,
+    events: UnboundedReceiver<TerminalEvent>,
     title: String,
-    cols: usize,
-    rows: usize,
 }
 
-/// Start the process. Fails when the shell cannot be spawned.
-pub fn spawn(spec: ProcessSpec, cwd: std::path::PathBuf) -> anyhow::Result<Spawned> {
-    let (cols, rows) = (100usize, 30usize);
-    let window_size = WindowSize { num_lines: rows as u16, num_cols: cols as u16, cell_width: 8, cell_height: 16 };
-    let (tx, events) = unbounded();
-    let listener = Listener(tx);
-    let term = Arc::new(FairMutex::new(Term::new(Config::default(), &TermSize::new(cols, rows), listener.clone())));
-    let options = tty::Options {
-        shell: Some(tty::Shell::new(spec.program, spec.args)),
-        working_directory: Some(cwd),
-        drain_on_exit: true,
-        env: spec.env,
-        #[cfg(windows)]
-        escape_args: true,
-    };
-    let pty = tty::new(&options, window_size, NEXT_ID.fetch_add(1, Ordering::Relaxed))?;
-    let event_loop = EventLoop::new(term.clone(), listener, pty, true, false)?;
-    let sender = event_loop.channel();
-    event_loop.spawn();
-    Ok(Spawned { term, sender, events, title: spec.title, cols, rows })
+impl Spawned {
+    pub fn endpoint(&self) -> daemon::Endpoint {
+        self.connection.endpoint.clone()
+    }
+
+    pub fn stop(&self) {
+        self.connection.stop();
+    }
 }
 
 impl Terminal {
     pub fn new(spawned: Spawned, style: TerminalStyle, cx: &mut Context<Self>) -> Self {
-        let Spawned { term, sender, events: mut rx, title, cols, rows } = spawned;
+        let Spawned { term, connection, events: mut rx, title } = spawned;
         let style_for_options = style.clone();
         let events = cx.spawn(async move |this, cx| {
             while let Some(first) = rx.next().await {
@@ -139,7 +148,13 @@ impl Terminal {
                 }
                 let alive = this.update(cx, |this, cx| {
                     for event in batch {
-                        this.handle_event(event, cx);
+                        match event {
+                            TerminalEvent::Vte(event) => this.handle_event(event, cx),
+                            TerminalEvent::Exited(code) => {
+                                this.exited = Some(code);
+                                this.generation = this.generation.wrapping_add(1);
+                            }
+                        }
                     }
                     cx.notify();
                 });
@@ -149,18 +164,21 @@ impl Terminal {
             }
         });
 
+        let initial_title: SharedString = title.into();
         let mut this = Self {
-            title: title.into(),
+            title: initial_title.clone(),
+            initial_title,
             exited: None,
             style,
             term,
-            sender,
+            connection,
+            requested_size: None,
             layout: Rc::new(RefCell::new(Layout {
                 origin: Point::default(),
                 cell_width: px(8.0),
                 line_height: px(16.0),
-                cols,
-                rows,
+                cols: 100,
+                rows: 30,
             })),
             focus: cx.focus_handle(),
             selecting: false,
@@ -195,15 +213,15 @@ impl Terminal {
     fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
         let bytes = bytes.into();
         if !bytes.is_empty() {
-            let _ = self.sender.send(Msg::Input(bytes));
+            self.connection.input(bytes);
         }
     }
 
     fn window_size(&self) -> WindowSize {
         let l = *self.layout.borrow();
         WindowSize {
-            num_lines: l.rows as u16,
-            num_cols: l.cols as u16,
+            num_lines: l.rows.clamp(1, 2000) as u16,
+            num_cols: l.cols.clamp(2, 2000) as u16,
             cell_width: f32::from(l.cell_width) as u16,
             cell_height: f32::from(l.line_height) as u16,
         }
@@ -222,34 +240,34 @@ impl Terminal {
                     self.last_output = Some(now);
                 }
             }
-            Event::PtyWrite(text) => self.write(text.into_bytes()),
+            Event::ResetTitle => {
+                self.title = self.initial_title.clone();
+                self.title_activity = None;
+            }
             Event::ClipboardStore(_, text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             Event::ClipboardLoad(_, format) => {
                 let text = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
                 self.write(format(&text).into_bytes());
             }
-            Event::TextAreaSizeRequest(format) => self.write(format(self.window_size()).into_bytes()),
-            Event::ColorRequest(index, format) => {
-                let rgb = colors::resolve_index(index, self.term.lock().colors());
-                self.write(format(rgb).into_bytes());
-            }
-            Event::ChildExit(status) => self.exited = Some(status.code().unwrap_or(-1)),
-            Event::Exit => self.exited = self.exited.or(Some(0)),
             _ => {}
         }
     }
 
     /// Called from prepaint when the measured grid size changes.
     fn resize(&mut self, layout: Layout) {
-        let changed = {
-            let current = self.layout.borrow();
-            current.cols != layout.cols || current.rows != layout.rows
-        };
         *self.layout.borrow_mut() = layout;
-        if changed {
-            self.term.lock().resize(TermSize::new(layout.cols, layout.rows));
-            let _ = self.sender.send(Msg::Resize(self.window_size()));
+        let size = self.window_size();
+        if self.requested_size.is_none_or(|last| {
+            (last.num_cols, last.num_lines, last.cell_width, last.cell_height)
+                != (size.num_cols, size.num_lines, size.cell_width, size.cell_height)
+        }) {
+            self.requested_size = Some(size);
+            self.connection.resize(size);
         }
+    }
+
+    pub fn stop(&self) {
+        self.connection.stop();
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -328,8 +346,8 @@ impl Terminal {
 
     /// Grid size: (columns, rows).
     pub fn size(&self) -> (usize, usize) {
-        let l = self.layout.borrow();
-        (l.cols, l.rows)
+        let term = self.term.lock();
+        (term.columns(), term.screen_lines())
     }
 
     /// The visible screen as ANSI text, for a phone to redraw.
@@ -392,10 +410,11 @@ impl Terminal {
         let x = f32::from(position.x - l.origin.x).max(0.0);
         let y = f32::from(position.y - l.origin.y).max(0.0);
         let cw = f32::from(l.cell_width).max(1.0);
-        let col = ((x / cw) as usize).min(l.cols.saturating_sub(1));
-        let row = ((y / f32::from(l.line_height).max(1.0)) as usize).min(l.rows.saturating_sub(1));
+        let term = self.term.lock();
+        let col = ((x / cw) as usize).min(term.columns().saturating_sub(1));
+        let row = ((y / f32::from(l.line_height).max(1.0)) as usize).min(term.screen_lines().saturating_sub(1));
         let side = if x % cw > cw / 2.0 { Side::Right } else { Side::Left };
-        let offset = self.term.lock().grid().display_offset() as i32;
+        let offset = term.grid().display_offset() as i32;
         (GridPoint::new(Line(row as i32 - offset), Column(col)), side)
     }
 
@@ -450,13 +469,6 @@ mod tests {
         assert_eq!(activity_from_title("✳ Claude Code"), Some(Activity::Idle));
         assert_eq!(activity_from_title("zsh"), None);
         assert_eq!(activity_from_title(""), None);
-    }
-}
-
-impl Drop for Terminal {
-    fn drop(&mut self) {
-        // Ends the PTY loop; dropping the PTY hangs up the child process.
-        let _ = self.sender.send(Msg::Shutdown);
     }
 }
 

@@ -81,8 +81,9 @@ impl Superior {
 
     fn delete_profile(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         // Terminals of workspaces that no profile uses any more are closed.
-        for orphan in self.state.delete_profile(id) {
-            self.panes.retain(|t, _| t.workspace != orphan);
+        let orphans = self.state.delete_profile(id);
+        if !orphans.is_empty() {
+            self.stop_terminals(|target| orphans.contains(&target.workspace), cx);
         }
         self.save();
         self.refresh_branches();

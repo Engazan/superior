@@ -1,6 +1,8 @@
 //! Split-pane tree for terminals. Port of `desktop/src/shared/pane-layout.ts`.
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Axis {
     /// Children side by side (vertical divider).
     Horizontal,
@@ -31,13 +33,20 @@ impl Direction {
 
 pub const MIN_RATIO: f32 = 0.08;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum PaneNode {
     Leaf(u64),
     Split { id: u64, axis: Axis, ratio: f32, first: Box<PaneNode>, second: Box<PaneNode> },
 }
 
 impl PaneNode {
+    pub fn max_id(&self) -> u64 {
+        match self {
+            Self::Leaf(id) => *id,
+            Self::Split { id, first, second, .. } => (*id).max(first.max_id()).max(second.max_id()),
+        }
+    }
+
     pub fn ids(&self) -> Vec<u64> {
         match self {
             PaneNode::Leaf(id) => vec![*id],

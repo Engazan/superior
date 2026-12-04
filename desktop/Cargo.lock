@@ -5308,6 +5308,8 @@ dependencies = [
  "futures",
  "gpui",
  "hkdf",
+ "hmac",
+ "polling",
  "qrcode",
  "serde",
  "serde_json",

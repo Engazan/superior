@@ -35,7 +35,9 @@ mod widgets;
 mod workspace_drag;
 mod worktree_dialog;
 
-use crate::agents::{otel, Provider};
+pub use sessions::store::lock as lock_terminal_layout;
+
+use crate::agents::{otel, Launch, Provider};
 use crate::git::{self, read_branch};
 use crate::panes::{Direction, PaneNode};
 use crate::state::{AppState, Target};
@@ -68,6 +70,9 @@ pub struct Session {
     pub chat: Option<chat_view::ChatPane>,
     /// The pane shows the chat instead of the terminal.
     pub show_chat: bool,
+    launch: Launch,
+    title: String,
+    endpoint: crate::terminal::daemon::Endpoint,
 }
 
 
@@ -136,12 +141,14 @@ pub struct Superior {
     /// Idempotency key per account fingerprint, reused until a final answer.
     pub reset_keys: HashMap<String, String>,
     next_id: u64,
+    terminal_layout_dirty: bool,
     focus: FocusHandle,
     _usage_loop: Task<()>,
     _activity_loop: Task<()>,
     /// Last rendered activity per session, to repaint only on change.
     activity: Vec<(u64, crate::terminal::Activity)>,
     _appearance: Subscription,
+    _save_terminals_on_quit: Subscription,
 }
 
 impl Superior {
@@ -177,6 +184,21 @@ impl Superior {
         let focus = cx.focus_handle();
         window.focus(&focus);
         let appearance = cx.observe_window_appearance(window, |this, window, _| this.apply_appearance(window));
+        let save_terminals_on_quit = cx.on_app_quit(|this, _| {
+            if this.terminal_layout_dirty {
+                this.save_terminals();
+            }
+            std::future::ready(())
+        });
+        let view = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            let _ = view.update(cx, |this, _| {
+                if this.terminal_layout_dirty {
+                    this.save_terminals();
+                }
+            });
+            true
+        });
         let mut this = Self {
             state: AppState::load(),
             panes: HashMap::new(),
@@ -205,13 +227,17 @@ impl Superior {
             usage_reset: HashMap::new(),
             reset_keys: HashMap::new(),
             next_id: 1,
+            terminal_layout_dirty: false,
             focus,
             _usage_loop: usage_loop,
             _activity_loop: activity_loop,
             activity: Vec::new(),
             _appearance: appearance,
+            _save_terminals_on_quit: save_terminals_on_quit,
         };
         this.apply_appearance(window);
+        this.restore_terminals(cx);
+        this.focus_active(window, cx);
         this.load_usage_cache();
         this.refresh_active_git(cx);
         this.resolve_forge_projects(cx);
@@ -224,6 +250,9 @@ impl Superior {
     }
 
     fn check_activity(&mut self, cx: &mut Context<Self>) {
+        if self.terminal_layout_dirty {
+            self.save_terminals();
+        }
         let mut now: Vec<_> = self
             .panes
             .values()
@@ -322,7 +351,7 @@ impl Superior {
         let id = workspace.to_string();
         let list = cx.background_executor().spawn(async move { git::list_worktrees(&path) });
         cx.spawn(async move |this, cx| {
-            let entries = list.await;
+            let Ok(entries) = list.await else { return };
             let _ = this.update(cx, |this, cx| {
                 if this.state.sync_worktrees(&id, &entries) {
                     this.save();
@@ -361,11 +390,10 @@ impl Superior {
     }
 
     pub fn remove_workspace(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        // Dropping the terminal entities shuts their processes down.
         // Removing from this profile keeps terminals while another profile uses it.
         let image = self.state.workspace(id).and_then(|w| w.image.clone());
         if self.state.remove_workspace(id) {
-            self.panes.retain(|t, _| t.workspace != id);
+            self.stop_terminals(|target| target.workspace == id, cx);
             if let Some(image) = image {
                 crate::workspace_image::discard(&image);
             }
