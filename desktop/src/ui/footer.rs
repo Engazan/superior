@@ -127,7 +127,7 @@ impl Superior {
                         chip = chip.child(div().pl_0p5().text_color(theme::fg_muted()).child(w.label.clone())).child(meter(w.used_percent));
                         let low = remaining(w.used_percent) < LOW_LEFT;
                         if let Some(reset) = w.resets_at.and_then(until).filter(|_| low) {
-                            chip = chip.child(div().text_color(theme::warn()).child(format!("↻{reset}")));
+                            chip = chip.child(div().text_color(theme::warn()).child(reset));
                         }
                     }
                 }
@@ -216,7 +216,7 @@ fn chip_width(label: &str, reading: Option<&UsageReading>, compact: bool) -> f32
             for win in shown_windows(r, compact) {
                 w += 8.0 + win.label.chars().count() as f32 * CH + 30.0 + 4.0 * CH;
                 if remaining(win.used_percent) < LOW_LEFT {
-                    w += 6.0 * CH;
+                    w += 5.0 * CH;
                 }
             }
         }
