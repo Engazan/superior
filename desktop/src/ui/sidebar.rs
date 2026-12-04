@@ -387,6 +387,7 @@ impl Superior {
                             .on_click(cx.listener(|this, _, window, cx| this.add_workspace_dialog(window, cx))),
                     ),
             )
+            .children(self.render_update(true))
             .child(
                 tile("rail-settings".into(), "⚙".into(), self.view == MainView::Settings)
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx))),
@@ -454,6 +455,7 @@ impl Superior {
                         )
                     }),
             )
+            .children(self.render_update(false))
             .child(
                 div().p_2().border_t_1().border_color(theme::edge()).child(
                     div()

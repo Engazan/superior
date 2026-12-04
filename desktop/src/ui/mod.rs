@@ -30,6 +30,7 @@ pub const SIDEBAR_MIN: f32 = sidebar_resize::MIN_WIDTH;
 pub const SIDEBAR_MAX: f32 = sidebar_resize::MAX_WIDTH;
 mod text_field;
 mod topbar;
+mod update;
 mod usage_refresh;
 mod usage_card;
 mod widgets;
@@ -148,6 +149,8 @@ pub struct Superior {
     focus: FocusHandle,
     _usage_loop: Task<()>,
     _activity_loop: Task<()>,
+    _update_loop: Task<()>,
+    available_update: Option<update::AvailableUpdate>,
     /// Last rendered activity per session, to repaint only on change.
     activity: Vec<(u64, crate::terminal::Activity)>,
     _appearance: Subscription,
@@ -196,6 +199,7 @@ impl Superior {
                 }
             }
         });
+        let update_loop = Self::check_for_updates(cx);
         let focus = cx.focus_handle();
         window.focus(&focus);
         let appearance = cx.observe_window_appearance(window, |this, window, _| this.apply_appearance(window));
@@ -250,6 +254,8 @@ impl Superior {
             focus,
             _usage_loop: usage_loop,
             _activity_loop: activity_loop,
+            _update_loop: update_loop,
+            available_update: None,
             activity: Vec::new(),
             _appearance: appearance,
             window_active: window.is_window_active(),
