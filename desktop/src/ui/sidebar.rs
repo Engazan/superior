@@ -10,6 +10,8 @@ use crate::theme;
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, ElementId, FontWeight, MouseButton, Stateful};
 use std::path::Path;
 
+pub(super) const RAIL_WIDTH: f32 = 52.0;
+
 /// Show a path with `~` for the home directory.
 pub fn tilde(path: &Path) -> String {
     let home = home_dir();
@@ -311,7 +313,7 @@ impl Superior {
             .items_center()
             .gap_2()
             .py_3()
-            .w(px(52.0))
+            .w(px(RAIL_WIDTH))
             .flex_none()
             .bg(theme::panel())
             .border_r_1()

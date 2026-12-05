@@ -135,6 +135,7 @@ pub struct Superior {
     pub tab_rename: Option<tabs::TabRename>,
     /// Right-click menu of a tab.
     pub tab_menu: Option<tab_menu::TabMenu>,
+    pane_menu: Option<panes_view::PaneMenu>,
     /// Inline "add account" form in Settings → Agents.
     pub account_form: Option<settings_agents::AccountForm>,
     /// Welcome tour, shown at first start.
@@ -270,6 +271,7 @@ impl Superior {
             confirm_close: None,
             tab_rename: None,
             tab_menu: None,
+            pane_menu: None,
             onboarding: None,
             footer_menu: false,
             workspace_rename: None,
@@ -597,6 +599,7 @@ impl Render for Superior {
             .children(self.render_sidebar_menu(cx))
             .children(self.render_file_overlays(cx))
             .children(self.render_tab_menu(cx))
+            .children(self.render_pane_menu(cx))
             .children(self.render_footer_menu(cx))
             .children(self.render_onboarding(cx))
     }

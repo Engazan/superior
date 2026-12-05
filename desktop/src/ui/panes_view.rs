@@ -1,16 +1,35 @@
 //! Tiled terminal panes: each pane has a header (drag to move, × to close);
 //! dividers between panes drag to resize.
 
-use super::{file_explorer::FileDrag, Superior};
+use super::{file_explorer::FileDrag, widgets::Tooltip, AppMode, MainView, Superior};
 use crate::agents::{otel, Provider};
 use crate::icons::{icon, provider_icon, terminal_icon};
 use crate::panes::{Axis, Direction, PaneNode};
 use crate::state::Target;
 use crate::theme;
 use gpui::{
-    div, prelude::*, px, relative, AnyElement, Context, CursorStyle, DragMoveEvent, MouseButton, Pixels,
+    deferred, div, prelude::*, px, relative, AnyElement, Context, CursorStyle, DragMoveEvent, MouseButton, Pixels,
     Point, SharedString, Bounds, Window,
 };
+
+const DIVIDER_SIZE: f32 = 5.0;
+const COMPACT_HEADER_WIDTH: f32 = 340.0;
+const ICON_ONLY_HEADER_WIDTH: f32 = 82.0;
+const MENU_WIDTH: f32 = 264.0;
+
+pub(super) struct PaneMenu {
+    target: Target,
+    pane: u64,
+    position: Point<Pixels>,
+    focus: gpui::FocusHandle,
+}
+
+fn split_widths(width: f32, axis: Axis, ratio: f32) -> (f32, f32) {
+    match axis {
+        Axis::Horizontal => (width * ratio, (width * (1.0 - ratio) - DIVIDER_SIZE).max(0.0)),
+        Axis::Vertical => (width, width),
+    }
+}
 
 /// Drag payload for moving a pane.
 #[derive(Clone)]
@@ -62,6 +81,21 @@ pub fn drop_side(bounds: Bounds<Pixels>, position: Point<Pixels>) -> Option<Dire
     sides.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, d)| d)
 }
 
+fn otel_status(session: &super::Session) -> (gpui::Hsla, &'static str) {
+    match session.otel_status {
+            otel::Status::Active => (theme::danger(), "OpenTelemetry is active"),
+            otel::Status::Managed => (theme::danger(), "OpenTelemetry is active in managed settings"),
+            otel::Status::Configured => (theme::danger(), "OpenTelemetry is configured in this profile"),
+            otel::Status::Off => (theme::fg_muted(), "No OpenTelemetry exporter configured"),
+            otel::Status::Checking => (theme::fg_muted(), "Checking OpenTelemetry settings…"),
+            otel::Status::Unknown if session.provider == Some(Provider::Claude) => {
+                (theme::fg_muted(), "OpenTelemetry status unknown. Run /status to check for an organization collector.")
+            }
+            otel::Status::Unknown => (theme::fg_muted(), "Could not verify OpenTelemetry settings"),
+            otel::Status::Shell => (theme::fg_muted(), "No agent profile"),
+    }
+}
+
 impl Superior {
     pub(super) fn render_panes(&mut self, target: &Target, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let panes = self.panes.get(target)?;
@@ -70,24 +104,28 @@ impl Superior {
             Some(id) => PaneNode::Leaf(id),
             None => tab.tree.clone()?,
         };
-        Some(div().size_full().p_1().child(self.render_node(target, &tree, window, cx)).into_any_element())
+        let sidebar = if self.state.sidebar_collapsed { super::sidebar::RAIL_WIDTH } else { self.state.sidebar_width };
+        let right = if self.right_sidebar_open() { self.state.right_sidebar_width } else { 0.0 };
+        let width = (f32::from(window.viewport_size().width) - sidebar - right - 8.0).max(0.0);
+        Some(div().size_full().p_1().child(self.render_node(target, &tree, width, window, cx)).into_any_element())
     }
 
-    fn render_node(&mut self, target: &Target, node: &PaneNode, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_node(&mut self, target: &Target, node: &PaneNode, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match node {
-            PaneNode::Leaf(id) => self.render_pane(target, *id, window, cx),
+            PaneNode::Leaf(id) => self.render_pane(target, *id, width, window, cx),
             PaneNode::Split { id, axis, ratio, first, second } => {
                 let (split, axis, ratio) = (*id, *axis, *ratio);
                 let row = axis == Axis::Horizontal;
-                let first = self.render_node(target, first, window, cx);
-                let second = self.render_node(target, second, window, cx);
+                let (first_width, second_width) = split_widths(width, axis, ratio);
+                let first = self.render_node(target, first, first_width, window, cx);
+                let second = self.render_node(target, second, second_width, window, cx);
                 let first_box = div().flex_none().overflow_hidden().child(first);
                 let first_box = if row { first_box.h_full().w(relative(ratio)) } else { first_box.w_full().h(relative(ratio)) };
                 let divider = div()
                     .id(("divider", split))
                     .flex_none()
-                    .when(row, |d| d.w(px(5.0)).h_full().cursor(CursorStyle::ResizeColumn))
-                    .when(!row, |d| d.h(px(5.0)).w_full().cursor(CursorStyle::ResizeRow))
+                    .when(row, |d| d.w(px(DIVIDER_SIZE)).h_full().cursor(CursorStyle::ResizeColumn))
+                    .when(!row, |d| d.h(px(DIVIDER_SIZE)).w_full().cursor(CursorStyle::ResizeRow))
                     .hover(|s| s.bg(theme::accent_bg()))
                     .on_drag(DraggedDivider { split, axis }, |_, _, _, cx| cx.new(|_| NoPreview));
                 div()
@@ -117,7 +155,7 @@ impl Superior {
         }
     }
 
-    fn render_pane(&mut self, target: &Target, id: u64, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_pane(&mut self, target: &Target, id: u64, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(panes) = self.panes.get(target) else { return div().into_any_element() };
         let Some(session) = panes.session(id) else { return div().into_any_element() };
         let Some(tab) = panes.tab() else { return div().into_any_element() };
@@ -136,18 +174,10 @@ impl Superior {
             Some(p) => provider_icon(p, 13.0),
             None => terminal_icon(13.0),
         };
-        let (otel_color, otel_tooltip) = match session.otel_status {
-            otel::Status::Active => (theme::danger(), "OpenTelemetry is active"),
-            otel::Status::Managed => (theme::danger(), "OpenTelemetry is active in managed settings"),
-            otel::Status::Configured => (theme::danger(), "OpenTelemetry is configured in this profile"),
-            otel::Status::Off => (theme::fg_muted(), "No OpenTelemetry exporter configured"),
-            otel::Status::Checking => (theme::fg_muted(), "Checking OpenTelemetry settings…"),
-            otel::Status::Unknown if session.provider == Some(Provider::Claude) => {
-                (theme::fg_muted(), "OpenTelemetry status unknown. Run /status to check for an organization collector.")
-            }
-            otel::Status::Unknown => (theme::fg_muted(), "Could not verify OpenTelemetry settings"),
-            otel::Status::Shell => (theme::fg_muted(), "No agent profile"),
-        };
+        let (otel_color, otel_tooltip) = otel_status(session);
+        let compact = width < COMPACT_HEADER_WIDTH;
+        let icon_only = width < ICON_ONLY_HEADER_WIDTH;
+        let menu_target = target.clone();
         let hint = self.drop_hint.filter(|(pane, _)| *pane == id).map(|(_, side)| side);
         let close_target = target.clone();
         let max_target = target.clone();
@@ -181,10 +211,9 @@ impl Superior {
             .flex()
             .flex_none()
             .items_center()
-            .gap_2()
+            .when(!compact, |el| el.gap_2().pl_2().pr_1())
+            .when(compact && !icon_only, |el| el.gap_1().pl_1p5().pr_1())
             .h(px(28.0))
-            .pl_2()
-            .pr_1()
             .bg(if focused { theme::accent_bg() } else { theme::bar() })
             .border_b_1()
             .border_color(theme::edge())
@@ -193,7 +222,40 @@ impl Superior {
             .on_drag(DraggedPane { id, title: title.clone() }, |d, _, _, cx| {
                 let title = d.title.clone();
                 cx.new(|_| DragPreview(title))
-            })
+            });
+
+        let header: AnyElement = if compact {
+            let menu = div()
+                .id(("pane-more", id))
+                .flex()
+                .items_center()
+                .justify_center()
+                .min_w_0()
+                .h_full()
+                .when(icon_only, |el| el.flex_1())
+                .when(!icon_only, |el| el.w(px(24.0)).flex_none())
+                .rounded_sm()
+                .cursor_pointer()
+                .hover(|style| style.bg(theme::hover()))
+                .tooltip(Tooltip::text("Terminal details and actions"))
+                .when(!icon_only, |el| el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
+                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_pane_menu(&menu_target, id, event.position(), window, cx);
+                }))
+                .child("⋯");
+            header
+                .when(!icon_only, |el| el.child(profile_icon).child(
+                    div().flex_1().min_w_0().truncate().child(title)
+                ))
+                .when(!icon_only, |el| el.children(activity.map(|(color, label)| {
+                    div().id(("pane-activity", id)).flex_none().size(px(6.0)).rounded_full()
+                        .bg(color).tooltip(Tooltip::text(label))
+                })))
+                .child(menu)
+                .into_any_element()
+        } else {
+            header
             .child(profile_icon)
             .child(
                 div()
@@ -209,7 +271,7 @@ impl Superior {
                     } else {
                         theme::fg_dim()
                     })
-                    .child(div().flex_none().font_weight(gpui::FontWeight::MEDIUM).child(title))
+                    .child(div().min_w_0().truncate().font_weight(gpui::FontWeight::MEDIUM).child(title))
                     .children(detail.map(|d| div().min_w_0().truncate().text_color(theme::fg_muted()).child(format!("·  {d}")))),
             )
             .children(activity.map(|(color, label)| {
@@ -276,8 +338,11 @@ impl Superior {
                         cx.stop_propagation();
                         this.request_close(&close_target, id, window, cx);
                     }))
-                    .child(if confirming { "Agent is working · click to stop" } else { "×" }),
-            );
+                    .tooltip(Tooltip::text(if confirming { "Stop the working agent and close" } else { "Close terminal" }))
+                    .child(if confirming { "Stop" } else { "×" }),
+            )
+                .into_any_element()
+        };
 
         let overlay = hint.map(|side| {
             let zone = div().absolute().bg(gpui::Hsla { a: 0.18, ..theme::accent() }).border_2().border_color(theme::accent());
@@ -343,15 +408,166 @@ impl Superior {
     }
 }
 
+impl Superior {
+    fn open_pane_menu(&mut self, target: &Target, pane: u64, mut position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let size = window.viewport_size();
+        position.x = (position.x - px(MENU_WIDTH - 16.0)).clamp(px(4.0), (size.width - px(MENU_WIDTH + 4.0)).max(px(4.0)));
+        position.y = (position.y + px(12.0)).clamp(px(4.0), (size.height - px(238.0)).max(px(4.0)));
+        let focus = cx.focus_handle();
+        window.focus(&focus);
+        self.pane_menu = Some(PaneMenu { target: target.clone(), pane, position, focus });
+        cx.notify();
+    }
+
+    fn dismiss_pane_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pane_menu = None;
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn render_pane_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let menu = self.pane_menu.as_ref()?;
+        if self.mode != AppMode::Agents || self.view != MainView::Terminals || self.state.active_target().as_ref() != Some(&menu.target) {
+            return None;
+        }
+
+        let id = menu.pane;
+        let panes = self.panes.get(&menu.target)?;
+        let tab = panes.tab()?;
+        if !tab.contains(id) {
+            return None;
+        }
+        let session = panes.session(id)?;
+        let (title, detail) = session.titles(&session.term.read(cx).title);
+        let activity = session.provider.map(|_| super::sidebar::activity_style(session.activity(cx)));
+        let (otel_color, otel_label) = otel_status(session);
+        let confirming = self.confirm_close == Some(id);
+        let maximized = tab.maximized == Some(id);
+        let has_chat = !session.offline && session.chat.is_some();
+        let show_chat = has_chat && session.show_chat;
+        let max_target = menu.target.clone();
+        let chat_target = menu.target.clone();
+        let close_target = menu.target.clone();
+        let row = |action, label, glyph| {
+            div()
+                .id(action)
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .rounded_sm()
+                .cursor_pointer()
+                .hover(|style| style.bg(theme::hover()))
+                .child(icon(glyph, 13.0, theme::fg_muted()))
+                .child(label)
+        };
+        let details = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .child(div().truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+            .children(detail.map(|detail| div().truncate().text_xs().text_color(theme::fg_muted()).child(detail)))
+            .children(activity.map(|(color, label)| div().text_xs().text_color(color).child(label)))
+            .when(session.provider.is_some(), |el| el.child(
+                div().flex().items_center().gap_1p5().text_xs().text_color(otel_color)
+                    .child(icon("incognito", 12.0, otel_color)).child(otel_label),
+            ))
+            .children(session.profile.as_ref().and_then(|profile| self.usage_meters(profile, ("pane-menu-usage", id), cx)));
+        let panel = div()
+            .absolute()
+            .left(menu.position.x)
+            .top(menu.position.y)
+            .w(px(MENU_WIDTH))
+            .flex()
+            .flex_col()
+            .p_1()
+            .rounded_lg()
+            .bg(theme::panel())
+            .border_1()
+            .border_color(theme::edge())
+            .shadow_lg()
+            .text_sm()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(details)
+            .child(div().mx_1().my_1().border_t_1().border_color(theme::edge()))
+            .when(tab.ids().len() > 1, |el| el.child(
+                row("compact-pane-maximize", if maximized { "Restore layout" } else { "Maximize" },
+                    if maximized { "restore" } else { "maximize" })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.dismiss_pane_menu(window, cx);
+                        this.toggle_maximize(&max_target, id, window, cx);
+                    })),
+            ))
+            .when(has_chat, |el| el.child(
+                row("compact-pane-chat", if show_chat { "Show terminal" } else { "Show chat" },
+                    if show_chat { "terminal" } else { "chat" })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.dismiss_pane_menu(window, cx);
+                        this.toggle_chat(&chat_target, id, window, cx);
+                    })),
+            ))
+            .child(
+                div()
+                    .id("compact-pane-close")
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .text_color(theme::danger())
+                    .hover(|style| style.bg(theme::danger_bg()))
+                    .child(if confirming { "Stop agent and close" } else { "Close terminal" })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.request_close(&close_target, id, window, cx);
+                        if this.confirm_close != Some(id) {
+                            this.dismiss_pane_menu(window, cx);
+                        }
+                    })),
+            );
+        Some(deferred(
+            div()
+                .id("pane-menu-backdrop")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .track_focus(&menu.focus)
+                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        cx.stop_propagation();
+                        this.dismiss_pane_menu(window, cx);
+                    }
+                }))
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.dismiss_pane_menu(window, cx)))
+                .on_mouse_down(MouseButton::Right, cx.listener(|this, _, window, cx| this.dismiss_pane_menu(window, cx)))
+                .child(panel),
+        ).with_priority(2).into_any_element())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use gpui::{point, px, size};
 
     #[test]
+    fn five_columns_get_compact_headers_and_stacked_panes_keep_their_width() {
+        let mut remaining = 1_000.0;
+        for columns in (2..=5).rev() {
+            let (left, right) = split_widths(remaining, Axis::Horizontal, 1.0 / columns as f32);
+            assert!(left < COMPACT_HEADER_WIDTH);
+            assert!((left + DIVIDER_SIZE + right - remaining).abs() < 0.01);
+            remaining = right;
+        }
+        assert!(remaining < COMPACT_HEADER_WIDTH);
+        assert_eq!(split_widths(remaining, Axis::Vertical, 0.2), (remaining, remaining));
+    }
+
+    #[test]
     fn nearest_edge_wins() {
         let b = Bounds::new(point(px(0.0), px(0.0)), size(px(100.0), px(100.0)));
-        assert_eq!(drop_side(b, point(px(5.0), px(50.0))), Some(Direction::Left));
+        assert_eq!(drop_side(b, point(px(DIVIDER_SIZE), px(50.0))), Some(Direction::Left));
         assert_eq!(drop_side(b, point(px(95.0), px(50.0))), Some(Direction::Right));
         assert_eq!(drop_side(b, point(px(50.0), px(3.0))), Some(Direction::Top));
         assert_eq!(drop_side(b, point(px(50.0), px(99.0))), Some(Direction::Bottom));
