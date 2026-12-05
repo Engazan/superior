@@ -105,23 +105,92 @@ fn worktrees_root(repo: &Path) -> PathBuf {
         .join(id)
 }
 
-/// Create a worktree for `branch`: a new branch from HEAD, or an existing
-/// local branch that is not checked out yet. Returns the worktree path.
-pub fn add_worktree(repo: &Path, branch: &str) -> Result<PathBuf, String> {
-    if !valid_branch(branch) {
-        return Err(format!("Invalid branch name: {branch}"));
+#[derive(Clone, Debug)]
+pub enum WorktreeBranch {
+    New(String),
+    Existing(BranchInfo),
+}
+
+impl WorktreeBranch {
+    pub fn local_name(&self) -> &str {
+        match self {
+            Self::New(name) => name,
+            Self::Existing(branch) => branch.local_name(),
+        }
     }
-    git(repo, &["rev-parse", "--is-inside-work-tree"]).map_err(|_| "This folder is not a git repository.".to_string())?;
+}
+
+/// Create a linked worktree without replacing or sharing an existing checkout.
+pub fn add_worktree(repo: &Path, branch: &WorktreeBranch) -> Result<PathBuf, String> {
+    let name = branch.local_name();
+    if matches!(branch, WorktreeBranch::New(_)) && !valid_branch(name) {
+        return Err(format!("Invalid branch name: {name}"));
+    }
+    git(repo, &["rev-parse", "--is-inside-work-tree"])
+        .map_err(|_| "This folder is not a git repository.".to_string())?;
     let root = worktrees_root(repo);
     std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     let suffix = uuid::Uuid::new_v4().simple().to_string();
-    let path = root.join(format!("{}-{}", slug(branch), &suffix[..8]));
+    let path = root.join(format!("{}-{}", slug(name), &suffix[..8]));
     let path_str = path.to_string_lossy().into_owned();
-    let exists = git(repo, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_ok();
-    if exists {
-        git(repo, &["worktree", "add", &path_str, branch])?;
-    } else {
-        git(repo, &["worktree", "add", "-b", branch, &path_str])?;
+    let local_ref = format!("refs/heads/{name}");
+    match branch {
+        WorktreeBranch::New(_) => {
+            git(
+                repo,
+                &[
+                    "worktree",
+                    "add",
+                    "--no-track",
+                    "--no-guess-remote",
+                    "-b",
+                    name,
+                    "--",
+                    &path_str,
+                ],
+            )?;
+        }
+        WorktreeBranch::Existing(branch) if branch.remote => {
+            let remote_ref = format!("refs/remotes/{}", branch.name);
+            git(
+                repo,
+                &[
+                    "worktree",
+                    "add",
+                    "--track",
+                    "-b",
+                    name,
+                    "--",
+                    &path_str,
+                    &remote_ref,
+                ],
+            )?;
+        }
+        WorktreeBranch::Existing(_) => {
+            git(repo, &["show-ref", "--verify", "--quiet", &local_ref])
+                .map_err(|_| format!("The local branch {name} no longer exists."))?;
+            git(
+                repo,
+                &[
+                    "worktree",
+                    "add",
+                    "--no-guess-remote",
+                    "--",
+                    &path_str,
+                    name,
+                ],
+            )?;
+            // A branch can disappear between checking the ref and running worktree add.
+            if !git(&path, &["symbolic-ref", "--quiet", "HEAD"])
+                .is_ok_and(|head| head.trim_end() == local_ref)
+            {
+                let error = format!("Git did not check out the local branch {name}.");
+                return match remove_worktree(repo, &path, false) {
+                    Ok(()) => Err(error),
+                    Err(_) => Err(format!("{error} Check the worktree at {}.", path.display())),
+                };
+            }
+        }
     }
     Ok(path.canonicalize().unwrap_or(path))
 }
@@ -234,23 +303,66 @@ pub struct BranchInfo {
     pub name: String,
     pub current: bool,
     pub remote: bool,
+    pub checked_out: bool,
+}
+
+impl BranchInfo {
+    fn local_name(&self) -> &str {
+        if self.remote {
+            self.name
+                .split_once('/')
+                .map_or(&self.name, |(_, name)| name)
+        } else {
+            &self.name
+        }
+    }
 }
 
 /// Local branches, then remote branches that have no local counterpart.
 pub fn list_branches(path: &Path) -> Result<Vec<BranchInfo>, String> {
-    let local = git(path, &["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)\t%(HEAD)", "refs/heads"])?;
+    let local = git(
+        path,
+        &[
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(refname:lstrip=2)%09%(HEAD)%09%(if)%(worktreepath)%(then)1%(end)",
+            "refs/heads",
+        ],
+    )?;
     let mut out: Vec<BranchInfo> = local
         .lines()
         .filter_map(|l| {
-            let (name, head) = l.split_once('\t')?;
-            Some(BranchInfo { name: name.to_string(), current: head == "*", remote: false })
+            let (name, fields) = l.split_once('\t')?;
+            let (head, checked_out) = fields.split_once('\t')?;
+            Some(BranchInfo {
+                name: name.to_string(),
+                current: head == "*",
+                remote: false,
+                checked_out: head == "*" || checked_out == "1",
+            })
         })
         .collect();
-    let remote = git(path, &["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/remotes"])?;
-    for name in remote.lines().filter(|n| !n.ends_with("/HEAD") && n.contains('/')) {
+    let remote = git(
+        path,
+        &[
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(refname:lstrip=2)",
+            "refs/remotes",
+        ],
+    )?;
+    for name in remote
+        .lines()
+        .filter(|n| !n.ends_with("/HEAD") && n.contains('/'))
+    {
         let short = name.split_once('/').map_or(name, |(_, b)| b);
         if !out.iter().any(|b| b.name == short) {
-            out.push(BranchInfo { name: name.to_string(), current: false, remote: true });
+            out.push(BranchInfo {
+                name: name.to_string(),
+                current: false,
+                remote: true,
+                checked_out: false,
+            });
         }
     }
     Ok(out)
@@ -259,8 +371,11 @@ pub fn list_branches(path: &Path) -> Result<Vec<BranchInfo>, String> {
 /// Switch to a local branch, or create a tracking branch for `remote/name`.
 pub fn switch(path: &Path, branch: &BranchInfo) -> Result<(), String> {
     if branch.remote {
-        let short = branch.name.split_once('/').map_or(branch.name.as_str(), |(_, b)| b);
-        git(path, &["switch", "-c", short, "--track", &branch.name]).map(|_| ())
+        git(
+            path,
+            &["switch", "-c", branch.local_name(), "--track", &branch.name],
+        )
+        .map(|_| ())
     } else {
         git(path, &["switch", &branch.name]).map(|_| ())
     }
@@ -325,18 +440,47 @@ mod tests {
         assert_eq!(status.branch.as_deref(), Some("main"));
         assert!(!status.has_remote);
         let branches = list_branches(&repo).unwrap();
-        assert_eq!(branches, vec![BranchInfo { name: "main".into(), current: true, remote: false }]);
-        let wt = add_worktree(&repo, "feat/test").unwrap();
+        assert_eq!(branches, vec![BranchInfo {
+            name: "main".into(), current: true, remote: false, checked_out: true,
+        }]);
+        let new_branch = WorktreeBranch::New("feat/test".into());
+        let wt = add_worktree(&repo, &new_branch).unwrap();
         assert_eq!(read_branch(&wt).as_deref(), Some("feat/test"));
+        assert_eq!(git(&wt, &["rev-parse", "HEAD"]), git(&repo, &["rev-parse", "HEAD"]));
         assert_eq!(list_worktrees(&repo).unwrap().len(), 1);
+        assert!(add_worktree(&repo, &new_branch).is_err());
+        let existing = |name| WorktreeBranch::Existing(list_branches(&repo).unwrap()
+            .into_iter().find(|branch| branch.name == name).unwrap());
+        let occupied = existing("feat/test");
+        assert!(matches!(&occupied, WorktreeBranch::Existing(branch) if branch.checked_out));
+        assert!(add_worktree(&repo, &occupied).is_err());
         std::fs::write(wt.join("draft.txt"), "untracked").unwrap();
         assert_eq!(remove_worktree(&repo, &wt, false), Err(RemoveWorktreeError::Changes));
         assert!(wt.join("draft.txt").exists());
         remove_worktree(&repo, &wt, true).unwrap();
         assert!(list_worktrees(&repo).unwrap().is_empty());
 
+        let existing_branch = existing("feat/test");
+        assert!(matches!(&existing_branch, WorktreeBranch::Existing(branch) if !branch.checked_out));
+        // A tag with the same name must not hide the local branch.
+        run(&["tag", "feat/test"]);
+        let existing_branch = existing("feat/test");
+        let reopened = add_worktree(&repo, &existing_branch).unwrap();
+        assert_eq!(read_branch(&reopened).as_deref(), Some("feat/test"));
+        remove_worktree(&repo, &reopened, false).unwrap();
+        run(&["branch", "-d", "feat/test"]);
+        assert!(add_worktree(&repo, &existing_branch).is_err());
+
+        run(&["remote", "add", "origin", "."]);
+        run(&["update-ref", "refs/remotes/origin/feat/remote", "HEAD"]);
+        let tracked = add_worktree(&repo, &existing("origin/feat/remote")).unwrap();
+        assert_eq!(read_branch(&tracked).as_deref(), Some("feat/remote"));
+        assert_eq!(git(&tracked, &["rev-parse", "--symbolic-full-name", "@{upstream}"]).unwrap().trim(),
+            "refs/remotes/origin/feat/remote");
+        remove_worktree(&repo, &tracked, false).unwrap();
+
         // A worktree folder that was deleted by hand is only pruned.
-        let gone = add_worktree(&repo, "feat/gone").unwrap();
+        let gone = add_worktree(&repo, &WorktreeBranch::New("feat/gone".into())).unwrap();
         std::fs::remove_dir_all(&gone).unwrap();
         remove_worktree(&repo, &gone, false).unwrap();
         assert!(list_worktrees(&repo).unwrap().is_empty());
