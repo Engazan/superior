@@ -55,7 +55,7 @@ impl Superior {
             Action::NewWorktree => self.open_worktree_dialog(&target.workspace, window, cx),
             Action::Reveal => {
                 if let Some(path) = path {
-                    cx.reveal_path(&path);
+                    super::reveal::path_in_file_manager(&path, window, cx);
                 }
             }
             Action::CopyPath => {
@@ -156,7 +156,7 @@ impl Superior {
         let worktree = menu.target.worktree.is_some();
         let mut items: Vec<(&'static str, String, Action, bool)> = vec![
             ("New terminal here…", self.key_hint("new-terminal"), Action::NewTerminal, false),
-            ("Reveal in Finder", String::new(), Action::Reveal, false),
+            (super::reveal::LABEL, String::new(), Action::Reveal, false),
             ("Copy path", String::new(), Action::CopyPath, false),
         ];
         if worktree {

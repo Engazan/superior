@@ -22,6 +22,7 @@ mod onboarding_view;
 mod panes_view;
 mod relay;
 mod profile_menu;
+mod reveal;
 mod sessions;
 mod settings;
 mod settings_agents;

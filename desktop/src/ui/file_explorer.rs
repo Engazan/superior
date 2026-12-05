@@ -939,9 +939,9 @@ impl Superior {
                 )
             })
             .child(
-                outlined("reveal-explorer-file", "Reveal in file manager").on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        cx.reveal_path(&disk_path);
+                outlined("reveal-explorer-file", super::reveal::LABEL).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        super::reveal::path_in_file_manager(&disk_path, window, cx);
                         this.close_file_menu(cx);
                     },
                 )),
