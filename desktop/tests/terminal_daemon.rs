@@ -37,6 +37,42 @@ fn desktop_binary_uses_the_windows_gui_subsystem() {
     assert_eq!(u16::from_le_bytes(subsystem), IMAGE_SUBSYSTEM_WINDOWS_GUI);
 }
 
+#[cfg(windows)]
+#[test]
+fn desktop_binary_contains_the_windows_application_icon() {
+    use std::{ffi::OsStr, os::windows::ffi::OsStrExt, ptr};
+    use windows_sys::Win32::{
+        Foundation::FreeLibrary,
+        System::LibraryLoader::{FindResourceW, LoadLibraryExW, LOAD_LIBRARY_AS_DATAFILE},
+    };
+
+    let exe: Vec<u16> = OsStr::new(env!("CARGO_BIN_EXE_superior"))
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    // Load the executable as data so the test only reads its resources.
+    let module = unsafe { LoadLibraryExW(exe.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_AS_DATAFILE) };
+    assert!(
+        !module.is_null(),
+        "could not read superior.exe resources: {}",
+        std::io::Error::last_os_error()
+    );
+
+    const APP_ICON_ID: usize = 1;
+    const RT_GROUP_ICON: usize = 14;
+    // Win32 represents integer resource identifiers as pointer values.
+    let has_icon = unsafe {
+        let icon = FindResourceW(
+            module,
+            APP_ICON_ID as *const u16,
+            RT_GROUP_ICON as *const u16,
+        );
+        FreeLibrary(module);
+        !icon.is_null()
+    };
+    assert!(has_icon, "superior.exe is missing icon resource 1");
+}
+
 struct Daemon(Child);
 
 impl Drop for Daemon {
