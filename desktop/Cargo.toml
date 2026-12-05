@@ -1,6 +1,6 @@
 [package]
 name = "superior"
-version = "0.47.2"
+version = "0.47.3"
 edition = "2021"
 description = "Superior: workspaces, terminals and coding agents in one desktop app."
 license = "MIT"

@@ -5,6 +5,21 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.47.3] - 2026-12-05
+
+### Added
+
+- Open web links and workspace files from agent replies in Chat and in terminals.
+- Customize copy, paste, and process interrupt shortcuts in Terminal settings.
+
+### Fixed
+
+- Keep terminal controls accessible in narrow panes.
+- Add the Superior icon to the Windows application and installer.
+- Reveal workspace folders and files in Windows File Explorer.
+- Use Ctrl+C to interrupt the foreground process in Windows terminals.
+- Keep shortcut labels inside the workspace context menu.
+
 ## [0.47.2] - 2026-12-04
 
 ### Fixed
