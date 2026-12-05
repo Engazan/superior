@@ -95,9 +95,9 @@ impl Superior {
             .when(is_active, |el| el.bg(theme::accent_bg()))
             .when(!is_active, |el| el.hover(|s| s.bg(theme::hover())))
             .on_click(cx.listener(move |this, _, window, cx| this.select_target(&select, window, cx)))
-            .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
+            .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                this.open_sidebar_menu(menu_target.clone(), e.position, window, cx);
+                this.open_sidebar_menu(menu_target.clone(), e.position, cx);
             }))
             .child(icon("branch", 13.0, if is_active { theme::accent() } else { theme::fg_muted() }))
             .child(
@@ -121,9 +121,9 @@ impl Superior {
             .child(
                 row_action(ElementId::Name(format!("menu-{key}").into()), "⋯", group)
                     .tooltip(Tooltip::text("More actions"))
-                    .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                    .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
                         cx.stop_propagation();
-                        this.open_sidebar_menu(more_target.clone(), e.position(), window, cx);
+                        this.open_sidebar_menu(more_target.clone(), e.position(), cx);
                     })),
             );
 
@@ -171,9 +171,9 @@ impl Superior {
             .hover(|s| s.opacity(0.8))
             .tooltip(Tooltip::text(if has_image { "Click to change the image. Right-click for more." } else { "Click to set an image." }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
+            .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                this.open_sidebar_menu(menu_a.clone(), e.position, window, cx);
+                this.open_sidebar_menu(menu_a.clone(), e.position, cx);
             }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
@@ -199,9 +199,9 @@ impl Superior {
                     this.start_workspace_rename(&toggle_id, window, cx);
                 }
             }))
-            .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
+            .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                this.open_sidebar_menu(menu_b.clone(), e.position, window, cx);
+                this.open_sidebar_menu(menu_b.clone(), e.position, cx);
             }))
             .on_drag(drag_payload(&ws), |drag, _, _, cx| drag_preview(drag, cx))
             .child(div().w(px(14.0)).text_xs().text_color(theme::fg_muted()).child(if ws.collapsed { "▸" } else { "▾" }))
@@ -215,9 +215,9 @@ impl Superior {
                 },
             )))
             .child(row_action(("workspace-menu", ix), "⋯", "workspace-row").tooltip(Tooltip::text("More actions")).on_click(cx.listener(
-                move |this, e: &gpui::ClickEvent, window, cx| {
+                move |this, e: &gpui::ClickEvent, _, cx| {
                     cx.stop_propagation();
-                    this.open_sidebar_menu(menu_c.clone(), e.position(), window, cx);
+                    this.open_sidebar_menu(menu_c.clone(), e.position(), cx);
                 },
             )));
         let mut col = div()

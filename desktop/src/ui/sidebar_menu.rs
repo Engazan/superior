@@ -5,7 +5,10 @@ use super::text_field::TextField;
 use super::Superior;
 use crate::state::Target;
 use crate::theme;
-use gpui::{deferred, div, prelude::*, px, AnyElement, ClipboardItem, Context, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels, Point, Window};
+use gpui::{
+    anchored, deferred, div, prelude::*, px, AnyElement, ClipboardItem, Context, Edges, FocusHandle,
+    FontWeight, KeyDownEvent, MouseButton, Pixels, Point, Window,
+};
 
 pub struct SidebarMenu {
     pub target: Target,
@@ -34,11 +37,12 @@ pub struct WorkspaceRename {
 }
 
 impl Superior {
-    pub(super) fn open_sidebar_menu(&mut self, target: Target, mut position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        // Keep the menu inside the window.
-        let size = window.viewport_size();
-        position.x = position.x.min(size.width - px(220.0));
-        position.y = position.y.min(size.height - px(280.0));
+    pub(super) fn open_sidebar_menu(
+        &mut self,
+        target: Target,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
         self.sidebar_menu = Some(SidebarMenu { target, position });
         cx.notify();
     }
@@ -150,7 +154,11 @@ impl Superior {
             .into_any_element()
     }
 
-    pub(super) fn render_sidebar_menu(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_sidebar_menu(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let menu = self.sidebar_menu.as_ref()?;
         let ws = self.state.workspace(&menu.target.workspace)?;
         let worktree = menu.target.worktree.is_some();
@@ -172,16 +180,17 @@ impl Superior {
             items.push(("Remove from profile", "".into(), Action::RemoveWorkspace, true));
         }
         let rows = items.into_iter().enumerate().map(|(ix, (label, hint, action, danger))| {
-            let separator = danger;
             div()
-                .when(separator, |el| el.mt_1().pt_1().border_t_1().border_color(theme::edge()))
+                .flex_none()
+                .when(danger, |el| el.mt_1().pt_1().border_t_1().border_color(theme::edge()))
                 .child(
                     div()
                         .id(("sidebar-menu", ix))
                         .flex()
+                        .flex_wrap()
                         .items_center()
-                        .justify_between()
-                        .gap_4()
+                        .gap_x_3()
+                        .gap_y_1()
                         .px_2p5()
                         .py_1()
                         .rounded_md()
@@ -189,17 +198,30 @@ impl Superior {
                         .text_color(if danger { theme::danger() } else { theme::fg() })
                         .hover(|s| s.bg(if danger { theme::danger_bg() } else { theme::hover() }))
                         .on_click(cx.listener(move |this, _, window, cx| this.run_menu_action(action, window, cx)))
-                        .child(label)
-                        .child(div().text_xs().text_color(theme::fg_muted()).child(hint)),
+                        .child(div().min_w_0().max_w_full().child(label))
+                        .when(!hint.is_empty(), |row| {
+                            row.child(
+                                div()
+                                    .ml_auto()
+                                    .min_w_0()
+                                    .max_w_full()
+                                    .text_right()
+                                    .text_xs()
+                                    .text_color(theme::fg_muted())
+                                    .child(hint),
+                            )
+                        }),
                 )
         });
+        let viewport = window.viewport_size();
+        let margin = px(8.0);
         let panel = div()
-            .absolute()
-            .left(menu.position.x)
-            .top(menu.position.y)
-            .w(px(210.0))
+            .id("sidebar-menu-panel")
+            .w(px(280.0).min((viewport.width - margin * 2.0).max(px(0.0))))
+            .max_h((viewport.height - margin * 2.0).max(px(0.0)))
             .flex()
             .flex_col()
+            .overflow_y_scroll()
             .p_1()
             .rounded_lg()
             .bg(theme::panel())
@@ -208,7 +230,7 @@ impl Superior {
             .shadow_lg()
             .text_sm()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(div().px_2p5().pt_1().pb_1p5().text_xs().text_color(theme::fg_muted()).truncate().child(match &menu.target.worktree {
+            .child(div().flex_none().px_2p5().pt_1().pb_1p5().text_xs().text_color(theme::fg_muted()).truncate().child(match &menu.target.worktree {
                 None => ws.name.clone(),
                 Some(id) => ws.worktrees.iter().find(|w| &w.id == id).map(|w| w.branch.clone()).unwrap_or_default(),
             }))
@@ -228,7 +250,12 @@ impl Superior {
                         this.sidebar_menu = None;
                         cx.notify();
                     }))
-                    .child(panel),
+                    .child(
+                        anchored()
+                            .position(menu.position)
+                            .snap_to_window_with_margin(Edges::all(margin))
+                            .child(panel),
+                    ),
             )
             .with_priority(2)
             .into_any_element(),

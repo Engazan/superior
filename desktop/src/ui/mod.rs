@@ -597,7 +597,7 @@ impl Render for Superior {
             .children(self.render_profile_menu(cx))
             .children(self.render_add_project(cx))
             .children(self.render_terminal_preset_form(window, cx))
-            .children(self.render_sidebar_menu(cx))
+            .children(self.render_sidebar_menu(window, cx))
             .children(self.render_file_overlays(cx))
             .children(self.render_tab_menu(cx))
             .children(self.render_pane_menu(cx))
