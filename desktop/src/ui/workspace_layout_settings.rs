@@ -1,12 +1,14 @@
-//! Settings → Workspace layout: a live preview of the window, the panels of
+//! Settings → Layout: a live preview of the window, the panels of
 //! the top bar (drag to sort, switch on or off), the sidebar modules, and
 //! sharing or resetting the layout.
 
 use super::panes_view::DragPreview;
 use super::settings_kit::{block, group, seg, segs, setting};
 use super::widgets::{outlined, toggle};
+use super::workspace_panels::LayoutChange;
 use super::{AppMode, Superior};
 use crate::icons::icon;
+use crate::state::Workspace;
 use crate::theme;
 use crate::workspace_layout::{PanelPosition, SideModule, WorkspaceLayout};
 use gpui::{div, prelude::*, px, AnyElement, ClipboardItem, Context, FontWeight, SharedString};
@@ -186,7 +188,7 @@ impl Superior {
         } else {
             toggle(("panel-enabled", panel as usize), enabled)
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.edit_workspace_layout(|layout| layout.set_enabled(panel, !enabled), cx);
+                    this.edit_layout(|layout| layout.set_enabled(panel, !enabled), cx);
                 }))
                 .into_any_element()
         };
@@ -239,7 +241,7 @@ impl Superior {
             .on_drop(cx.listener(move |this, dragged: &DraggedPanel, _, cx| {
                 let from = dragged.panel;
                 if from != panel {
-                    this.edit_workspace_layout(|layout| layout.move_panel_to(from, panel), cx);
+                    this.edit_layout(|layout| layout.move_panel_to(from, panel), cx);
                 }
             }))
             .into_any_element()
@@ -250,7 +252,7 @@ impl Superior {
         let positions = segs(PanelPosition::ALL.into_iter().map(|position| {
             seg(("module-position", module as usize * 8 + position as usize), position.label(), current == position)
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.edit_workspace_layout(|layout| layout.set_module_position(module, position), cx);
+                    this.edit_layout(|layout| layout.set_module_position(module, position), cx);
                 }))
         }));
         div()
@@ -272,77 +274,168 @@ impl Superior {
             .into_any_element()
     }
 
-    fn apply_layout_to_all(&mut self, cx: &mut Context<Self>) {
-        if !self.layout_apply_all {
-            self.layout_apply_all = true;
-            cx.notify();
-            return;
-        }
-        let Some(layout) = self.state.active().map(|ws| ws.layout.clone()) else { return };
-        if self.apply_workspace_layout(None, layout, cx) {
-            self.layout_feedback = Some(Ok("Layout applied to all workspaces."));
-        }
+    fn layout_workspace(&self) -> Option<&Workspace> {
+        self.layout_workspace_id
+            .as_deref()
+            .and_then(|id| self.state.workspace(id))
     }
 
-    pub(super) fn render_workspace_layout_settings(&self, cx: &Context<Self>) -> Vec<AnyElement> {
-        let Some(workspace) = self.state.active() else {
-            return vec![div().text_color(theme::fg_muted()).child("Open a workspace to change its layout.").into_any_element()];
+    fn layout_being_edited(&self) -> &WorkspaceLayout {
+        self.layout_workspace()
+            .map_or(&self.state.global_layout, |workspace| {
+                self.state.layout_for(workspace)
+            })
+    }
+
+    fn edit_layout(
+        &mut self,
+        edit: impl FnOnce(&mut WorkspaceLayout),
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let current = self.layout_being_edited();
+        let mut layout = current.clone();
+        edit(&mut layout);
+        if layout == *current {
+            return false;
+        }
+        let change = match self.layout_workspace() {
+            Some(workspace) => LayoutChange::Workspace(workspace.id.clone(), Some(layout)),
+            None => LayoutChange::Global(layout),
         };
-        let layout = &workspace.layout;
-        let order = layout.panels();
-        let mut panels: Vec<AnyElement> = order.iter().enumerate().map(|(ix, panel)| self.render_panel_row(*panel, Some(ix + 1), cx)).collect();
-        panels.extend(AppMode::ALL.into_iter().filter(|p| !layout.is_enabled(*p)).map(|p| self.render_panel_row(p, None, cx)));
+        self.apply_layout(change, cx)
+    }
 
-        let modules: Vec<AnyElement> = SideModule::ALL.into_iter().map(|module| self.render_module_row(layout, module, cx)).collect();
-
-        let copy = outlined("copy-workspace-layout", "Copy").on_click(cx.listener(|this, _, _, cx| {
-            this.layout_feedback = this.state.active().map(|ws| {
-                let json = ws.layout.export().map_err(|_| "Could not copy the layout.")?;
-                cx.write_to_clipboard(ClipboardItem::new_string(json));
-                Ok("Layout copied as JSON.")
-            });
-            cx.notify();
+    pub(super) fn render_layout_settings(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        let workspace = self.layout_workspace();
+        let layout = self.layout_being_edited();
+        let target = workspace.or_else(|| self.state.active());
+        let scopes = std::iter::once(("Global layout", None))
+            .chain(target.map(|ws| ("Workspace override", Some(ws.id.clone()))));
+        let scope = segs(scopes.map(|(label, id)| {
+            seg(
+                label,
+                label,
+                workspace.map(|ws| ws.id.as_str()) == id.as_deref(),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.layout_workspace_id = id.clone();
+                this.layout_feedback = None;
+                cx.notify();
+            }))
         }));
-        let paste = outlined("paste-workspace-layout", "Paste").on_click(cx.listener(|this, _, _, cx| {
-            let result = cx
-                .read_from_clipboard()
-                .and_then(|item| item.text())
-                .ok_or("Copy a workspace layout JSON first.")
-                .and_then(|text| WorkspaceLayout::import(&text));
-            match result {
-                Ok(layout) => {
-                    if this.edit_workspace_layout(|current| *current = layout, cx) {
-                        this.layout_feedback = Some(Ok("Layout applied."));
-                    }
-                }
-                Err(error) => this.layout_feedback = Some(Err(error)),
+        let scope_note = match workspace {
+            Some(workspace) if workspace.layout_override.is_some() => {
+                format!("{} uses its own layout.", workspace.name)
             }
-            cx.notify();
-        }));
-        let all_label = if self.layout_apply_all { "Click again to confirm" } else { "Apply to all" };
-        let apply_all = outlined("apply-layout-all", all_label)
-            .when(self.layout_apply_all, |el| el.text_color(theme::accent()).border_color(theme::accent()))
-            .on_click(cx.listener(|this, _, _, cx| this.apply_layout_to_all(cx)));
+            Some(workspace) => format!(
+                "{} inherits the global layout. Editing here creates a workspace override.", workspace.name
+            ),
+            None => match target.filter(|workspace| workspace.layout_override.is_some()) {
+                Some(workspace) => format!(
+                    "Applies to workspaces that inherit the global layout. {} uses a workspace override.",
+                    workspace.name
+                ),
+                None => "Applies to workspaces that inherit the global layout, including new workspaces.".into(),
+            },
+        };
+        let use_global = workspace
+            .filter(|workspace| workspace.layout_override.is_some())
+            .map(|workspace| {
+                let id = workspace.id.clone();
+                outlined("inherit-global-layout", "Use global layout").on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        if this.apply_layout(LayoutChange::Workspace(id.clone(), None), cx) {
+                            this.layout_feedback =
+                                Some(Ok("This workspace now uses the global layout."));
+                        }
+                    },
+                ))
+            });
+        let order = layout.panels();
+        let mut panels: Vec<AnyElement> = order
+            .iter()
+            .enumerate()
+            .map(|(ix, panel)| self.render_panel_row(*panel, Some(ix + 1), cx))
+            .collect();
+        panels.extend(
+            AppMode::ALL
+                .into_iter()
+                .filter(|p| !layout.is_enabled(*p))
+                .map(|p| self.render_panel_row(p, None, cx)),
+        );
+
+        let modules: Vec<AnyElement> = SideModule::ALL
+            .into_iter()
+            .map(|module| self.render_module_row(layout, module, cx))
+            .collect();
+
+        let copy =
+            outlined("copy-workspace-layout", "Copy").on_click(cx.listener(|this, _, _, cx| {
+                this.layout_feedback = Some(
+                    this.layout_being_edited()
+                        .export()
+                        .map_err(|_| "Could not copy the layout.")
+                        .map(|json| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(json));
+                            "Layout copied as JSON."
+                        }),
+                );
+                cx.notify();
+            }));
+        let paste =
+            outlined("paste-workspace-layout", "Paste").on_click(cx.listener(|this, _, _, cx| {
+                let result = cx
+                    .read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .ok_or("Copy a layout JSON first.")
+                    .and_then(|text| WorkspaceLayout::import(&text));
+                match result {
+                    Ok(layout) => {
+                        if this.edit_layout(|current| *current = layout, cx) {
+                            this.layout_feedback = Some(Ok("Layout applied."));
+                        }
+                    }
+                    Err(error) => this.layout_feedback = Some(Err(error)),
+                }
+                cx.notify();
+            }));
         let is_default = *layout == WorkspaceLayout::default();
         let reset = outlined("reset-workspace-layout", "Reset")
             .when(is_default, |el| el.opacity(0.5))
             .on_click(cx.listener(move |this, _, _, cx| {
-                if !is_default && this.edit_workspace_layout(|layout| *layout = WorkspaceLayout::default(), cx) {
+                if !is_default
+                    && this.edit_layout(|layout| *layout = WorkspaceLayout::default(), cx)
+                {
                     this.layout_feedback = Some(Ok("Default layout restored."));
                 }
             }));
 
         let mut share = vec![
-            setting("Layout as JSON", "Copy it to share; paste one to replace this layout.", div().flex().gap_1().child(copy).child(paste)),
-            setting("All workspaces", "Use this layout in every workspace.", apply_all),
-            setting("Default layout", "All four panels, no sidebar modules.", reset),
+            setting(
+                "Layout as JSON",
+                "Copy it to share; paste one to replace this layout.",
+                div().flex().gap_1().child(copy).child(paste),
+            ),
+            setting(
+                "Built-in layout",
+                "All four panels, no sidebar modules.",
+                reset,
+            ),
         ];
         if let Some(feedback) = self.layout_feedback {
             let (color, mark, message) = match feedback {
                 Ok(message) => (theme::status(), "✓", message),
                 Err(message) => (theme::danger(), "!", message),
             };
-            share.push(block(div().flex().gap_2().text_sm().text_color(color).child(mark).child(message)));
+            share.push(block(
+                div()
+                    .flex()
+                    .gap_2()
+                    .text_sm()
+                    .text_color(color)
+                    .child(mark)
+                    .child(message),
+            ));
         }
 
         vec![
@@ -356,17 +449,11 @@ impl Superior {
                         .items_center()
                         .justify_between()
                         .px_1()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1p5()
-                                .text_sm()
-                                .child(div().text_color(theme::fg_muted()).child("Workspace"))
-                                .child(div().font_weight(FontWeight::SEMIBOLD).child(workspace.name.clone())),
-                        )
-                        .child(div().text_xs().text_color(theme::fg_muted()).child("Each workspace has its own layout.")),
+                        .gap_2()
+                        .child(scope)
+                        .children(use_global),
                 )
+                .child(div().px_1().text_xs().text_color(theme::fg_muted()).child(scope_note))
                 .child(preview(layout))
                 .into_any_element(),
             group("Top bar panels", Some("Drag a panel to change its place in the top bar."), panels),

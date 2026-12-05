@@ -180,7 +180,7 @@ mod tests {
                 collapsed: false,
                 image: None,
                 forge: None,
-                layout: Default::default(),
+                layout_override: None,
             });
         }
         s.normalize();
@@ -252,7 +252,7 @@ mod tests {
         let mut s = state_with(&["a"]);
         s.create_profile("Work").unwrap();
         let work = s.active_profile.clone().unwrap();
-        s.workspaces.push(Workspace { id: "b".into(), name: "b".into(), path: "/b".into(), worktrees: vec![], collapsed: false, image: None, forge: None, layout: Default::default() });
+        s.workspaces.push(Workspace { id: "b".into(), name: "b".into(), path: "/b".into(), worktrees: vec![], collapsed: false, image: None, forge: None, layout_override: None });
         s.attach_to_profile("b");
         assert_eq!(s.delete_profile(&work), vec!["b".to_string()]);
         assert_eq!(s.visible_ids(), vec!["a"]);

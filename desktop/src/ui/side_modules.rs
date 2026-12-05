@@ -31,12 +31,13 @@ pub struct ModuleEdge(SideModule);
 
 impl Superior {
     fn layout_modules(&self, position: PanelPosition) -> &[SideModule] {
-        let Some(ws) = self.state.active() else {
+        let Some(workspace) = self.state.active() else {
             return &[];
         };
+        let layout = self.state.layout_for(workspace);
         match position {
-            PanelPosition::Left => ws.layout.left_modules(),
-            PanelPosition::Right => ws.layout.right_modules(),
+            PanelPosition::Left => layout.left_modules(),
+            PanelPosition::Right => layout.right_modules(),
             PanelPosition::Disabled => &[],
         }
     }

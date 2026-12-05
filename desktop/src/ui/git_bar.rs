@@ -23,7 +23,7 @@ pub struct GitState {
 
 impl Superior {
     pub(super) fn git_enabled(&self, target: &Target) -> bool {
-        self.state.workspace(&target.workspace).is_some_and(|ws| ws.layout.is_enabled(AppMode::Git))
+        self.state.workspace(&target.workspace).is_some_and(|ws| self.state.layout_for(ws).is_enabled(AppMode::Git))
     }
 
     /// Read branch and ahead/behind counts in the background.

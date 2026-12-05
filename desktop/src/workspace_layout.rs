@@ -184,7 +184,9 @@ impl WorkspaceLayout {
             return Err("Unsupported workspace layout version.");
         }
         if !file.layout.valid() {
-            return Err("The layout must include Agents and can list each panel and module only once.");
+            return Err(
+                "The layout must include Agents and can list each panel and module only once.",
+            );
         }
         Ok(file.layout.migrate())
     }
@@ -226,12 +228,17 @@ struct LayoutFile {
 }
 
 pub fn deserialize_saved<'de, D: Deserializer<'de>>(data: D) -> Result<WorkspaceLayout, D::Error> {
+    Ok(deserialize_override(data)?.unwrap_or_default())
+}
+
+pub fn deserialize_override<'de, D: Deserializer<'de>>(
+    data: D,
+) -> Result<Option<WorkspaceLayout>, D::Error> {
     let value = serde_json::Value::deserialize(data)?;
     Ok(serde_json::from_value::<WorkspaceLayout>(value)
         .ok()
         .filter(WorkspaceLayout::valid)
-        .map(WorkspaceLayout::migrate)
-        .unwrap_or_default())
+        .map(WorkspaceLayout::migrate))
 }
 
 #[cfg(test)]
@@ -243,7 +250,7 @@ mod tests {
     fn old_workspaces_keep_the_default_panel_order() {
         let ws: Workspace =
             serde_json::from_str(r#"{"id":"a","name":"A","path":"project"}"#).unwrap();
-        assert_eq!(ws.layout, WorkspaceLayout::default());
+        assert!(ws.layout_override.is_none());
     }
 
     #[test]
@@ -330,7 +337,7 @@ mod tests {
             "id": "a", "name": "A", "path": "project", "layout": layout
         }))
         .unwrap();
-        assert!(!ws.layout.is_enabled(AppMode::Files));
+        assert!(!ws.layout_override.unwrap().is_enabled(AppMode::Files));
     }
 
     #[test]
@@ -375,7 +382,7 @@ mod tests {
                 r#"{{"id":"a","name":"A","path":"project","layout":{json}}}"#
             ))
             .unwrap();
-            assert_eq!(ws.layout, WorkspaceLayout::default());
+            assert!(ws.layout_override.is_none());
         }
     }
 }

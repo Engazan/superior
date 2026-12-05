@@ -147,8 +147,8 @@ pub struct Superior {
     pub footer_menu: bool,
     pub settings_section: settings::SettingsSection,
     layout_feedback: Option<Result<&'static str, &'static str>>,
-    /// "Apply to all workspaces" waits for a second click.
-    layout_apply_all: bool,
+    /// Workspace selected in Layout settings. None edits the global layout.
+    layout_workspace_id: Option<String>,
     /// Pointer y and module height when a module edge drag starts.
     module_resize: Option<(f32, f32)>,
     /// Shortcut being recorded: command id and the key it replaces (`None` adds one).
@@ -281,7 +281,7 @@ impl Superior {
             relay: relay::RelayRuntime::new(),
             settings_section: settings::SettingsSection::General,
             layout_feedback: None,
-            layout_apply_all: false,
+            layout_workspace_id: None,
             module_resize: None,
             shortcut_recording: None,
             shortcut_focus: cx.focus_handle(),
@@ -412,7 +412,7 @@ impl Superior {
         self.stop_recording(cx);
         self.shortcut_note = None;
         self.layout_feedback = None;
-        self.layout_apply_all = false;
+        self.layout_workspace_id = None;
         self.view = if self.view == MainView::Settings { MainView::Terminals } else { MainView::Settings };
         self.focus_active(window, cx);
         cx.notify();
@@ -440,7 +440,7 @@ impl Superior {
         self.state.select(target);
         self.mode = self.available_mode(self.mode);
         self.layout_feedback = None;
-        self.layout_apply_all = false;
+        self.layout_workspace_id = None;
         self.view = MainView::Terminals;
         self.save();
         if changed_workspace {

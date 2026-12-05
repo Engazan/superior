@@ -60,7 +60,7 @@ impl Superior {
             SettingsSection::Integrations => self.render_integration_settings(window, cx),
             SettingsSection::Mobile => self.render_mobile_settings(cx),
             SettingsSection::Shortcuts => self.render_shortcut_settings(cx),
-            SettingsSection::WorkspaceLayout => self.render_workspace_layout_settings(cx),
+            SettingsSection::Layout => self.render_layout_settings(cx),
         };
         let nav = SettingsSection::ALL.into_iter().map(|item| {
             let active = item == section;
@@ -77,6 +77,8 @@ impl Superior {
                 .when(!active, |el| el.hover(|s| s.bg(theme::hover())))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings_section = item;
+                    this.layout_workspace_id = None;
+                    this.layout_feedback = None;
                     this.stop_recording(cx);
                     this.shortcut_note = None;
                     cx.notify();
@@ -150,7 +152,7 @@ pub enum SettingsSection {
     Integrations,
     Mobile,
     Shortcuts,
-    WorkspaceLayout,
+    Layout,
 }
 
 impl SettingsSection {
@@ -162,7 +164,7 @@ impl SettingsSection {
         SettingsSection::Agents,
         SettingsSection::Integrations,
         SettingsSection::Mobile,
-        SettingsSection::WorkspaceLayout,
+        SettingsSection::Layout,
     ];
 
     pub fn label(self) -> &'static str {
@@ -174,7 +176,7 @@ impl SettingsSection {
             SettingsSection::Integrations => "Integrations",
             SettingsSection::Mobile => "Mobile",
             SettingsSection::Shortcuts => "Keyboard shortcuts",
-            SettingsSection::WorkspaceLayout => "Workspace layout",
+            SettingsSection::Layout => "Layout",
         }
     }
 
@@ -187,7 +189,7 @@ impl SettingsSection {
             SettingsSection::Integrations => "⇄",
             SettingsSection::Mobile => "▯",
             SettingsSection::Shortcuts => "⌘",
-            SettingsSection::WorkspaceLayout => "◫",
+            SettingsSection::Layout => "◫",
         }
     }
 
@@ -200,7 +202,7 @@ impl SettingsSection {
             SettingsSection::Integrations => "GitHub, GitLab, Gitea",
             SettingsSection::Mobile => "Phone access via relay",
             SettingsSection::Shortcuts => "Keys for commands",
-            SettingsSection::WorkspaceLayout => "Panels and their placement",
+            SettingsSection::Layout => "Global layout and workspace overrides",
         }
     }
 }

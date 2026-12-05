@@ -10,11 +10,14 @@ use crate::{
 };
 use gpui::{div, prelude::*, AnyElement, Context, DragMoveEvent, Window};
 
+pub(super) enum LayoutChange {
+    Global(WorkspaceLayout),
+    Workspace(String, Option<WorkspaceLayout>),
+}
+
 impl Superior {
     pub(super) fn workspace_panels(&self) -> &[AppMode] {
-        self.state
-            .active()
-            .map_or(&AppMode::ALL, |ws| ws.layout.panels())
+        self.state.active_layout().panels()
     }
 
     pub(super) fn available_mode(&self, mode: AppMode) -> AppMode {
@@ -66,12 +69,16 @@ impl Superior {
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<SidebarEdge>, _, cx| {
                 this.on_sidebar_drag(e, cx)
             }))
-            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<RightSidebarEdge>, _, cx| {
-                this.on_right_sidebar_drag(e, cx)
-            }))
-            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ModuleEdge>, _, cx| {
-                this.on_module_drag(e, cx)
-            }))
+            .on_drag_move(
+                cx.listener(|this, e: &DragMoveEvent<RightSidebarEdge>, _, cx| {
+                    this.on_right_sidebar_drag(e, cx)
+                }),
+            )
+            .on_drag_move(
+                cx.listener(|this, e: &DragMoveEvent<ModuleEdge>, _, cx| {
+                    this.on_module_drag(e, cx)
+                }),
+            )
             .on_drop(cx.listener(|this, _: &SidebarEdge, _, _| this.save()))
             .on_drop(cx.listener(|this, _: &RightSidebarEdge, _, _| this.save()))
             .on_drop(cx.listener(|this, _: &ModuleEdge, _, _| {
@@ -198,37 +205,34 @@ impl Superior {
             .into_any_element()
     }
 
-    pub(super) fn edit_workspace_layout(
-        &mut self,
-        edit: impl FnOnce(&mut WorkspaceLayout),
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(workspace) = self.state.active() else {
-            return false;
+    pub(super) fn apply_layout(&mut self, change: LayoutChange, cx: &mut Context<Self>) -> bool {
+        let layout = match &change {
+            LayoutChange::Global(layout) | LayoutChange::Workspace(_, Some(layout)) => layout,
+            LayoutChange::Workspace(_, None) => &self.state.global_layout,
         };
-        let id = workspace.id.clone();
-        let mut layout = workspace.layout.clone();
-        edit(&mut layout);
-        self.apply_workspace_layout(Some(&id), layout, cx)
-    }
-
-    /// Apply to one workspace, or to all workspaces when there is no target.
-    pub(super) fn apply_workspace_layout(
-        &mut self,
-        target: Option<&str>,
-        layout: WorkspaceLayout,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let selected = |id: &str| target.is_none_or(|target| target == id);
+        let affected = self
+            .state
+            .workspaces
+            .iter()
+            .filter(|workspace| match &change {
+                LayoutChange::Global(_) => workspace.layout_override.is_none(),
+                LayoutChange::Workspace(id, _) => workspace.id == *id,
+            });
         let git_was_enabled = self.workspace_panels().contains(&AppMode::Git);
         let mut resolve_forge = false;
         let mut disabled_roots = Vec::new();
-        if !layout.is_enabled(AppMode::Files) {
-            for ws in self.state.workspaces.iter().filter(|ws| selected(&ws.id)) {
-                if ws.layout.is_enabled(AppMode::Files) {
-                    disabled_roots.push(ws.path.clone());
-                    disabled_roots.extend(ws.worktrees.iter().map(|tree| tree.path.clone()));
-                }
+        let dashboard_enabled = layout.is_enabled(AppMode::Dashboard);
+        let mut clear_forge = Vec::new();
+        for workspace in affected {
+            let previous = self.state.layout_for(workspace);
+            if previous.is_enabled(AppMode::Files) && !layout.is_enabled(AppMode::Files) {
+                disabled_roots.push(workspace.path.clone());
+                disabled_roots.extend(workspace.worktrees.iter().map(|tree| tree.path.clone()));
+            }
+            if dashboard_enabled {
+                resolve_forge |= !previous.is_enabled(AppMode::Dashboard);
+            } else {
+                clear_forge.push(workspace.id.clone());
             }
         }
 
@@ -246,7 +250,6 @@ impl Superior {
                 .any(|root| !self.file_editor.can_close_checkout(root, cx))
         {
             self.layout_feedback = Some(Err("Save or discard your file edits and wait for file operations to finish before disabling Files."));
-            self.layout_apply_all = false;
             cx.notify();
             return false;
         }
@@ -257,18 +260,16 @@ impl Superior {
         for root in disabled_roots {
             self.file_editor.close_checkout(&root);
         }
-        for ws in self
-            .state
-            .workspaces
-            .iter_mut()
-            .filter(|ws| selected(&ws.id))
-        {
-            if layout.is_enabled(AppMode::Dashboard) {
-                resolve_forge |= !ws.layout.is_enabled(AppMode::Dashboard);
-            } else {
-                self.forge_projects.remove(&ws.id);
+        for id in clear_forge {
+            self.forge_projects.remove(&id);
+        }
+        match change {
+            LayoutChange::Global(layout) => self.state.global_layout = layout,
+            LayoutChange::Workspace(id, layout) => {
+                if let Some(workspace) = self.state.workspace_mut(&id) {
+                    workspace.layout_override = layout;
+                }
             }
-            ws.layout = layout.clone();
         }
         self.mode = self.available_mode(self.mode);
         if !git_was_enabled && self.workspace_panels().contains(&AppMode::Git) {
@@ -278,7 +279,6 @@ impl Superior {
             self.resolve_forge_projects(cx);
         }
         self.layout_feedback = None;
-        self.layout_apply_all = false;
         self.save();
         cx.notify();
         true

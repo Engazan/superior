@@ -27,8 +27,13 @@ pub struct Workspace {
     /// Forge repository chosen at clone time; otherwise matched from `origin`.
     #[serde(default)]
     pub forge: Option<crate::forge::ForgeBinding>,
-    #[serde(default, deserialize_with = "workspace_layout::deserialize_saved")]
-    pub layout: WorkspaceLayout,
+    #[serde(
+        default,
+        alias = "layout",
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "workspace_layout::deserialize_override"
+    )]
+    pub layout_override: Option<WorkspaceLayout>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -246,6 +251,8 @@ pub struct AppState {
     pub profiles: Vec<AgentProfile>,
     pub terminal_presets: Vec<TerminalPreset>,
     pub settings: Settings,
+    #[serde(deserialize_with = "workspace_layout::deserialize_saved")]
+    pub global_layout: WorkspaceLayout,
     /// Named groups of workspaces; a workspace may be in several.
     pub workspace_profiles: Vec<crate::profiles::WorkspaceProfile>,
     pub active_profile: Option<String>,
@@ -278,7 +285,7 @@ impl AppState {
     pub fn load() -> Self {
         let mut state: AppState = fs::read_to_string(store_path())
             .ok()
-            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .and_then(|raw| Self::decode_saved(&raw).ok())
             .unwrap_or_default();
         state.normalize();
         // People who used the app before the tour need not see it.
@@ -289,6 +296,30 @@ impl AppState {
             state.discover_profiles();
         }
         state
+    }
+
+    fn decode_saved(raw: &str) -> Result<Self, serde_json::Error> {
+        let value: serde_json::Value = serde_json::from_str(raw)?;
+        let legacy = value.get("global_layout").is_none();
+        let mut state: Self = serde_json::from_value(value)?;
+        if legacy {
+            // Older versions saved the built-in layout on every workspace.
+            let default = WorkspaceLayout::default();
+            for workspace in &mut state.workspaces {
+                if workspace.layout_override.as_ref() == Some(&default) {
+                    workspace.layout_override = None;
+                }
+            }
+        }
+        Ok(state)
+    }
+
+    pub fn layout_for<'a>(&'a self, workspace: &'a Workspace) -> &'a WorkspaceLayout {
+        workspace.layout_override.as_ref().unwrap_or(&self.global_layout)
+    }
+
+    pub fn active_layout(&self) -> &WorkspaceLayout {
+        self.active().map_or(&self.global_layout, |workspace| self.layout_for(workspace))
     }
 
     /// Write atomically (temp file + rename) so a crash never leaves a torn file.
@@ -438,7 +469,7 @@ impl AppState {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
         let id = new_id();
-        self.workspaces.push(Workspace { id: id.clone(), name, path, worktrees: Vec::new(), collapsed: false, image: None, forge: None, layout: WorkspaceLayout::default() });
+        self.workspaces.push(Workspace { id: id.clone(), name, path, worktrees: Vec::new(), collapsed: false, image: None, forge: None, layout_override: None });
         self.attach_to_profile(&id);
         self.active_workspace = Some(id.clone());
         self.active_worktree = None;
@@ -522,6 +553,43 @@ fn profile_name(provider: Provider, dir: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workspace_layout::AppMode;
+
+    #[test]
+    fn legacy_defaults_inherit_and_custom_layouts_become_overrides() {
+        let default = WorkspaceLayout::default();
+        let mut custom = default.clone();
+        custom.set_enabled(AppMode::Files, false);
+        let saved = serde_json::json!({
+            "workspaces": [
+                {"id": "a", "name": "A", "path": "a", "layout": default},
+                {"id": "b", "name": "B", "path": "b", "layout": custom},
+            ]
+        });
+        let mut state = AppState::decode_saved(&saved.to_string()).unwrap();
+        state.global_layout.set_enabled(AppMode::Git, false);
+        let inherited = state.workspace("a").unwrap();
+        assert!(inherited.layout_override.is_none());
+        assert!(!state.layout_for(inherited).is_enabled(AppMode::Git));
+        let overridden = state.workspace("b").unwrap();
+        assert_eq!(state.layout_for(overridden), &custom);
+    }
+
+    #[test]
+    fn new_workspaces_inherit_and_explicit_overrides_survive_restart() {
+        let mut state = AppState::default();
+        state.global_layout.set_enabled(AppMode::Files, false);
+        let dir = tempfile::tempdir().unwrap();
+        let id = state.add_workspace(dir.path()).unwrap();
+        assert!(!state.active_layout().is_enabled(AppMode::Files));
+
+        state.workspace_mut(&id).unwrap().layout_override = Some(WorkspaceLayout::default());
+        let saved = serde_json::to_string(&state).unwrap();
+        let mut state = AppState::decode_saved(&saved).unwrap();
+        assert!(state.active_layout().is_enabled(AppMode::Files));
+        state.workspace_mut(&id).unwrap().layout_override = None;
+        assert!(!state.active_layout().is_enabled(AppMode::Files));
+    }
 
     #[test]
     fn alias_dirs_follow_the_electron_convention() {
