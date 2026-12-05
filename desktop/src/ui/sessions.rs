@@ -112,6 +112,18 @@ impl Superior {
         let style = self.style();
         let term = cx.new(|cx| Terminal::new(spawned, style, cx));
         cx.observe(&term, |_, _, cx| cx.notify()).detach();
+        let link_target = target.clone();
+        cx.subscribe(&term, move |_, _, event: &terminal::OpenLink, cx| {
+            let this = cx.weak_entity();
+            let target = link_target.clone();
+            let link = event.link.clone();
+            let window = event.window;
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, cx| {
+                    let _ = this.update(cx, |this, cx| this.open_output_link(&target, &link, window, cx));
+                });
+            });
+        }).detach();
         let session = Session { id, uuid, term, provider, account, profile, otel_status, chat, show_chat, agent_activity, launch, title, endpoint, offline, codex_thread };
         let target = target.clone();
         if let (false, otel::Status::Checking, Launch::Agent(profile)) = (offline, otel_status, &session.launch) {

@@ -10,6 +10,7 @@ mod file_types;
 mod forge;
 mod git;
 mod gitdata;
+mod output_links;
 mod panes;
 mod profiles;
 mod process;

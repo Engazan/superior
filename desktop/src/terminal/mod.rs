@@ -11,19 +11,21 @@ mod snapshot;
 mod windows_clipboard;
 
 use crate::agents::Provider;
+use crate::output_links::{plain_links, OutputLink};
 use agent_activity::AgentActivity;
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
-use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::grid::{Dimensions, Grid, Scroll};
 use alacritty_terminal::index::{Column, Line, Point as GridPoint, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::sync::FairMutex;
+use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::{Config, TermMode};
 use alacritty_terminal::Term;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender};
 use futures::StreamExt;
 use gpui::{
-    px, App, ClipboardItem, Context, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Point, ScrollWheelEvent, SharedString, Task, Window,
+    px, AnyWindowHandle, App, ClipboardItem, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollWheelEvent, SharedString, Task, Window,
 };
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -128,6 +130,7 @@ pub struct Terminal {
     layout: Rc<RefCell<Layout>>,
     focus: FocusHandle,
     selecting: bool,
+    pressed_link: Option<OutputLink>,
     scroll: scroll::ScrollAccumulator,
     title_activity: Option<Activity>,
     last_output: Option<Instant>,
@@ -137,6 +140,13 @@ pub struct Terminal {
     pub generation: u64,
     _events: Task<()>,
 }
+
+pub(crate) struct OpenLink {
+    pub link: OutputLink,
+    pub window: AnyWindowHandle,
+}
+
+impl EventEmitter<OpenLink> for Terminal {}
 
 /// A connected terminal before it is bound to a GPUI entity.
 pub struct Spawned {
@@ -213,6 +223,7 @@ impl Terminal {
             })),
             focus: cx.focus_handle(),
             selecting: false,
+            pressed_link: None,
             scroll: scroll::ScrollAccumulator::default(),
             title_activity: None,
             last_output: None,
@@ -486,6 +497,18 @@ impl Terminal {
 
     fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus);
+        let open_link = if cfg!(target_os = "macos") {
+            event.modifiers.platform
+        } else {
+            event.modifiers.control
+        };
+        self.pressed_link = (open_link && event.click_count == 1)
+            .then(|| self.link_at(event.position))
+            .flatten();
+        if self.pressed_link.is_some() {
+            self.selecting = false;
+            return;
+        }
         let (point, side) = self.grid_point(event.position);
         let kind = match event.click_count {
             2 => SelectionType::Semantic,
@@ -495,6 +518,14 @@ impl Terminal {
         self.term.lock().selection = Some(Selection::new(kind, point, side));
         self.selecting = true;
         cx.notify();
+    }
+
+    fn link_at(&self, position: Point<Pixels>) -> Option<OutputLink> {
+        let term = self.term.lock();
+        let grid = term.grid();
+        let (col, row, _) = self.layout.borrow().hit_cell(position, &*term);
+        let point = GridPoint::new(Line(row as i32 - grid.display_offset() as i32), Column(col));
+        grid_link_at(grid, point)
     }
 
     fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -509,7 +540,13 @@ impl Terminal {
         cx.notify();
     }
 
-    fn on_mouse_up(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn on_mouse_up(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(link) = self.pressed_link.take() {
+            if self.link_at(event.position).as_ref() == Some(&link) {
+                cx.emit(OpenLink { link, window: window.window_handle() });
+            }
+            return;
+        }
         self.selecting = false;
         let mut term = self.term.lock();
         if term.selection.as_ref().is_some_and(|s| s.is_empty()) {
@@ -522,6 +559,60 @@ impl Terminal {
         }
         cx.notify();
     }
+}
+
+fn grid_link_at(grid: &Grid<Cell>, point: GridPoint) -> Option<OutputLink> {
+    let cell = &grid[point];
+    if let Some(link) = cell.hyperlink() {
+        return OutputLink::parse(link.uri(), true);
+    }
+    // A displayed link can span several rows in a narrow pane.
+    let last_column = Column(grid.columns() - 1);
+    let top = -(grid.history_size() as i32);
+    let bottom = grid.screen_lines() as i32 - 1;
+    let mut start = point.line.0;
+    let mut end = start;
+    while start > top
+        && point.line.0 - start < 16
+        && grid[Line(start - 1)][last_column]
+            .flags
+            .contains(Flags::WRAPLINE)
+    {
+        start -= 1;
+    }
+    while end < bottom
+        && end - point.line.0 < 16
+        && grid[Line(end)][last_column].flags.contains(Flags::WRAPLINE)
+    {
+        end += 1;
+    }
+    let mut text = String::new();
+    let mut index = None;
+    let mut previous = 0;
+    for line in start..=end {
+        for col in 0..grid.columns() {
+            let cell = &grid[Line(line)][Column(col)];
+            if cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER) {
+                continue;
+            }
+            let spacer = cell.flags.contains(Flags::WIDE_CHAR_SPACER);
+            if line == point.line.0 && col == point.column.0 {
+                index = Some(if spacer { previous } else { text.len() });
+            }
+            if !spacer {
+                previous = text.len();
+                text.push(cell.c);
+                if let Some(zerowidth) = cell.zerowidth() {
+                    text.extend(zerowidth);
+                }
+            }
+        }
+    }
+    let index = index?;
+    let link = plain_links(&text)
+        .find(|(range, _)| range.contains(&index))
+        .map(|(_, link)| link);
+    link
 }
 
 #[cfg(windows)]
@@ -556,6 +647,32 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_link_can_wrap_across_rows() {
+        let mut grid = Grid::<Cell>::new(3, 10, 0);
+        for (index, ch) in "  https://example.test/a".chars().enumerate() {
+            grid[Line((index / 10) as i32)][Column(index % 10)].c = ch;
+        }
+        grid[Line(0)][Column(9)].flags.insert(Flags::WRAPLINE);
+        grid[Line(1)][Column(9)].flags.insert(Flags::WRAPLINE);
+        let expected = OutputLink::parse("https://example.test/a", false).unwrap();
+        for point in [GridPoint::new(Line(0), Column(2)), GridPoint::new(Line(2), Column(2))] {
+            assert_eq!(grid_link_at(&grid, point).as_ref(), Some(&expected));
+        }
+        assert_eq!(grid_link_at(&grid, GridPoint::new(Line(2), Column(8))), None);
+    }
+
+    #[test]
+    fn terminal_osc_link_uses_the_destination_instead_of_the_label() {
+        use alacritty_terminal::term::cell::Hyperlink;
+
+        let mut grid = Grid::<Cell>::new(2, 8, 0);
+        let point = GridPoint::new(Line(0), Column(0));
+        grid[point].c = 'X';
+        grid[point].set_hyperlink(Some(Hyperlink::new(Some("manual"), "https://example.test/guide".into())));
+        assert_eq!(grid_link_at(&grid, point), OutputLink::parse("https://example.test/guide", true));
+    }
 
     #[test]
     fn title_spinners() {

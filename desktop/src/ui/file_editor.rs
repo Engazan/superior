@@ -2,11 +2,13 @@ use super::{AppMode, Superior};
 use crate::{
     file_content::{self, FileContent, Snapshot},
     file_types::{self, FileType},
+    output_links::{workspace_relative, OutputLink},
+    state::Target,
 };
 use gpui::{
     prelude::*, Context, Entity, Image, PromptLevel, SharedString, Subscription, Task, Window,
 };
-use gpui_component::input::InputState;
+use gpui_component::input::{InputState, Position};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -27,6 +29,7 @@ pub(super) struct Document {
     pub(super) content: Option<Content>,
     pub(super) task: Option<Task<()>>,
     pub(super) error: Option<String>,
+    position: Option<Position>,
 }
 
 pub(super) enum Content {
@@ -54,9 +57,9 @@ impl Document {
 
 impl FileEditor {
     pub(super) fn can_close_checkout(&self, root: &Path, cx: &gpui::App) -> bool {
-        self.documents.get(root).is_none_or(|doc| {
-            !doc.dirty(cx) && (doc.content.is_none() || doc.task.is_none())
-        })
+        self.documents
+            .get(root)
+            .is_none_or(|doc| !doc.dirty(cx) && (doc.content.is_none() || doc.task.is_none()))
     }
 
     pub(super) fn close_checkout(&mut self, root: &Path) {
@@ -138,6 +141,57 @@ impl Superior {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_file_at(path, None, window, cx);
+    }
+
+    pub(super) fn open_output_link(
+        &mut self,
+        target: &Target,
+        link: &OutputLink,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (path, position) = match link {
+            OutputLink::Web(url) => {
+                cx.open_url(url.as_str());
+                return;
+            }
+            OutputLink::File { path, position } => (path, position),
+        };
+        let Some(root) = self.state.target_path(target) else {
+            return;
+        };
+        let relative = workspace_relative(&root, path);
+        let file = relative.filter(|path| {
+            crate::project_files::checked_path(&root, path).is_ok_and(|path| {
+                std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
+            })
+        });
+        let Some(file) = file else {
+            self.notice = Some(format!("Cannot open {} in this workspace.", path.display()));
+            cx.notify();
+            return;
+        };
+        if self.state.active_target().as_ref() != Some(target) {
+            self.select_target(target, window, cx);
+        }
+        if self.available_mode(AppMode::Files) != AppMode::Files {
+            self.notice = Some("Enable Files in the workspace layout to open this link.".into());
+            cx.notify();
+            return;
+        }
+        self.notice = None;
+        let position = position.map(|(line, character)| Position { line, character });
+        self.open_file_at(file, position, window, cx);
+    }
+
+    fn open_file_at(
+        &mut self,
+        path: PathBuf,
+        position: Option<Position>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.available_mode(AppMode::Files) != AppMode::Files {
             return;
         }
@@ -149,6 +203,15 @@ impl Superior {
         };
         if let Some(doc) = self.file_editor.documents.get_mut(&root) {
             if doc.relative == path {
+                if let Some(position) = position {
+                    if let Some(Content::Text { input, .. }) = &doc.content {
+                        input.update(cx, |input, cx| {
+                            input.set_cursor_position(position, window, cx)
+                        });
+                    } else if doc.task.is_some() {
+                        doc.position = Some(position);
+                    }
+                }
                 return;
             }
             if doc.dirty(cx) {
@@ -157,13 +220,14 @@ impl Superior {
                 return;
             }
         }
-        self.load_editor_file(root, path, window, cx);
+        self.load_editor_file(root, path, position, window, cx);
     }
 
     fn load_editor_file(
         &mut self,
         root: PathBuf,
         relative: PathBuf,
+        position: Option<Position>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
@@ -177,6 +241,14 @@ impl Superior {
         let task = cx.spawn_in(window, async move |this, cx| {
             let result = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                let position = this
+                    .file_editor
+                    .documents
+                    .get_mut(&key)
+                    .and_then(|doc| doc.position.take());
+                let position = position.filter(|_| {
+                    this.mode == AppMode::Files && this.editor_root().as_ref() == Some(&key)
+                });
                 let content = match result {
                     Ok(FileContent::Text { content, snapshot }) => {
                         let saved: SharedString = content.into();
@@ -187,6 +259,11 @@ impl Superior {
                                 .soft_wrap(false)
                                 .default_value(saved.clone())
                         });
+                        if let Some(position) = position {
+                            input.update(cx, |input, cx| {
+                                input.set_cursor_position(position, window, cx)
+                            });
+                        }
                         let subscription = cx.subscribe(
                             &input,
                             |_, _, _: &gpui_component::input::InputEvent, cx| cx.notify(),
@@ -222,6 +299,7 @@ impl Superior {
                 content: None,
                 task: Some(task),
                 error: None,
+                position,
             },
         );
         cx.notify();
@@ -305,7 +383,7 @@ impl Superior {
         };
         let path = doc.relative.clone();
         if !doc.dirty(cx) {
-            self.load_editor_file(root, path, window, cx);
+            self.load_editor_file(root, path, None, window, cx);
             return;
         }
         let answer = window.prompt(
@@ -324,7 +402,7 @@ impl Superior {
                         .get(&root)
                         .is_some_and(|doc| doc.relative == path && doc.task.is_none())
                     {
-                        this.load_editor_file(root, path, window, cx);
+                        this.load_editor_file(root, path, None, window, cx);
                     }
                 });
             }

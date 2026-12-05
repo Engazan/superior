@@ -3,9 +3,11 @@
 
 use super::Superior;
 use crate::chat::{ChatItem, ChatKind};
+use crate::output_links::{markdown_link, plain_links, OutputLink};
 use crate::state::Target;
 use crate::theme;
-use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight};
+use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, InteractiveText, StyledText, WeakEntity};
+use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Inline {
@@ -15,22 +17,55 @@ enum Inline {
 
 /// One line of Markdown as plain text plus `**bold**` and `` `code` `` ranges.
 /// Headings become bold lines; `- ` and `* ` list items get a bullet.
-fn inline_markdown(line: &str) -> (String, Vec<(std::ops::Range<usize>, Inline)>) {
+fn inline_markdown(
+    line: &str,
+) -> (
+    String,
+    Vec<(Range<usize>, Inline)>,
+    Vec<(Range<usize>, OutputLink)>,
+) {
     let trimmed = line.trim_start();
     let heading = trimmed.starts_with('#') && trimmed.trim_start_matches('#').starts_with(' ');
     let body = if heading {
         trimmed.trim_start_matches('#').trim_start().to_string()
-    } else if let Some(item) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
+    } else if let Some(item) = trimmed
+        .strip_prefix("- ")
+        .or_else(|| trimmed.strip_prefix("* "))
+    {
         format!("{}• {item}", &line[..line.len() - trimmed.len()])
     } else {
         line.to_string()
     };
     let mut text = String::new();
     let mut ranges = Vec::new();
+    let mut links = Vec::new();
     let mut rest = body.as_str();
     while !rest.is_empty() {
         let bold = rest.find("**");
         let code = rest.find('`');
+        if let Some(at) = rest
+            .find('[')
+            .filter(|at| bold.into_iter().chain(code).all(|marker| *at < marker))
+        {
+            text.push_str(&rest[..at]);
+            rest = &rest[at..];
+            if let Some((label, end, link)) = markdown_link(rest) {
+                let start = text.len();
+                let label = &rest[label];
+                text.push_str(
+                    label
+                        .strip_prefix('`')
+                        .and_then(|label| label.strip_suffix('`'))
+                        .unwrap_or(label),
+                );
+                links.push((start..text.len(), link));
+                rest = &rest[end..];
+            } else {
+                text.push('[');
+                rest = &rest[1..];
+            }
+            continue;
+        }
         let (at, marker, kind) = match (bold, code) {
             (Some(b), Some(c)) if c < b => (c, "`", Inline::Code),
             (Some(b), _) => (b, "**", Inline::Bold),
@@ -38,11 +73,18 @@ fn inline_markdown(line: &str) -> (String, Vec<(std::ops::Range<usize>, Inline)>
             (None, None) => break,
         };
         let after = &rest[at + marker.len()..];
-        let Some(end) = after.find(marker).filter(|e| *e > 0) else { break };
+        let Some(end) = after.find(marker).filter(|e| *e > 0) else {
+            break;
+        };
         text.push_str(&rest[..at]);
         let start = text.len();
         text.push_str(&after[..end]);
         ranges.push((start..text.len(), kind));
+        if kind == Inline::Code {
+            if let Some(link) = OutputLink::parse(&after[..end], false) {
+                links.push((start..text.len(), link));
+            }
+        }
         rest = &after[end + marker.len()..];
     }
     text.push_str(rest);
@@ -50,29 +92,77 @@ fn inline_markdown(line: &str) -> (String, Vec<(std::ops::Range<usize>, Inline)>
         ranges.retain(|(_, k)| *k == Inline::Code);
         ranges.insert(0, (0..text.len(), Inline::Bold));
     }
-    (text, ranges)
+    let plain = plain_links(&text)
+        .filter(|(range, _)| {
+            !links
+                .iter()
+                .any(|(other, _)| range.start < other.end && range.end > other.start)
+        })
+        .collect::<Vec<_>>();
+    links.extend(plain);
+    (text, ranges, links)
 }
 
-fn markdown_line(line: &str) -> gpui::StyledText {
-    let (text, ranges) = inline_markdown(line);
-    let styles: Vec<_> = ranges
-        .into_iter()
-        .map(|(range, kind)| {
-            let style = match kind {
-                Inline::Bold => gpui::HighlightStyle { font_weight: Some(FontWeight::SEMIBOLD), ..Default::default() },
-                Inline::Code => gpui::HighlightStyle { background_color: Some(theme::hover()), color: Some(theme::accent()), ..Default::default() },
-            };
-            (range, style)
-        })
+fn markdown_line(
+    line: &str,
+    index: usize,
+    target: &Target,
+    view: &WeakEntity<Superior>,
+) -> AnyElement {
+    let (text, ranges, links) = inline_markdown(line);
+    // StyledText needs disjoint ranges. Keep both styles where a link is also code or bold.
+    let mut boundaries: Vec<_> = ranges
+        .iter()
+        .map(|(range, _)| range)
+        .chain(links.iter().map(|(range, _)| range))
+        .flat_map(|range| [range.start, range.end])
         .collect();
-    gpui::StyledText::new(text).with_highlights(styles)
+    boundaries.sort_unstable();
+    boundaries.dedup();
+    let styles = boundaries.windows(2).map(|bounds| {
+        let start = bounds[0];
+        let bold = ranges
+            .iter()
+            .any(|(range, kind)| *kind == Inline::Bold && range.contains(&start));
+        let code = ranges
+            .iter()
+            .any(|(range, kind)| *kind == Inline::Code && range.contains(&start));
+        let link = links.iter().any(|(range, _)| range.contains(&start));
+        (
+            start..bounds[1],
+            gpui::HighlightStyle {
+                font_weight: bold.then_some(FontWeight::SEMIBOLD),
+                background_color: code.then(theme::hover),
+                color: (code || link).then(theme::accent),
+                underline: link.then(|| gpui::UnderlineStyle {
+                    thickness: px(1.0),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+    });
+    let styled = StyledText::new(text).with_highlights(styles);
+    if links.is_empty() {
+        return styled.into_any_element();
+    }
+    let (ranges, destinations): (Vec<_>, Vec<_>) = links.into_iter().unzip();
+    let target = target.clone();
+    let view = view.clone();
+    InteractiveText::new(("assistant-line", index), styled)
+        .on_click(ranges, move |index, window, cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.open_output_link(&target, &destinations[index], window, cx)
+            });
+        })
+        .into_any_element()
 }
 
 /// Assistant text: fenced code blocks in the monospace font, the rest as lines.
-fn assistant_body(text: &str) -> Div {
+fn assistant_body(text: &str, target: &Target, view: &WeakEntity<Superior>) -> Div {
     let mut out = div().flex().flex_col().gap_0p5();
     let mut code: Option<Vec<String>> = None;
-    for line in text.lines() {
+    for (index, line) in text.lines().enumerate() {
         if line.trim_start().starts_with("```") {
             match code.take() {
                 Some(lines) => {
@@ -85,7 +175,9 @@ fn assistant_body(text: &str) -> Div {
                             .bg(theme::bar())
                             .font_family(theme::mono())
                             .text_xs()
-                            .children(lines.into_iter().map(|l| div().child(if l.is_empty() { " ".to_string() } else { l }))),
+                            .children(lines.into_iter().map(|l| {
+                                div().child(if l.is_empty() { " ".to_string() } else { l })
+                            })),
                     );
                 }
                 None => code = Some(Vec::new()),
@@ -95,11 +187,16 @@ fn assistant_body(text: &str) -> Div {
         match code.as_mut() {
             Some(lines) => lines.push(line.to_string()),
             None if line.trim().is_empty() => out = out.child(div().h(px(6.0))),
-            None => out = out.child(div().child(markdown_line(line))),
+            None => out = out.child(div().child(markdown_line(line, index, target, view))),
         }
     }
     if let Some(lines) = code {
-        out = out.child(div().font_family(theme::mono()).text_xs().children(lines.into_iter().map(|l| div().child(l))));
+        out = out.child(
+            div()
+                .font_family(theme::mono())
+                .text_xs()
+                .children(lines.into_iter().map(|l| div().child(l))),
+        );
     }
     out
 }
@@ -151,8 +248,19 @@ fn user_bubble(item: &ChatItem) -> AnyElement {
         .into_any_element()
 }
 
-fn assistant_text(item: &ChatItem) -> AnyElement {
-    div().max_w(gpui::relative(0.95)).px_1().text_color(theme::fg()).child(assistant_body(&item.text)).into_any_element()
+fn assistant_text(
+    item: &ChatItem,
+    index: usize,
+    target: &Target,
+    view: &WeakEntity<Superior>,
+) -> AnyElement {
+    div()
+        .id(("assistant-message", index))
+        .max_w(gpui::relative(0.95))
+        .px_1()
+        .text_color(theme::fg())
+        .child(assistant_body(&item.text, target, view))
+        .into_any_element()
 }
 
 fn tool_row(item: &ChatItem) -> Div {
@@ -181,7 +289,7 @@ impl Superior {
             let item = &items[ix];
             match item.kind {
                 ChatKind::User => out.push(user_bubble(item)),
-                ChatKind::Assistant => out.push(assistant_text(item)),
+                ChatKind::Assistant => out.push(assistant_text(item, ix, target, &cx.weak_entity())),
                 ChatKind::Tool => {
                     let start = ix;
                     while ix + 1 < items.len() && items[ix + 1].kind == ChatKind::Tool {
@@ -244,8 +352,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn assistant_links_use_the_displayed_label_and_preserve_file_locations() {
+        let (text, _, links) = inline_markdown(
+            "See [`main.rs`](<src/source file.rs:17>) or **https://example.test/docs**.",
+        );
+        assert_eq!(text, "See main.rs or https://example.test/docs.");
+        assert_eq!(&text[links[0].0.clone()], "main.rs");
+        assert_eq!(
+            links[0].1,
+            OutputLink::File { path: "src/source file.rs".into(), position: Some((16, 0)) },
+        );
+        assert_eq!(&text[links[1].0.clone()], "https://example.test/docs");
+    }
+
+    #[test]
     fn inline_markdown_keeps_text_and_marks_ranges() {
-        let (text, ranges) = inline_markdown("The app gets a **Restart now** button and `cargo check` runs.");
+        let (text, ranges, _) = inline_markdown("The app gets a **Restart now** button and `cargo check` runs.");
         assert_eq!(text, "The app gets a Restart now button and cargo check runs.");
         assert_eq!(ranges, vec![(15..26, Inline::Bold), (38..49, Inline::Code)]);
         assert_eq!(inline_markdown("## Plan").0, "Plan");
