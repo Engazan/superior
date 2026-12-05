@@ -194,7 +194,7 @@ impl SettingsSection {
     pub fn note(self) -> &'static str {
         match self {
             SettingsSection::General => "Theme and account usage",
-            SettingsSection::Terminal => "Font, cursor, shell",
+            SettingsSection::Terminal => "Shortcuts, font, cursor, shell",
             SettingsSection::TerminalPresets => "Saved launch commands",
             SettingsSection::Agents => "Launch, accounts",
             SettingsSection::Integrations => "GitHub, GitLab, Gitea",

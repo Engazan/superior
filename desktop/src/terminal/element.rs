@@ -12,7 +12,7 @@ use gpui::{
     Window,
 };
 
-gpui::actions!(terminal, [Copy, CopyOrInterrupt, Paste, Clear]);
+gpui::actions!(terminal, [Copy, Paste, InterruptProcess, Clear]);
 
 #[derive(Clone, Debug)]
 pub struct TerminalStyle {
@@ -215,13 +215,10 @@ impl Render for Terminal {
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_action(cx.listener(|this, _: &Paste, _, cx| this.paste(cx)))
-            .on_action(cx.listener(|this, _: &Copy, window, cx| {
-                this.copy(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &CopyOrInterrupt, window, cx| {
-                if !this.copy(window, cx) {
-                    this.send_key(vec![0x03], cx);
-                }
+            .on_action(cx.listener(|this, _: &Copy, window, cx| this.copy(window, cx)))
+            .on_action(cx.listener(|this, _: &InterruptProcess, _, cx| {
+                // Send Ctrl+C through the PTY, even when the terminal has a selection.
+                this.send_key(vec![0x03], cx);
             }))
             .on_action(cx.listener(|this, _: &Clear, _, cx| this.clear(cx)))
             // Files dropped from Finder: their paths, like other terminals do.

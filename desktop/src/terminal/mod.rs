@@ -35,7 +35,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-pub use element::{Clear, Copy, CopyOrInterrupt, Paste, TerminalStyle};
+pub use element::{Clear, Copy, InterruptProcess, Paste, TerminalStyle};
 
 /// Output this recent counts as "working" when the title says nothing.
 const IDLE_AFTER: Duration = Duration::from_millis(600);
@@ -445,13 +445,10 @@ impl Terminal {
         self.style = style;
     }
 
-    fn copy(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+    fn copy(&mut self, window: &Window, cx: &mut Context<Self>) {
         let text = self.term.lock().selection_to_string().filter(|t| !t.is_empty());
         if let Some(text) = text {
             copy_text(text, window, cx);
-            true
-        } else {
-            false
         }
     }
 

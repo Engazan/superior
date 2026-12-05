@@ -6,9 +6,7 @@ use serde_json::json;
 use std::io::{BufRead, BufReader};
 use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
-#[cfg(unix)]
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use wire::Frame;
 
 #[cfg(windows)]
@@ -82,7 +80,6 @@ impl Drop for Daemon {
     }
 }
 
-#[cfg(unix)]
 fn output_until(socket: &mut TcpStream, find: impl Fn(&str) -> bool) -> String {
     let mut output = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -135,6 +132,44 @@ fn connect(port: u16, token: &[u8; 32]) -> TcpStream {
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
     socket
+}
+
+#[test]
+fn terminal_interrupt_byte_stops_the_foreground_process() {
+    let (spec, ready) = if cfg!(windows) {
+        (
+            json!({
+                "program": "ping.exe",
+                "args": ["-t", "127.0.0.1"],
+                "env": {},
+                "title": "Interrupt test",
+            }),
+            "127.0.0.1",
+        )
+    } else {
+        (
+            json!({
+                "program": "/bin/sh",
+                "args": ["-c", "printf 'ready for interrupt\\n'; exec /bin/sleep 60"],
+                "env": {},
+                "title": "Interrupt test",
+            }),
+            "ready for interrupt",
+        )
+    };
+    let token = [26; 32];
+    let (_daemon, port) = start_daemon(token, &std::env::temp_dir(), spec, true);
+    let mut socket = connect(port, &token);
+    output_until(&mut socket, |text| text.contains(ready));
+    Frame::write_input(&mut socket, b"\x03").unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if matches!(Frame::read_from(&mut socket).unwrap(), Frame::Exit(_)) {
+            return;
+        }
+    }
+    panic!("the foreground process did not exit after Ctrl+C");
 }
 
 #[cfg(unix)]

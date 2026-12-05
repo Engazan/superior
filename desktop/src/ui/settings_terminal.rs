@@ -221,6 +221,7 @@ impl Superior {
         );
 
         vec![
+            self.render_terminal_key_settings(cx),
             group("Preview", None, vec![block(preview(&s))]),
             font,
             display,

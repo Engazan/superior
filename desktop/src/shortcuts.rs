@@ -1,7 +1,7 @@
 //! Keyboard shortcuts: the list of commands, their default keys per
 //! platform, and the keys the user set in Settings → Keyboard shortcuts.
 
-use crate::terminal::{Clear, Copy, CopyOrInterrupt, Paste};
+use crate::terminal::{Clear, Copy, InterruptProcess, Paste};
 use crate::ui::{
     CloseTab, CloseTerminal, DecreaseFont, IncreaseFont, NewTab, NewTerminal, NextPane, NextTab, OpenSettings, PrevPane,
     PrevTab, Quit, SaveFile, SelectTab, ToggleSidebar,
@@ -32,6 +32,7 @@ pub const COMMANDS: &[Command] = &[
     cmd("prev-pane", "Previous terminal", "Terminals"),
     cmd("copy", "Copy", "Terminals"),
     cmd("paste", "Paste", "Terminals"),
+    cmd("interrupt-process", "Interrupt process", "Terminals"),
     cmd("clear", "Clear the terminal", "Terminals"),
     cmd("new-tab", "New tab", "Tabs"),
     cmd("close-tab", "Close tab", "Tabs"),
@@ -55,6 +56,7 @@ pub const COMMANDS: &[Command] = &[
 ];
 
 pub const GROUPS: [&str; 4] = ["Terminals", "Tabs", "Window", "Files"];
+pub const TERMINAL_INPUT_COMMANDS: [&str; 3] = ["copy", "paste", "interrupt-process"];
 
 /// Default keys of a command on this platform.
 pub fn default_keys(id: &str) -> Vec<String> {
@@ -68,10 +70,11 @@ pub fn default_keys(id: &str) -> Vec<String> {
         "close-terminal" => vec![format!("{m}-w")],
         "next-pane" => vec![format!("{m}-]")],
         "prev-pane" => vec![format!("{m}-[")],
-        "copy" if cfg!(windows) => vec!["ctrl-shift-c".into(), "ctrl-c".into()],
         "paste" if cfg!(windows) => vec!["ctrl-shift-v".into(), "ctrl-v".into()],
         "copy" => vec![format!("{m}-c")],
         "paste" => vec![format!("{m}-v")],
+        "interrupt-process" if cfg!(windows) => vec!["ctrl-c".into(), "ctrl-shift-x".into()],
+        "interrupt-process" => vec!["ctrl-c".into()],
         "clear" => vec![format!("{m}-k")],
         "new-tab" => vec![format!("{t}-t")],
         "close-tab" => vec![format!("{t}-w")],
@@ -91,11 +94,21 @@ pub fn default_keys(id: &str) -> Vec<String> {
     keys
 }
 
-/// The keys a command has now: the user's, else the default.
+/// Explicit assignments take precedence over defaults added in later versions.
 pub fn keys(id: &str, overrides: &Overrides) -> Vec<String> {
     match overrides.get(id) {
         Some(keys) => keys.iter().filter(|k| valid(k)).cloned().collect(),
-        None => default_keys(id),
+        None => default_keys(id)
+            .into_iter()
+            .filter(|key| {
+                !COMMANDS.iter().any(|other| {
+                    other.id != id
+                        && overrides.get(other.id).is_some_and(|assigned| {
+                            assigned.iter().any(|existing| same(existing, key))
+                        })
+                })
+            })
+            .collect(),
     }
 }
 
@@ -111,9 +124,9 @@ fn binding(id: &str, key: &str) -> Option<KeyBinding> {
         "close-terminal" => KeyBinding::new(key, CloseTerminal, None),
         "next-pane" => KeyBinding::new(key, NextPane, None),
         "prev-pane" => KeyBinding::new(key, PrevPane, None),
-        "copy" if cfg!(windows) && same(key, "ctrl-c") => KeyBinding::new(key, CopyOrInterrupt, term),
         "copy" => KeyBinding::new(key, Copy, term),
         "paste" => KeyBinding::new(key, Paste, term),
+        "interrupt-process" => KeyBinding::new(key, InterruptProcess, term),
         "clear" => KeyBinding::new(key, Clear, term),
         "new-tab" => KeyBinding::new(key, NewTab, None),
         "close-tab" => KeyBinding::new(key, CloseTab, None),
@@ -238,13 +251,24 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn windows_supports_standard_clipboard_keys_without_losing_interrupt() {
-        assert_eq!(default_keys("copy"), ["ctrl-shift-c", "ctrl-c"]);
+    fn windows_supports_independent_copy_paste_and_interrupt_keys() {
+        assert_eq!(default_keys("copy"), ["ctrl-shift-c"]);
         assert_eq!(default_keys("paste"), ["ctrl-shift-v", "ctrl-v"]);
-        let standard = binding("copy", "ctrl-shift-c").unwrap();
-        let conditional = binding("copy", "ctrl-c").unwrap();
-        assert_ne!(standard.action().name(), conditional.action().name());
-        assert!(action_names().contains(&conditional.action().name()));
+        assert_eq!(default_keys("interrupt-process"), ["ctrl-c", "ctrl-shift-x"]);
+        let overrides = Overrides::from([("copy".into(), vec!["ctrl-c".into()])]);
+        assert_eq!(keys("copy", &overrides), ["ctrl-c"]);
+        assert_eq!(keys("interrupt-process", &overrides), ["ctrl-shift-x"]);
+    }
+
+    #[test]
+    fn terminal_copy_and_interrupt_are_separate_actions() {
+        let copy = binding("copy", "ctrl-c").unwrap();
+        let interrupt = binding("interrupt-process", "ctrl-c").unwrap();
+        assert_ne!(copy.action().name(), interrupt.action().name());
+        assert!(action_names().contains(&interrupt.action().name()));
+        let overrides = Overrides::from([("interrupt-process".into(), default_keys("copy"))]);
+        assert!(keys("copy", &overrides).is_empty());
+        assert_eq!(keys("interrupt-process", &overrides), default_keys("copy"));
     }
 
     #[test]

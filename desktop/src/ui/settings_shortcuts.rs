@@ -4,7 +4,7 @@
 use super::settings_kit::group;
 use super::widgets::outlined;
 use super::{CloseTerminal, NewTerminal, OpenSettings, Quit, Superior, ToggleSidebar};
-use crate::shortcuts::{self, Overrides, COMMANDS, GROUPS};
+use crate::shortcuts::{self, Overrides, COMMANDS, GROUPS, TERMINAL_INPUT_COMMANDS};
 use crate::terminal::{Clear, Copy, Paste};
 use crate::theme;
 use gpui::{div, prelude::*, px, AnyElement, App, Context, FontWeight, KeyBinding, KeyDownEvent, Menu, MenuItem, Window};
@@ -123,11 +123,13 @@ impl Superior {
             self.set_keys(other.id, rest);
             self.shortcut_note = Some(Ok(format!("{} was removed from “{}”.", shortcuts::label(&key), other.label)));
         }
-        keys.retain(|k| !shortcuts::same(k, &key));
-        match index.filter(|ix| *ix < keys.len()) {
-            Some(ix) => keys[ix] = key,
-            None => keys.push(key),
+        let target = index.unwrap_or(keys.len()).min(keys.len());
+        if target < keys.len() {
+            keys.remove(target);
         }
+        let target = keys[..target].iter().filter(|k| !shortcuts::same(k, &key)).count();
+        keys.retain(|k| !shortcuts::same(k, &key));
+        keys.insert(target, key);
         self.set_keys(id, keys);
         self.save();
         self.stop_recording(cx);
@@ -215,8 +217,46 @@ impl Superior {
                     .child(div().truncate().child(command.label))
                     .when(changed, |el| el.child(div().size(px(6.0)).rounded_full().bg(theme::accent()))),
             )
-            .child(div().flex().items_center().gap_1().children(caps).child(add))
+            .child(div().flex().flex_wrap().justify_end().items_center().gap_1().children(caps).child(add))
             .child(reset)
+            .into_any_element()
+    }
+
+    fn shortcut_feedback(&self) -> Option<gpui::Div> {
+        self.shortcut_note.as_ref().map(|note| {
+            let (color, text) = match note {
+                Ok(text) => (theme::fg_dim(), text.clone()),
+                Err(text) => (theme::danger(), text.clone()),
+            };
+            div().px_1().text_sm().text_color(color).child(text)
+        })
+    }
+
+    fn shortcut_recorder(&self, id: &'static str, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(id)
+            .track_focus(&self.shortcut_focus)
+            .on_key_down(cx.listener(Self::shortcut_key))
+            .flex()
+            .flex_col()
+    }
+
+    pub(super) fn render_terminal_key_settings(&self, cx: &Context<Self>) -> AnyElement {
+        let rows = COMMANDS
+            .iter()
+            .enumerate()
+            .filter(|(_, command)| TERMINAL_INPUT_COMMANDS.contains(&command.id))
+            .map(|(ix, command)| self.render_shortcut_row(ix, command, cx))
+            .collect();
+        self.shortcut_recorder("terminal-key-settings", cx)
+            .gap_2()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.stop_recording(cx)))
+            .child(group(
+                "Keyboard shortcuts",
+                Some("Click a key to change it. Esc cancels the edit. Backspace removes the key."),
+                rows,
+            ))
+            .children(self.shortcut_feedback())
             .into_any_element()
     }
 
@@ -230,13 +270,6 @@ impl Superior {
                 .map(|(ix, c)| self.render_shortcut_row(ix, c, cx))
                 .collect();
             group(name, None, rows)
-        });
-        let note = self.shortcut_note.as_ref().map(|note| {
-            let (color, text) = match note {
-                Ok(text) => (theme::fg_dim(), text.clone()),
-                Err(text) => (theme::danger(), text.clone()),
-            };
-            div().px_1().text_sm().text_color(color).child(text)
         });
         let header = div()
             .flex()
@@ -267,15 +300,10 @@ impl Superior {
                     .when(changed == 0, |el| el.opacity(0.5))
                     .when(changed > 0, |el| el.on_click(cx.listener(|this, _, _, cx| this.reset_shortcuts(None, cx)))),
             );
-        vec![div()
-            .id("shortcut-settings")
-            .track_focus(&self.shortcut_focus)
-            .on_key_down(cx.listener(Self::shortcut_key))
-            .flex()
-            .flex_col()
+        vec![self.shortcut_recorder("shortcut-settings", cx)
             .gap_6()
             .child(header)
-            .children(note)
+            .children(self.shortcut_feedback())
             .children(groups)
             .into_any_element()]
     }
