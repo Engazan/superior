@@ -164,9 +164,32 @@ impl Superior {
             .child(segmented)
             .child(div().flex_1())
             .when(agents, |el| {
+                let tip = match self.key_hint("new-terminal") {
+                    k if k.is_empty() => "New terminal".to_string(),
+                    k => format!("New terminal ({k})"),
+                };
                 el.child(
-                    icon_button("new-terminal", "+")
-                        .text_base()
+                    div()
+                        .id("new-terminal")
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap_1()
+                        .h(px(26.0))
+                        .px_2p5()
+                        .rounded_md()
+                        .bg(theme::accent_bg())
+                        .border_1()
+                        .border_color(gpui::Hsla { a: 0.55, ..theme::accent() })
+                        .text_color(theme::accent())
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .cursor_pointer()
+                        .hover(|s| s.border_color(theme::accent()).bg(gpui::Hsla { a: 0.22, ..theme::accent() }))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .tooltip(super::widgets::Tooltip::text(tip))
+                        .child(div().text_base().child("+"))
+                        .child("Terminal")
                         .on_click(cx.listener(|this, _, window, cx| this.open_launcher(window, cx))),
                 )
             })
