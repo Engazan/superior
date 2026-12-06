@@ -5,6 +5,21 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.48.0] - 2026-12-06
+
+### Added
+
+- Choose an existing branch or a base branch for a new worktree.
+- Set a default layout and override it for each workspace.
+- View branches and merges in the Git history graph.
+- Use the light Gradient theme.
+
+### Changed
+
+- Make the new terminal button easier to see.
+- Show two lines of each commit description by default. Select More to expand it.
+- Keep a backup of an unreadable state file before restoring defaults.
+
 ## [0.47.3] - 2026-12-05
 
 ### Added
