@@ -50,6 +50,8 @@ pub struct GitView {
     pub selected_commit: Option<usize>,
     pub detail: Option<CommitDetail>,
     pub selected_file: usize,
+    /// The commit description shows in full, not as two lines.
+    pub body_expanded: bool,
     pub diff: DiffState,
     /// Bumped per diff request so a late answer never replaces a newer one.
     diff_request: u64,
@@ -79,6 +81,7 @@ impl GitView {
             selected_commit: None,
             detail: None,
             selected_file: 0,
+            body_expanded: false,
             diff: DiffState::Empty,
             diff_request: 0,
             diff_settings_open: false,
@@ -233,6 +236,9 @@ impl Superior {
     pub fn select_commit(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some((_, path)) = self.active_repo() else { return };
         let Some(sha) = self.git_view.commits.get(ix).map(|c| c.sha.clone()) else { return };
+        if self.git_view.selected_commit != Some(ix) {
+            self.git_view.body_expanded = false;
+        }
         self.git_view.selected_commit = Some(ix);
         self.git_view.selected_file = 0;
         self.git_view.diff = DiffState::Loading;

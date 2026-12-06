@@ -11,6 +11,9 @@ use crate::theme;
 use crate::usage::now_ms;
 use gpui::{div, prelude::*, px, uniform_list, AnyElement, ClipboardItem, Context};
 
+/// Lines of the commit description before "More".
+const BODY_LINES: usize = 2;
+
 impl Superior {
     fn select_commit_file(&mut self, ix: usize, cx: &mut Context<Self>) {
         self.git_view.selected_file = ix;
@@ -123,18 +126,46 @@ impl Superior {
             .border_color(theme::edge())
             .child(div().text_base().font_weight(gpui::FontWeight::SEMIBOLD).child(detail.commit.title.clone()))
             .when(!detail.body.is_empty(), |el| {
+                let expanded = self.git_view.body_expanded;
+                let lines: Vec<&str> = detail.body.lines().collect();
+                // Long lines are cut in the short view, so they can also hide text.
+                let long = lines.len() > BODY_LINES || lines.iter().any(|l| l.chars().count() > 80);
+                let shown = if expanded { lines.len() } else { BODY_LINES };
+                let toggle = div()
+                    .id("commit-body-toggle")
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_xs()
+                    .text_color(theme::accent())
+                    .cursor_pointer()
+                    .hover(|s| s.underline())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.git_view.body_expanded = !this.git_view.body_expanded;
+                        cx.notify();
+                    }))
+                    .child(if expanded { "Less" } else { "More" })
+                    .child(if expanded { "▴" } else { "▾" });
                 el.child(
                     div()
-                        .id("commit-body")
-                        .max_h(px(160.0))
-                        .overflow_y_scroll()
-                        .px_3()
-                        .py_2()
-                        .rounded_md()
-                        .bg(theme::bar())
-                        .font_family(theme::mono())
-                        .text_xs()
-                        .children(detail.body.lines().map(|l| div().child(l.to_string()))),
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .id("commit-body")
+                                .when(expanded, |el| el.max_h(px(160.0)).overflow_y_scroll())
+                                .px_3()
+                                .py_2()
+                                .rounded_md()
+                                .bg(theme::bar())
+                                .font_family(theme::mono())
+                                .text_xs()
+                                .children(lines.iter().take(shown).map(|l| {
+                                    div().when(!expanded, |el| el.truncate()).child(l.to_string())
+                                })),
+                        )
+                        .when(long, |el| el.child(div().flex().justify_end().child(toggle))),
                 )
             })
             .child(
