@@ -107,14 +107,17 @@ fn worktrees_root(repo: &Path) -> PathBuf {
 
 #[derive(Clone, Debug)]
 pub enum WorktreeBranch {
-    New(String),
+    New {
+        name: String,
+        base: Option<BranchInfo>,
+    },
     Existing(BranchInfo),
 }
 
 impl WorktreeBranch {
     pub fn local_name(&self) -> &str {
         match self {
-            Self::New(name) => name,
+            Self::New { name, .. } => name,
             Self::Existing(branch) => branch.local_name(),
         }
     }
@@ -123,7 +126,7 @@ impl WorktreeBranch {
 /// Create a linked worktree without replacing or sharing an existing checkout.
 pub fn add_worktree(repo: &Path, branch: &WorktreeBranch) -> Result<PathBuf, String> {
     let name = branch.local_name();
-    if matches!(branch, WorktreeBranch::New(_)) && !valid_branch(name) {
+    if matches!(branch, WorktreeBranch::New { .. }) && !valid_branch(name) {
         return Err(format!("Invalid branch name: {name}"));
     }
     git(repo, &["rev-parse", "--is-inside-work-tree"])
@@ -135,23 +138,34 @@ pub fn add_worktree(repo: &Path, branch: &WorktreeBranch) -> Result<PathBuf, Str
     let path_str = path.to_string_lossy().into_owned();
     let local_ref = format!("refs/heads/{name}");
     match branch {
-        WorktreeBranch::New(_) => {
-            git(
-                repo,
-                &[
-                    "worktree",
-                    "add",
-                    "--no-track",
-                    "--no-guess-remote",
-                    "-b",
-                    name,
-                    "--",
-                    &path_str,
-                ],
-            )?;
+        WorktreeBranch::New { base, .. } => {
+            let mut args = vec![
+                "worktree",
+                "add",
+                "--no-track",
+                "--no-guess-remote",
+                "-b",
+                name,
+                "--",
+                &path_str,
+            ];
+            let base_commit = base
+                .as_ref()
+                .map(|branch| {
+                    git(
+                        repo,
+                        &["show-ref", "--hash", "--verify", &branch.reference()],
+                    )
+                    .map_err(|error| {
+                        format!("Cannot use {} as the base branch: {error}", branch.name)
+                    })
+                })
+                .transpose()?;
+            args.extend(base_commit.as_deref().map(str::trim));
+            git(repo, &args)?;
         }
         WorktreeBranch::Existing(branch) if branch.remote => {
-            let remote_ref = format!("refs/remotes/{}", branch.name);
+            let remote_ref = branch.reference();
             git(
                 repo,
                 &[
@@ -307,7 +321,7 @@ pub struct BranchInfo {
 }
 
 impl BranchInfo {
-    fn local_name(&self) -> &str {
+    pub(crate) fn local_name(&self) -> &str {
         if self.remote {
             self.name
                 .split_once('/')
@@ -316,10 +330,27 @@ impl BranchInfo {
             &self.name
         }
     }
+
+    fn reference(&self) -> String {
+        let namespace = if self.remote { "remotes" } else { "heads" };
+        format!("refs/{namespace}/{}", self.name)
+    }
 }
 
 /// Local branches, then remote branches that have no local counterpart.
 pub fn list_branches(path: &Path) -> Result<Vec<BranchInfo>, String> {
+    let mut branches = list_branch_bases(path)?;
+    let local: std::collections::HashSet<_> = branches
+        .iter()
+        .filter(|branch| !branch.remote)
+        .map(|branch| branch.name.clone())
+        .collect();
+    branches.retain(|branch| !branch.remote || !local.contains(branch.local_name()));
+    Ok(branches)
+}
+
+/// All local and remote-tracking branches, including remotes with a local counterpart.
+pub fn list_branch_bases(path: &Path) -> Result<Vec<BranchInfo>, String> {
     let local = git(
         path,
         &[
@@ -355,15 +386,12 @@ pub fn list_branches(path: &Path) -> Result<Vec<BranchInfo>, String> {
         .lines()
         .filter(|n| !n.ends_with("/HEAD") && n.contains('/'))
     {
-        let short = name.split_once('/').map_or(name, |(_, b)| b);
-        if !out.iter().any(|b| b.name == short) {
-            out.push(BranchInfo {
-                name: name.to_string(),
-                current: false,
-                remote: true,
-                checked_out: false,
-            });
-        }
+        out.push(BranchInfo {
+            name: name.to_string(),
+            current: false,
+            remote: true,
+            checked_out: false,
+        });
     }
     Ok(out)
 }
@@ -443,7 +471,7 @@ mod tests {
         assert_eq!(branches, vec![BranchInfo {
             name: "main".into(), current: true, remote: false, checked_out: true,
         }]);
-        let new_branch = WorktreeBranch::New("feat/test".into());
+        let new_branch = WorktreeBranch::New { name: "feat/test".into(), base: None };
         let wt = add_worktree(&repo, &new_branch).unwrap();
         assert_eq!(read_branch(&wt).as_deref(), Some("feat/test"));
         assert_eq!(git(&wt, &["rev-parse", "HEAD"]), git(&repo, &["rev-parse", "HEAD"]));
@@ -473,6 +501,34 @@ mod tests {
 
         run(&["remote", "add", "origin", "."]);
         run(&["update-ref", "refs/remotes/origin/feat/remote", "HEAD"]);
+        run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        run(&["branch", "release-base"]);
+        run(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "advance main"]);
+        run(&["tag", "release-base"]);
+
+        assert!(!list_branches(&repo).unwrap().iter().any(|branch| branch.name == "origin/main"));
+        let bases = list_branch_bases(&repo).unwrap();
+        for (base, reference, name) in [
+            ("release-base", "refs/heads/release-base", "feat/local-base"),
+            ("origin/main", "refs/remotes/origin/main", "feat/remote-base"),
+        ] {
+            let selected = bases.iter().find(|branch| branch.name == base).unwrap();
+            let branch = WorktreeBranch::New { name: name.into(), base: Some(selected.clone()) };
+            let checkout = add_worktree(&repo, &branch).unwrap();
+            assert_eq!(read_branch(&checkout).as_deref(), Some(name));
+            let head = git(&checkout, &["rev-parse", "HEAD"]).unwrap();
+            assert_eq!(head, git(&repo, &["show-ref", "--hash", "--verify", reference]).unwrap());
+            assert_ne!(head, git(&repo, &["rev-parse", "HEAD"]).unwrap());
+            assert!(git(&checkout, &["rev-parse", "--verify", "@{upstream}"]).is_err());
+            remove_worktree(&repo, &checkout, false).unwrap();
+        }
+        let removed = bases.iter().find(|branch| branch.name == "origin/main").unwrap();
+        run(&["update-ref", "-d", "refs/remotes/origin/main"]);
+        assert!(add_worktree(&repo, &WorktreeBranch::New {
+            name: "feat/missing-base".into(),
+            base: Some(removed.clone()),
+        }).is_err());
+
         let tracked = add_worktree(&repo, &existing("origin/feat/remote")).unwrap();
         assert_eq!(read_branch(&tracked).as_deref(), Some("feat/remote"));
         assert_eq!(git(&tracked, &["rev-parse", "--symbolic-full-name", "@{upstream}"]).unwrap().trim(),
@@ -480,7 +536,7 @@ mod tests {
         remove_worktree(&repo, &tracked, false).unwrap();
 
         // A worktree folder that was deleted by hand is only pruned.
-        let gone = add_worktree(&repo, &WorktreeBranch::New("feat/gone".into())).unwrap();
+        let gone = add_worktree(&repo, &WorktreeBranch::New { name: "feat/gone".into(), base: None }).unwrap();
         std::fs::remove_dir_all(&gone).unwrap();
         remove_worktree(&repo, &gone, false).unwrap();
         assert!(list_worktrees(&repo).unwrap().is_empty());
