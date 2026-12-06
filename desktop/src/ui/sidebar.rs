@@ -315,7 +315,7 @@ impl Superior {
             .py_3()
             .w(px(RAIL_WIDTH))
             .flex_none()
-            .bg(theme::panel())
+            .bg(theme::panel_fill())
             .border_r_1()
             .border_color(theme::edge())
             .child(
@@ -357,7 +357,7 @@ impl Superior {
             .w(px(self.state.sidebar_width))
             .flex_none()
             .relative()
-            .bg(theme::panel())
+            .bg(theme::panel_fill())
             .border_r_1()
             .border_color(theme::edge())
             .child(

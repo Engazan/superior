@@ -177,7 +177,7 @@ impl Superior {
             .gap_1()
             .h(px(28.0))
             .px_2()
-            .bg(theme::bar())
+            .bg(theme::bar_fill())
             .border_t_1()
             .border_color(theme::edge())
             .text_xs()

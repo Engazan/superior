@@ -111,16 +111,18 @@ pub enum Appearance {
     System,
     Light,
     Dark,
+    Gradient,
 }
 
 impl Appearance {
-    pub const ALL: [Appearance; 3] = [Appearance::System, Appearance::Light, Appearance::Dark];
+    pub const ALL: [Appearance; 4] = [Appearance::System, Appearance::Light, Appearance::Dark, Appearance::Gradient];
 
     pub fn label(self) -> &'static str {
         match self {
             Appearance::System => "System",
             Appearance::Light => "Light",
             Appearance::Dark => "Dark",
+            Appearance::Gradient => "Gradient",
         }
     }
 }
@@ -283,10 +285,23 @@ pub(crate) fn new_id() -> String {
 
 impl AppState {
     pub fn load() -> Self {
-        let mut state: AppState = fs::read_to_string(store_path())
-            .ok()
-            .and_then(|raw| Self::decode_saved(&raw).ok())
-            .unwrap_or_default();
+        let path = store_path();
+        let mut state: AppState = match fs::read_to_string(&path) {
+            Ok(raw) => Self::decode_saved(&raw).unwrap_or_else(|err| {
+                // A newer version may have written it. Keep a copy: the next save
+                // replaces the file, and the workspaces and profiles go with it.
+                let stamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                let backup = path.with_extension(format!("json.unreadable-{stamp}"));
+                match fs::copy(&path, &backup) {
+                    Ok(_) => eprintln!("superior: cannot read {} ({err}); kept a copy at {}", path.display(), backup.display()),
+                    Err(copy_err) => eprintln!("superior: cannot read {} ({err}) or copy it ({copy_err})", path.display()),
+                }
+                AppState::default()
+            }),
+            Err(_) => AppState::default(),
+        };
         state.normalize();
         // People who used the app before the tour need not see it.
         if !state.workspaces.is_empty() {

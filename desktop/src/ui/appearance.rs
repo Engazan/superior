@@ -1,4 +1,4 @@
-//! Terminal style from the settings, font size changes and light / dark.
+//! Terminal style from the settings, font size changes and the theme.
 
 use super::Superior;
 use crate::state::Appearance;
@@ -48,17 +48,23 @@ impl Superior {
 
     /// Light or dark, from the setting or the system appearance.
     pub fn apply_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let dark = match self.state.settings.appearance {
+        let appearance = self.state.settings.appearance;
+        let gradient = appearance == Appearance::Gradient;
+        let dark = match appearance {
             Appearance::Dark => true,
-            Appearance::Light => false,
+            Appearance::Light | Appearance::Gradient => false,
             Appearance::System => matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark),
         };
         let editor_theme = if dark { gpui_component::ThemeMode::Dark } else { gpui_component::ThemeMode::Light };
         if cx.global::<gpui_component::Theme>().mode != editor_theme {
             gpui_component::Theme::change(editor_theme, None, cx);
         }
-        if theme::is_dark() != dark {
-            theme::set_dark(dark);
+        if theme::is_dark() != dark || theme::is_gradient() != gradient {
+            if gradient {
+                theme::set_gradient();
+            } else {
+                theme::set_dark(dark);
+            }
             for panes in self.panes.values() {
                 for session in &panes.sessions {
                     session.term.read(cx).set_dark(dark);

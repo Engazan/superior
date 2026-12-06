@@ -194,7 +194,7 @@ impl Superior {
             .flex_none()
             .min_h_0()
             .relative()
-            .bg(theme::panel())
+            .bg(theme::panel_fill())
             .border_color(theme::edge())
             .children(modules.iter().enumerate().map(|(ix, &module)| {
                 self.render_module(module, cx)

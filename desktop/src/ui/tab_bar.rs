@@ -101,7 +101,7 @@ impl Superior {
                 .flex()
                 .flex_none()
                 .h(px(30.0))
-                .bg(theme::bar())
+                .bg(theme::bar_fill())
                 .border_b_1()
                 .border_color(theme::edge())
                 .text_xs()

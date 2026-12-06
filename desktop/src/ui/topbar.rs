@@ -34,6 +34,16 @@ fn icon_button(id: &'static str, glyph: &'static str) -> gpui::Stateful<gpui::Di
         .child(glyph)
 }
 
+/// A "+" drawn with two bars. A text "+" sits off center: font metrics push it.
+fn plus_glyph(size: Pixels, stroke: Pixels, color: gpui::Hsla) -> gpui::Div {
+    let offset = (size - stroke) / 2.0;
+    div()
+        .relative()
+        .size(size)
+        .child(div().absolute().left_0().top(offset).w(size).h(stroke).rounded_full().bg(color))
+        .child(div().absolute().top_0().left(offset).h(size).w(stroke).rounded_full().bg(color))
+}
+
 impl Superior {
     /// Settings page: only a way back and the title.
     fn render_settings_topbar(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -46,7 +56,7 @@ impl Superior {
             .h(TOPBAR_HEIGHT)
             .pl(leading_inset())
             .pr_2()
-            .bg(theme::bar())
+            .bg(theme::bar_fill())
             .border_b_1()
             .border_color(theme::edge())
             .window_control_area(WindowControlArea::Drag)
@@ -145,7 +155,7 @@ impl Superior {
             .h(TOPBAR_HEIGHT)
             .pl(leading_inset())
             .pr_2()
-            .bg(theme::bar())
+            .bg(theme::bar_fill())
             .border_b_1()
             .border_color(theme::edge())
             .window_control_area(WindowControlArea::Drag)
@@ -174,22 +184,16 @@ impl Superior {
                         .flex()
                         .flex_none()
                         .items_center()
-                        .gap_1()
-                        .h(px(26.0))
-                        .px_2p5()
-                        .rounded_md()
-                        .bg(theme::accent_bg())
-                        .border_1()
-                        .border_color(gpui::Hsla { a: 0.55, ..theme::accent() })
-                        .text_color(theme::accent())
-                        .text_sm()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .justify_center()
+                        .size(px(24.0))
+                        .rounded_lg()
+                        .bg(theme::accent_fill())
                         .cursor_pointer()
-                        .hover(|s| s.border_color(theme::accent()).bg(gpui::Hsla { a: 0.22, ..theme::accent() }))
+                        .hover(|s| s.bg(gpui::Hsla { a: 0.22, ..theme::accent() }))
+                        .active(|s| s.bg(gpui::Hsla { a: 0.32, ..theme::accent() }))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .tooltip(super::widgets::Tooltip::text(tip))
-                        .child(div().text_base().child("+"))
-                        .child("Terminal")
+                        .child(plus_glyph(px(10.0), px(2.0), theme::accent()))
                         .on_click(cx.listener(|this, _, window, cx| this.open_launcher(window, cx))),
                 )
             })

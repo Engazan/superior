@@ -556,7 +556,7 @@ impl Render for Superior {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme::bar())
+            .bg(theme::app_fill())
             .text_color(theme::fg())
             .text_sm()
             .track_focus(&self.focus)
