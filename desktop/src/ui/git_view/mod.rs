@@ -3,6 +3,7 @@
 
 mod changes;
 mod diff;
+mod graph;
 mod header;
 mod history;
 mod resize;
@@ -44,6 +45,8 @@ pub struct GitView {
     pub changes: Vec<FileChange>,
     pub selected_change: Option<usize>,
     pub commits: Vec<Commit>,
+    /// One row per commit, and the number of lane columns.
+    pub graph: (Vec<crate::git_graph::GraphRow>, usize),
     pub selected_commit: Option<usize>,
     pub detail: Option<CommitDetail>,
     pub selected_file: usize,
@@ -72,6 +75,7 @@ impl GitView {
             changes: Vec::new(),
             selected_change: None,
             commits: Vec::new(),
+            graph: (Vec::new(), 0),
             selected_commit: None,
             detail: None,
             selected_file: 0,
@@ -112,10 +116,14 @@ impl Superior {
         let task = cx.background_executor().spawn(async move {
             let changes = gitdata::status(&path);
             let commits = gitdata::log(&path, 500);
-            (changes, commits, gitdata::last_fetch(&path))
+            let graph = commits
+                .as_ref()
+                .map(|c| crate::git_graph::layout(c.iter().map(|c| (c.sha.as_str(), c.parents.as_slice()))))
+                .unwrap_or_default();
+            (changes, commits, graph, gitdata::last_fetch(&path))
         });
         cx.spawn(async move |this, cx| {
-            let (changes, commits, fetched) = task.await;
+            let (changes, commits, graph, fetched) = task.await;
             let _ = this.update(cx, |this, cx| {
                 if this.git_view.loaded_for.as_ref() != Some(&target) || !this.git_enabled(&target) {
                     return;
@@ -132,6 +140,7 @@ impl Superior {
                     .or((!v.changes.is_empty()).then_some(0));
                 let old_sha = v.selected_commit.and_then(|i| v.commits.get(i)).map(|c| c.sha.clone());
                 v.commits = commits.unwrap_or_default();
+                v.graph = graph;
                 v.selected_commit = old_sha.and_then(|s| v.commits.iter().position(|c| c.sha == s));
                 match v.tab {
                     GitTab::Changes => this.load_change_diff(cx),

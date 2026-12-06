@@ -21,6 +21,8 @@ pub struct Commit {
     pub author: String,
     /// Unix seconds.
     pub time: i64,
+    /// Parent shas, first parent first. Filled by `log` only.
+    pub parents: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -89,15 +91,22 @@ fn parse_commit(fields: &[&str]) -> Option<Commit> {
         author: fields.get(1)?.to_string(),
         time: fields.get(2)?.parse().unwrap_or(0),
         title: fields.get(3)?.to_string(),
+        parents: Vec::new(),
     })
 }
 
+/// The newest commits of HEAD and every branch, children before parents.
 pub fn log(repo: &Path, limit: usize) -> Result<Vec<Commit>, String> {
-    let format = format!("--format=%H{SEP}%an{SEP}%at{SEP}%s{END}");
-    let raw = git(repo, &["log", &format, &format!("-n{limit}")])?;
+    let format = format!("--format=%H{SEP}%an{SEP}%at{SEP}%s{SEP}%P{END}");
+    let raw = git(repo, &["log", "--date-order", "HEAD", "--branches", "--remotes", &format, &format!("-n{limit}")])?;
     Ok(raw
         .split(END)
-        .filter_map(|rec| parse_commit(&rec.trim_start_matches('\n').split(SEP).collect::<Vec<_>>()))
+        .filter_map(|rec| {
+            let fields: Vec<&str> = rec.trim_start_matches('\n').split(SEP).collect();
+            let mut commit = parse_commit(&fields)?;
+            commit.parents = fields.get(4).map(|p| p.split_whitespace().map(String::from).collect()).unwrap_or_default();
+            Some(commit)
+        })
         .collect())
 }
 

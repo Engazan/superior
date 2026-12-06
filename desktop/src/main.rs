@@ -9,6 +9,7 @@ mod file_content;
 mod file_types;
 mod forge;
 mod git;
+mod git_graph;
 mod gitdata;
 mod output_links;
 mod panes;

@@ -87,6 +87,15 @@ pub fn diff_added_gutter() -> Hsla { pick(0x1d4029, 0xccffd8) }
 pub fn diff_removed() -> Hsla { pick(0x3a1d22, 0xffebe9) }
 pub fn diff_removed_gutter() -> Hsla { pick(0x4d232a, 0xffd7d5) }
 pub fn diff_hunk() -> Hsla { pick(0x1a2333, 0xeef4ff) }
+/// Lane colors of the commit graph.
+const GRAPH: [u32; 10] = [
+    0x3ba7c9, 0x3b7bf6, 0x9b3fd9, 0xc63cb4, 0xe0457b, 0xe5534b, 0xf07a3a, 0xe2b22c, 0x4fae63, 0x2f9f8f,
+];
+
+pub fn graph_color(index: usize) -> Hsla {
+    c(GRAPH[index % GRAPH.len()])
+}
+
 pub fn mono() -> &'static str {
     if cfg!(target_os = "macos") { "Menlo" } else if cfg!(windows) { "Consolas" } else { "DejaVu Sans Mono" }
 }

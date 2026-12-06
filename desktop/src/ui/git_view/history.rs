@@ -1,6 +1,9 @@
-//! History tab: commit list; commit detail with files and the diff.
+//! History tab: commit list with the branch graph; commit detail with files
+//! and the diff.
 
 use super::changes::{path_label, status_badge};
+use super::graph::graph_cell;
+use crate::git_graph::initials;
 use super::resize::GitDivider;
 use super::Superior;
 use crate::gitdata::relative_time;
@@ -26,32 +29,41 @@ impl Superior {
             count,
             cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                 let selected = this.git_view.selected_commit;
+                let (graph, lanes) = &this.git_view.graph;
                 range
                     .filter_map(|ix| {
                         let c = this.git_view.commits.get(ix)?;
+                        let text = div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .justify_center()
+                            .pr_3()
+                            // The border stays off the graph, so its lines do not break.
+                            .border_b_1()
+                            .border_color(theme::edge())
+                            .child(div().truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(c.title.clone()))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(theme::fg_muted())
+                                    .child(format!("{} • {}", c.author, relative_time(c.time, now))),
+                            );
                         Some(
                             div()
                                 .id(("commit", ix))
                                 .flex()
-                                .flex_col()
                                 .w_full()
-                                .justify_center()
                                 .h(px(52.0))
-                                .px_3()
-                                .border_b_1()
-                                .border_color(theme::edge())
                                 .cursor_pointer()
                                 .when(selected == Some(ix), |el| el.bg(theme::hover()))
                                 .hover(|s| s.bg(theme::hover()))
                                 .on_click(cx.listener(move |this, _, _, cx| this.select_commit(ix, cx)))
-                                .child(div().truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(c.title.clone()))
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .text_xs()
-                                        .text_color(theme::fg_muted())
-                                        .child(format!("{} • {}", c.author, relative_time(c.time, now))),
-                                ),
+                                .children(graph.get(ix).map(|row| graph_cell(row, *lanes, initials(&c.author))))
+                                .child(text),
                         )
                     })
                     .collect::<Vec<_>>()
