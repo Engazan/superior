@@ -2,7 +2,7 @@
 //! and the diff.
 
 use super::changes::{path_label, status_badge};
-use super::graph::graph_cell;
+use super::graph::{avatar_cell, graph_cell};
 use crate::git_graph::initials;
 use super::resize::GitDivider;
 use super::Superior;
@@ -47,6 +47,7 @@ impl Superior {
             cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                 let selected = this.git_view.selected_commit;
                 let (graph, lanes) = &this.git_view.graph;
+                let show_graph = this.state.settings.git_show_graph;
                 range
                     .filter_map(|ix| {
                         let c = this.git_view.commits.get(ix)?;
@@ -88,7 +89,10 @@ impl Superior {
                                 .when(selected == Some(ix), |el| el.bg(theme::hover()))
                                 .hover(|s| s.bg(theme::hover()))
                                 .on_click(cx.listener(move |this, _, _, cx| this.select_commit(ix, cx)))
-                                .children(graph.get(ix).map(|row| graph_cell(row, *lanes, initials(&c.author))))
+                                .child(match graph.get(ix) {
+                                    Some(row) if show_graph => graph_cell(row, *lanes, initials(&c.author)),
+                                    _ => avatar_cell(&c.author, initials(&c.author)),
+                                })
                                 .child(text),
                         )
                     })

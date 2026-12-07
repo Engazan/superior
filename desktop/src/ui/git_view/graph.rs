@@ -74,20 +74,37 @@ pub fn graph_cell(row: &GraphRow, lanes: usize, initials: String) -> AnyElement 
                     .bottom_0()
                     .flex()
                     .items_center()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(AVATAR))
-                            .rounded_full()
-                            .bg(theme::graph_color(row.color))
-                            .text_color(gpui::white())
-                            .text_size(px(8.5))
-                            .font_weight(FontWeight::BOLD)
-                            .child(initials),
-                    ),
+                    .child(avatar(initials, theme::graph_color(row.color))),
             )
         })
+        .into_any_element()
+}
+
+fn avatar(initials: String, color: gpui::Hsla) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(AVATAR))
+        .rounded_full()
+        .bg(color)
+        .text_color(gpui::white())
+        .text_size(px(8.5))
+        .font_weight(FontWeight::BOLD)
+        .child(initials)
+}
+
+/// The avatar cell of one commit row when the graph is off. The color
+/// comes from the author, so it stays the same on every row.
+pub fn avatar_cell(author: &str, initials: String) -> AnyElement {
+    let color = author.bytes().fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize));
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .w(graph_width(1))
+        .h_full()
+        .child(avatar(initials, theme::graph_color(color)))
         .into_any_element()
 }

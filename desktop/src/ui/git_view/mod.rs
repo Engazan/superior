@@ -341,6 +341,26 @@ impl Superior {
         };
         let changes = self.git_view.changes.len();
         let t = self.git_view.tab;
+        let show_graph = self.state.settings.git_show_graph;
+        let graph_toggle = div()
+            .id("graph-toggle")
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(26.0))
+            .mx_1()
+            .rounded_md()
+            .cursor_pointer()
+            .when(show_graph, |el| el.bg(theme::accent_bg()))
+            .hover(|s| s.bg(theme::hover()))
+            .tooltip(crate::ui::widgets::Tooltip::text(if show_graph { "Hide branch graph" } else { "Show branch graph" }))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.state.settings.git_show_graph = !this.state.settings.git_show_graph;
+                this.save();
+                cx.notify();
+            }))
+            .child(crate::icons::icon("graph", 14.0, if show_graph { theme::accent() } else { theme::fg_dim() }));
         div()
             .flex()
             .flex_none()
@@ -354,6 +374,7 @@ impl Superior {
                 tab("tab-history", "History".into(), t == GitTab::History)
                     .on_click(cx.listener(|this, _, _, cx| this.set_git_tab(GitTab::History, cx))),
             )
+            .when(t == GitTab::History, |el| el.child(div().flex().items_center().child(graph_toggle)))
             .into_any_element()
     }
 }
