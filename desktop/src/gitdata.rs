@@ -23,6 +23,8 @@ pub struct Commit {
     pub time: i64,
     /// Parent shas, first parent first. Filled by `log` only.
     pub parents: Vec<String>,
+    /// Tag names on this commit. Filled by `log` only.
+    pub tags: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -92,22 +94,35 @@ fn parse_commit(fields: &[&str]) -> Option<Commit> {
         time: fields.get(2)?.parse().unwrap_or(0),
         title: fields.get(3)?.to_string(),
         parents: Vec::new(),
+        tags: Vec::new(),
     })
 }
 
 /// The newest commits of HEAD and every branch, children before parents.
 pub fn log(repo: &Path, limit: usize) -> Result<Vec<Commit>, String> {
-    let format = format!("--format=%H{SEP}%an{SEP}%at{SEP}%s{SEP}%P{END}");
-    let raw = git(repo, &["log", "--date-order", "HEAD", "--branches", "--remotes", &format, &format!("-n{limit}")])?;
+    let format = format!("--format=%H{SEP}%an{SEP}%at{SEP}%s{SEP}%P{SEP}%D{END}");
+    let raw = git(
+        repo,
+        &["log", "--date-order", "--decorate=short", "HEAD", "--branches", "--remotes", &format, &format!("-n{limit}")],
+    )?;
     Ok(raw
         .split(END)
         .filter_map(|rec| {
             let fields: Vec<&str> = rec.trim_start_matches('\n').split(SEP).collect();
             let mut commit = parse_commit(&fields)?;
             commit.parents = fields.get(4).map(|p| p.split_whitespace().map(String::from).collect()).unwrap_or_default();
+            commit.tags = fields.get(5).map(|d| parse_tags(d)).unwrap_or_default();
             Some(commit)
         })
         .collect())
+}
+
+/// Tag names from a `%D` ref list, such as "HEAD -> main, tag: v1.0".
+pub fn parse_tags(refs: &str) -> Vec<String> {
+    refs.split(", ")
+        .filter_map(|r| r.trim().strip_prefix("tag: "))
+        .map(|t| t.trim_start_matches("refs/tags/").to_string())
+        .collect()
 }
 
 /// Parse `--numstat` lines into per-file counts ("-" for binary).
@@ -327,6 +342,12 @@ fn plural(n: i64, unit: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tags_from_refs() {
+        assert_eq!(parse_tags("HEAD -> main, tag: v0.48.0, origin/main, tag: refs/tags/v1"), vec!["v0.48.0", "v1"]);
+        assert!(parse_tags("").is_empty());
+    }
 
     #[test]
     fn status_codes() {

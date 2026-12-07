@@ -14,6 +14,20 @@ use gpui::{div, prelude::*, px, uniform_list, AnyElement, ClipboardItem, Context
 /// Lines of the commit description before "More".
 const BODY_LINES: usize = 2;
 
+/// A tag name on a commit row.
+fn tag_chip(name: &str) -> gpui::Div {
+    div()
+        .flex_none()
+        .max_w(px(140.0))
+        .truncate()
+        .px_1p5()
+        .rounded_sm()
+        .bg(theme::accent_bg())
+        .text_color(theme::accent())
+        .text_size(px(10.0))
+        .child(name.to_string())
+}
+
 impl Superior {
     fn select_commit_file(&mut self, ix: usize, cx: &mut Context<Self>) {
         self.git_view.selected_file = ix;
@@ -50,10 +64,19 @@ impl Superior {
                             .child(div().truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(c.title.clone()))
                             .child(
                                 div()
-                                    .truncate()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
                                     .text_xs()
-                                    .text_color(theme::fg_muted())
-                                    .child(format!("{} • {}", c.author, relative_time(c.time, now))),
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_color(theme::fg_muted())
+                                            .child(format!("{} • {}", c.author, relative_time(c.time, now))),
+                                    )
+                                    .children(c.tags.iter().map(|t| tag_chip(t))),
                             );
                         Some(
                             div()
