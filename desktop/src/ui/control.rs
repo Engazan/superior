@@ -1,0 +1,205 @@
+//! Agent control in the app: answers `superior agent …` requests from the
+//! panes' own state, and gives each new pane the variables that the
+//! command needs.
+
+use super::{Session, Superior};
+use crate::agents::{Launch, ProcessSpec};
+use crate::control::{self, server::Call, Failure, Response};
+use crate::state::Target;
+use crate::terminal::Activity;
+use futures::StreamExt;
+use gpui::{App, Context, Task};
+use serde_json::{json, Value};
+
+/// Longest prompt that one request may type.
+const MAX_PROMPT: usize = 64 * 1024;
+
+fn state_name(activity: Activity) -> &'static str {
+    match activity {
+        Activity::Working => "working",
+        Activity::Waiting => "waiting",
+        Activity::Done => "done",
+        Activity::Idle => "idle",
+        Activity::Exited => "exited",
+    }
+}
+
+fn target_id(target: &Target) -> &str {
+    target.worktree.as_deref().unwrap_or(&target.workspace)
+}
+
+type Answer = Result<Value, Failure>;
+
+impl Superior {
+    /// Start the listener. Requests are answered on the UI thread.
+    pub(super) fn start_control(cx: &mut Context<Self>) -> Option<Task<()>> {
+        let (calls, mut incoming) = futures::channel::mpsc::unbounded::<Call>();
+        if let Err(error) = control::server::start(calls) {
+            eprintln!("superior: agent control is not available: {error}");
+            return None;
+        }
+        Some(cx.spawn(async move |this, cx| {
+            while let Some(call) = incoming.next().await {
+                let answer = this.update(cx, |this, cx| this.answer_control(&call.method, &call.params, cx));
+                let response = match answer {
+                    Ok(Ok(value)) => Response::Ok(value),
+                    Ok(Err(failure)) => Response::Error(failure),
+                    Err(_) => break,
+                };
+                let _ = call.reply.send(response);
+            }
+        }))
+    }
+
+    /// Variables that let a process in the pane find and address it.
+    pub(super) fn control_env(&self, spec: &mut ProcessSpec, uuid: &str, target: &Target) {
+        if !self.state.settings.agent_control {
+            return;
+        }
+        spec.env.insert(control::ENV_FLAG.into(), "1".into());
+        spec.env.insert(control::ENV_PANE.into(), uuid.into());
+        spec.env.insert(control::ENV_WORKSPACE.into(), target_id(target).into());
+        if let Some(program) = control::install::program() {
+            spec.env.insert(control::ENV_CLI.into(), program.display().to_string());
+        }
+        // `superior` works by name in the pane. A PATH from the spec wins.
+        if let Some(path) = control::install::pane_path() {
+            spec.env.entry("PATH".into()).or_insert(path);
+        }
+    }
+
+    fn answer_control(&mut self, method: &str, params: &Value, cx: &mut Context<Self>) -> Answer {
+        if !self.state.settings.agent_control {
+            return Err(Failure::new("disabled", "Agent control is off in Settings → Agents."));
+        }
+        let id = || params["id"].as_str().ok_or_else(|| Failure::new("bad_request", "Give a pane id."));
+        match method {
+            "list" => {
+                let mut agents: Vec<Value> = self
+                    .panes
+                    .iter()
+                    .flat_map(|(target, panes)| panes.sessions.iter().map(move |s| (target, s)))
+                    .map(|(target, s)| self.control_entry(target, s, cx))
+                    .collect();
+                agents.sort_by(|a, b| a["workspace_name"].as_str().cmp(&b["workspace_name"].as_str()));
+                Ok(json!({ "agents": agents }))
+            }
+            "get" => {
+                let (target, session) = self.control_session(id()?)?;
+                Ok(self.control_entry(target, session, cx))
+            }
+            "read" => {
+                let (_, session) = self.control_session(id()?)?;
+                let lines = params["lines"].as_u64().unwrap_or(80).clamp(1, 5000) as usize;
+                let history = params["history"].as_bool().unwrap_or(true);
+                let text = session.term.read(cx).text(lines, history);
+                Ok(json!({ "id": session.uuid, "state": state_name(session.activity(cx)), "text": text }))
+            }
+            "prompt" | "keys" => self.control_type(method, id()?, params, cx),
+            "start" => self.control_start(params, cx),
+            _ => Err(Failure::new("unknown_method", format!("Unknown method {method}."))),
+        }
+    }
+
+    fn control_entry(&self, target: &Target, s: &Session, cx: &App) -> Value {
+        let t = s.term.read(cx);
+        let (_, detail) = s.titles(&t.title);
+        let workspace = self.state.workspaces.iter().find(|w| w.id == target.workspace);
+        let mut workspace_name = workspace.map(|w| w.name.clone()).unwrap_or_default();
+        if let Some(wt) = target.worktree.as_ref().and_then(|id| workspace?.worktrees.iter().find(|w| &w.id == id)) {
+            workspace_name = format!("{workspace_name} / {}", wt.branch);
+        }
+        let kind = match &s.launch {
+            Launch::Agent(p) => p.provider.key(),
+            Launch::Preset(_) => "preset",
+            Launch::Shell => "shell",
+        };
+        json!({
+            "id": s.uuid,
+            "kind": kind,
+            "account": s.account.as_ref().map(|a| a.to_string()),
+            "title": detail.map(|d| d.to_string()).unwrap_or_else(|| t.title.to_string()),
+            "state": state_name(s.activity(cx)),
+            "ready": s.provider.is_none() || s.agent_activity.ready(),
+            "workspace": target_id(target),
+            "workspace_name": workspace_name,
+            "cwd": self.state.target_path(target),
+        })
+    }
+
+    /// The session with this id, or with this unique id prefix.
+    fn control_session(&self, id: &str) -> Result<(&Target, &Session), Failure> {
+        let all = || self.panes.iter().flat_map(|(target, panes)| panes.sessions.iter().map(move |s| (target, s)));
+        if let Some(found) = all().find(|(_, s)| s.uuid == id) {
+            return Ok(found);
+        }
+        if id.len() < 4 {
+            return Err(Failure::new("not_found", format!("No pane {id}. Give at least 4 characters of its id.")));
+        }
+        let mut matches = all().filter(|(_, s)| s.uuid.starts_with(id));
+        match (matches.next(), matches.next()) {
+            (Some(found), None) => Ok(found),
+            (Some(_), Some(_)) => Err(Failure::new("ambiguous", format!("More than one pane id starts with {id}."))),
+            _ => Err(Failure::new("not_found", format!("No pane {id}."))),
+        }
+    }
+
+    /// Type a prompt (text and Enter) or raw keys into a pane.
+    fn control_type(&mut self, method: &str, id: &str, params: &Value, cx: &mut Context<Self>) -> Answer {
+        let text = params["text"].as_str().unwrap_or_default().to_string();
+        let (_, session) = self.control_session(id)?;
+        let (uuid, term, state) = (session.uuid.clone(), session.term.clone(), session.activity(cx));
+        if session.offline || state == Activity::Exited {
+            return Err(Failure::new("not_running", "The pane has no running process."));
+        }
+        if params["caller"].as_str() == Some(uuid.as_str()) && method == "prompt" {
+            return Err(Failure::new("self", "An agent cannot prompt its own pane."));
+        }
+        if method == "prompt" {
+            if text.trim().is_empty() || text.len() > MAX_PROMPT {
+                return Err(Failure::new("bad_request", "The prompt is empty or too long."));
+            }
+            if state == Activity::Waiting {
+                return Err(Failure::new(
+                    "agent_waiting",
+                    "The agent waits for an answer. Read its screen and answer with agent keys.",
+                ));
+            }
+            // A finished turn from before must not count as the end of this one.
+            if let Some(s) = self.panes.values_mut().flat_map(|p| p.sessions.iter_mut()).find(|s| s.uuid == uuid) {
+                s.agent_activity.mark_seen();
+            }
+            term.update(cx, |t, cx| t.submit(&[], &text, cx));
+        } else {
+            if text.is_empty() || text.len() > 1024 {
+                return Err(Failure::new("bad_request", "Give one or more keys."));
+            }
+            term.update(cx, |t, _| t.input(&text));
+        }
+        Ok(json!({ "id": uuid, "sent": true }))
+    }
+
+    /// Start an agent in a workspace, without moving the user's focus.
+    fn control_start(&mut self, params: &Value, cx: &mut Context<Self>) -> Answer {
+        let workspace = params["workspace"].as_str().unwrap_or_default();
+        let target = self
+            .find_target(workspace)
+            .ok_or_else(|| Failure::new("not_found", format!("No workspace {workspace}.")))?;
+        let profiles = &self.state.profiles;
+        let profile = match (params["profile"].as_str(), params["kind"].as_str()) {
+            (Some(name), _) => profiles.iter().find(|p| {
+                p.id == name || p.name.eq_ignore_ascii_case(name) || p.label().eq_ignore_ascii_case(name)
+            }),
+            (None, Some(kind)) => {
+                let of_kind = || profiles.iter().filter(|p| p.provider.key() == kind);
+                of_kind().find(|p| p.builtin).or_else(|| of_kind().next())
+            }
+            (None, None) => None,
+        }
+        .cloned()
+        .ok_or_else(|| Failure::new("not_found", "No agent account matches --kind or --profile."))?;
+        let (uuid, _) = self.launch_at(target, Launch::Agent(profile), cx).map_err(|e| Failure::new("launch_failed", e))?;
+        let (target, session) = self.control_session(&uuid)?;
+        Ok(self.control_entry(target, session, cx))
+    }
+}

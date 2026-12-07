@@ -150,6 +150,8 @@ pub struct Settings {
     pub git_files_width: f32,
     /// Git view: show the branch graph lines in History.
     pub git_show_graph: bool,
+    /// Agents in panes may list, read and prompt other panes (`superior agent`).
+    pub agent_control: bool,
     /// Terminal line height as a multiple of the font size.
     pub line_height: f32,
     pub cursor: CursorChoice,
@@ -204,6 +206,7 @@ impl Default for Settings {
             git_list_width: 340.0,
             git_files_width: 300.0,
             git_show_graph: false,
+            agent_control: true,
             line_height: 1.3,
             cursor: CursorChoice::Block,
             scrollback: 10_000,

@@ -24,11 +24,18 @@ pub(crate) struct AgentActivity {
     turn_started: bool,
     #[serde(skip)]
     inspected_generation: Option<u64>,
+    /// The CLI showed its input prompt at least once.
+    #[serde(skip)]
+    ready: bool,
 }
 
 impl AgentActivity {
     pub fn state(&self) -> Activity {
         self.state
+    }
+
+    pub fn ready(&self) -> bool {
+        self.ready
     }
 
     pub(super) fn should_inspect(&mut self, generation: u64) -> bool {
@@ -51,6 +58,7 @@ impl AgentActivity {
             }
             Observation::Waiting => Activity::Waiting,
             Observation::Ready => {
+                self.ready = true;
                 if std::mem::take(&mut self.turn_started) || self.state == Activity::Done {
                     Activity::Done
                 } else {

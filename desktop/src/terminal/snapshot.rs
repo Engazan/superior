@@ -103,3 +103,63 @@ pub fn render<T>(term: &Term<T>) -> String {
     let _ = write!(out, "\x1b[{};{}H", cursor.line.0 + 1, cursor.column.0 + 1);
     out
 }
+
+/// The last `lines` lines as plain text. Soft wraps are joined, so one
+/// logical line stays one line. `history` adds the scrollback.
+pub fn plain_text<T>(term: &Term<T>, lines: usize, history: bool) -> String {
+    use alacritty_terminal::term::cell::Flags as F;
+    let grid = term.grid();
+    let cols = grid.columns();
+    let top = if history { -(grid.history_size() as i32) } else { 0 };
+    let bottom = grid.screen_lines() as i32;
+    let mut out: Vec<String> = Vec::new();
+    let mut current = String::new();
+    for row in top..bottom {
+        let line = &grid[Line(row)];
+        for col in 0..cols {
+            let cell = &line[Column(col)];
+            if cell.flags.intersects(F::WIDE_CHAR_SPACER | F::LEADING_WIDE_CHAR_SPACER) {
+                continue;
+            }
+            current.push(if cell.c == '\0' || cell.flags.contains(F::HIDDEN) { ' ' } else { cell.c });
+            if let Some(extra) = cell.zerowidth() {
+                current.extend(extra.iter());
+            }
+        }
+        if !line[Column(cols - 1)].flags.contains(F::WRAPLINE) {
+            out.push(std::mem::take(&mut current).trim_end().to_string());
+        }
+    }
+    if !current.is_empty() {
+        out.push(current.trim_end().to_string());
+    }
+    while out.last().is_some_and(String::is_empty) {
+        out.pop();
+    }
+    let start = out.len().saturating_sub(lines);
+    out[start..].join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_text;
+    use alacritty_terminal::event::VoidListener;
+    use alacritty_terminal::term::{test::TermSize, Config, Term};
+    use alacritty_terminal::vte::ansi::Processor;
+
+    fn term(output: &str) -> Term<VoidListener> {
+        let config = Config { scrolling_history: 100, ..Config::default() };
+        let mut term = Term::new(config, &TermSize::new(10, 3), VoidListener);
+        Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::new().advance(&mut term, output.as_bytes());
+        term
+    }
+
+    #[test]
+    fn plain_text_joins_soft_wraps_and_keeps_history() {
+        let t = term("one\r\ntwo\r\nabcdefghijklm\r\nlast");
+        assert_eq!(plain_text(&t, 10, true), "one\ntwo\nabcdefghijklm\nlast");
+        assert_eq!(plain_text(&t, 2, true), "abcdefghijklm\nlast");
+        // The screen has 3 rows: the wrapped line (2 rows) and "last".
+        assert_eq!(plain_text(&t, 10, false), "abcdefghijklm\nlast");
+    }
+}

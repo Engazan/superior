@@ -429,6 +429,11 @@ impl Terminal {
         snapshot::render(&self.term.lock())
     }
 
+    /// The last `lines` lines as plain text, for another agent to read.
+    pub fn text(&self, lines: usize, history: bool) -> String {
+        snapshot::plain_text(&self.term.lock(), lines, history)
+    }
+
     /// Esc: stops the agent's current turn.
     pub fn interrupt(&mut self) {
         self.write(&b"\x1b"[..]);

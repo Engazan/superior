@@ -83,19 +83,56 @@ impl Superior {
         cx.notify();
     }
 
+    /// Install `superior` in ~/.local/bin, for terminals outside Superior.
+    fn render_cli_setting(&self, cx: &mut Context<Self>) -> AnyElement {
+        let installed = crate::control::install::installed();
+        let hint = match &self.cli_note {
+            Some(Ok(note)) | Some(Err(note)) => note.as_str(),
+            None if installed => "superior is in ~/.local/bin. Superior panes have it on PATH without this link.",
+            None => "Adds superior to ~/.local/bin, so any terminal can run it. Superior panes have it on PATH without this link.",
+        };
+        setting(
+            "Command line",
+            hint,
+            outlined("install-cli", if installed { "Reinstall" } else { "Install" }).on_click(cx.listener(|this, _, _, cx| {
+                #[cfg(unix)]
+                {
+                    this.cli_note = Some(match crate::control::install::install() {
+                        Ok(link) => Ok(format!("Installed {}. If your shell cannot find superior, add ~/.local/bin to PATH.", link.display())),
+                        Err(error) => Err(format!("Cannot install the command: {error}")),
+                    });
+                }
+                cx.notify();
+            })),
+        )
+    }
+
     pub(super) fn render_agent_settings(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let s = self.state.settings.clone();
         let launch = group(
             "Launch",
             None,
-            vec![setting(
-                "Skip permission prompts",
-                "Agents run commands and edit files without asking. Adds --dangerously-skip-permissions (Claude), --dangerously-bypass-approvals-and-sandbox (Codex) or --approval-mode=yolo (Gemini).",
-                toggle("skip-permissions", s.skip_permissions).on_click(cx.listener(|this, _, _, cx| {
-                    this.state.settings.skip_permissions ^= true;
-                    this.apply_settings(cx);
-                })),
-            )],
+            vec![
+                setting(
+                    "Skip permission prompts",
+                    "Agents run commands and edit files without asking. Adds --dangerously-skip-permissions (Claude), --dangerously-bypass-approvals-and-sandbox (Codex) or --approval-mode=yolo (Gemini).",
+                    toggle("skip-permissions", s.skip_permissions).on_click(cx.listener(|this, _, _, cx| {
+                        this.state.settings.skip_permissions ^= true;
+                        this.apply_settings(cx);
+                    })),
+                ),
+                setting(
+                    "Agents can control other panes",
+                    "An agent can list the panes, read their output, prompt other agents and start new ones with superior agent. Install the skill for agents with superior skill install. New panes only.",
+                    toggle("agent-control", s.agent_control).on_click(cx.listener(|this, _, _, cx| {
+                        this.state.settings.agent_control ^= true;
+                        this.apply_settings(cx);
+                    })),
+                ),
+            ]
+            .into_iter()
+            .chain(cfg!(unix).then(|| self.render_cli_setting(cx)))
+            .collect(),
         );
 
         let header = div()

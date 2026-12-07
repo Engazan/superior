@@ -1,0 +1,417 @@
+//! `superior agent …` and `superior skill …`: the command that agents run
+//! inside Superior panes. Results are JSON on stdout. Errors are JSON on
+//! stderr with exit status 1; usage errors exit with status 2.
+
+use super::{Endpoint, Failure, Request, Response, ENV_PANE, ENV_WORKSPACE, MAX_LINE};
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, TcpStream};
+use std::time::{Duration, Instant};
+
+pub const SKILL: &str = include_str!("SKILL.md");
+
+const USAGE: &str = "\
+Usage: superior <command>
+
+Agents (run inside a Superior pane):
+  superior agent list
+  superior agent get <pane>|--current
+  superior agent read <pane> [--lines N] [--visible]
+  superior agent prompt <pane> <text>|- [--wait] [--timeout MS]
+  superior agent keys <pane> <key>...
+  superior agent wait <pane> [--until working|waiting|done|idle|settled] [--timeout MS]
+  superior agent start (--kind claude|codex|gemini | --profile NAME) [--workspace ID] [--prompt TEXT] [--wait] [--timeout MS]
+
+Skill:
+  superior skill print
+  superior skill install [--codex]
+
+<pane> is a pane id from `agent list`, or a unique prefix of it.
+Keys: enter, esc, tab, backspace, space, up, down, left, right, ctrl+<letter> or one character.";
+
+/// The first argument starts a command, not the app.
+pub fn is_command(arg: &str) -> bool {
+    matches!(arg, "agent" | "skill" | "help" | "--help")
+}
+
+enum Error {
+    Usage(String),
+    Server(Failure),
+}
+
+impl From<Failure> for Error {
+    fn from(failure: Failure) -> Self {
+        Error::Server(failure)
+    }
+}
+
+fn usage(message: impl Into<String>) -> Error {
+    Error::Usage(message.into())
+}
+
+/// Run the command and return the exit status.
+pub fn run(args: Vec<String>) -> i32 {
+    #[cfg(windows)]
+    attach_console();
+    match dispatch(&args) {
+        Ok(Some(value)) => {
+            println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default());
+            0
+        }
+        Ok(None) => 0,
+        Err(Error::Usage(message)) => {
+            eprintln!("superior: {message} Run `superior help` for the commands.");
+            2
+        }
+        Err(Error::Server(failure)) => {
+            eprintln!("{}", json!({ "error": { "code": failure.code, "message": failure.message } }));
+            1
+        }
+    }
+}
+
+/// The app is a GUI program on Windows: write to the caller's console.
+#[cfg(windows)]
+fn attach_console() {
+    use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+    unsafe {
+        AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
+/// Arguments after the subcommand: positionals and `--flag [value]`.
+struct Args {
+    positional: Vec<String>,
+    flags: Vec<(String, Option<String>)>,
+}
+
+const VALUE_FLAGS: &[&str] = &["--lines", "--timeout", "--until", "--kind", "--profile", "--workspace", "--prompt"];
+
+impl Args {
+    fn parse(raw: &[String]) -> Result<Self, Error> {
+        let (mut positional, mut flags) = (Vec::new(), Vec::new());
+        let mut it = raw.iter();
+        while let Some(arg) = it.next() {
+            if arg == "--" {
+                positional.extend(it.by_ref().cloned());
+            } else if VALUE_FLAGS.contains(&arg.as_str()) {
+                let value = it.next().ok_or_else(|| usage(format!("{arg} needs a value.")))?;
+                flags.push((arg.clone(), Some(value.clone())));
+            } else if arg.starts_with("--") {
+                flags.push((arg.clone(), None));
+            } else {
+                positional.push(arg.clone());
+            }
+        }
+        Ok(Self { positional, flags })
+    }
+
+    fn has(&self, flag: &str) -> bool {
+        self.flags.iter().any(|(f, _)| f == flag)
+    }
+
+    fn value(&self, flag: &str) -> Option<&str> {
+        self.flags.iter().find(|(f, _)| f == flag).and_then(|(_, v)| v.as_deref())
+    }
+
+    fn number(&self, flag: &str) -> Result<Option<u64>, Error> {
+        self.value(flag).map(|v| v.parse().map_err(|_| usage(format!("{flag} needs a number.")))).transpose()
+    }
+
+    fn only(&self, allowed: &[&str]) -> Result<(), Error> {
+        match self.flags.iter().find(|(f, _)| !allowed.contains(&f.as_str())) {
+            Some((flag, _)) => Err(usage(format!("Unknown option {flag}."))),
+            None => Ok(()),
+        }
+    }
+
+    /// The target pane: the first positional, or the caller with `--current`.
+    fn pane(&self) -> Result<String, Error> {
+        if self.has("--current") {
+            return std::env::var(ENV_PANE).map_err(|_| usage("--current works only inside a Superior pane."));
+        }
+        self.positional.first().cloned().ok_or_else(|| usage("Give a pane id."))
+    }
+}
+
+fn dispatch(args: &[String]) -> Result<Option<Value>, Error> {
+    let (Some(group), rest) = (args.first().map(String::as_str), args.get(1..).unwrap_or_default()) else {
+        return Err(usage("Give a command."));
+    };
+    match group {
+        "help" | "--help" => {
+            println!("{USAGE}");
+            Ok(None)
+        }
+        "skill" => skill(rest),
+        "agent" => {
+            let Some(command) = rest.first() else { return Err(usage("Give an agent command.")) };
+            agent(command, &Args::parse(&rest[1..])?)
+        }
+        other => Err(usage(format!("Unknown command {other}."))),
+    }
+}
+
+fn agent(command: &str, a: &Args) -> Result<Option<Value>, Error> {
+    let caller = std::env::var(ENV_PANE).ok();
+    let value = match command {
+        "list" => {
+            a.only(&[])?;
+            let mut list = call("list", json!({}))?;
+            if let (Some(agents), Some(me)) = (list["agents"].as_array_mut(), caller.as_deref()) {
+                for agent in agents {
+                    agent["current"] = json!(agent["id"] == me);
+                }
+            }
+            list
+        }
+        "get" => {
+            a.only(&["--current"])?;
+            call("get", json!({ "id": a.pane()? }))?
+        }
+        "read" => {
+            a.only(&["--current", "--lines", "--visible"])?;
+            let lines = a.number("--lines")?.unwrap_or(80);
+            call("read", json!({ "id": a.pane()?, "lines": lines, "history": !a.has("--visible") }))?
+        }
+        "prompt" => {
+            a.only(&["--wait", "--timeout"])?;
+            let id = a.pane()?;
+            let text = match a.positional.get(1..).unwrap_or_default() {
+                [] => return Err(usage("Give the prompt text, or - to read it from stdin.")),
+                [dash] if dash == "-" => {
+                    let mut text = String::new();
+                    std::io::stdin().read_to_string(&mut text).map_err(|e| usage(e.to_string()))?;
+                    text
+                }
+                words => words.join(" "),
+            };
+            let timeout = a.number("--timeout")?;
+            let sent = call("prompt", json!({ "id": id, "text": text.trim_end(), "caller": caller }))?;
+            if a.has("--wait") {
+                wait_turn(&sent["id"].as_str().unwrap_or(&id).to_string(), timeout)?
+            } else {
+                sent
+            }
+        }
+        "keys" => {
+            a.only(&[])?;
+            let id = a.pane()?;
+            let keys = a.positional.get(1..).unwrap_or_default();
+            if keys.is_empty() {
+                return Err(usage("Give one or more keys."));
+            }
+            let text = keys
+                .iter()
+                .map(|k| super::keys::bytes(k).ok_or_else(|| usage(format!("Unknown key {k}."))))
+                .collect::<Result<String, _>>()?;
+            call("keys", json!({ "id": id, "text": text, "caller": caller }))?
+        }
+        "wait" => {
+            a.only(&["--current", "--until", "--timeout"])?;
+            let until = a.value("--until").unwrap_or("settled");
+            let states: &[&str] = match until {
+                "settled" => SETTLED,
+                "working" | "waiting" | "done" | "idle" => &[until],
+                _ => return Err(usage("--until must be working, waiting, done, idle or settled.")),
+            };
+            wait_for(&a.pane()?, states, a.number("--timeout")?.map(Duration::from_millis))?
+        }
+        "start" => {
+            a.only(&["--kind", "--profile", "--workspace", "--prompt", "--wait", "--timeout"])?;
+            let workspace = a.value("--workspace").map(String::from).or_else(|| std::env::var(ENV_WORKSPACE).ok());
+            let Some(workspace) = workspace else {
+                return Err(usage("Give --workspace, or run it inside a Superior pane."));
+            };
+            if a.value("--kind").is_none() && a.value("--profile").is_none() {
+                return Err(usage("Give --kind or --profile."));
+            }
+            let started = call(
+                "start",
+                json!({ "kind": a.value("--kind"), "profile": a.value("--profile"), "workspace": workspace }),
+            )?;
+            let id = started["id"].as_str().unwrap_or_default().to_string();
+            let timeout = a.number("--timeout")?;
+            match a.value("--prompt") {
+                Some(text) => {
+                    // The CLI must show its prompt before it can take text.
+                    wait_ready(&id, timeout)?;
+                    call("prompt", json!({ "id": id, "text": text, "caller": caller }))?;
+                    if a.has("--wait") {
+                        wait_turn(&id, timeout)?
+                    } else {
+                        call("get", json!({ "id": id }))?
+                    }
+                }
+                None => started,
+            }
+        }
+        other => return Err(usage(format!("Unknown agent command {other}."))),
+    };
+    Ok(Some(value))
+}
+
+/// States in which an agent takes no more action without input.
+const SETTLED: &[&str] = &["idle", "done", "waiting", "exited"];
+
+fn deadline(timeout: Option<Duration>) -> Option<Instant> {
+    timeout.map(|t| Instant::now() + t)
+}
+
+fn timed_out(deadline: Option<Instant>) -> bool {
+    deadline.is_some_and(|d| Instant::now() >= d)
+}
+
+/// Poll the agent until its state is one of `states`.
+fn wait_for(id: &str, states: &[&str], timeout: Option<Duration>) -> Result<Value, Error> {
+    let end = deadline(timeout);
+    loop {
+        let agent = call("get", json!({ "id": id }))?;
+        if states.contains(&agent["state"].as_str().unwrap_or("")) {
+            return Ok(agent);
+        }
+        if timed_out(end) {
+            return Err(Failure::new("timeout", format!("The agent is still {}.", agent["state"].as_str().unwrap_or("busy"))).into());
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// After a prompt: the agent must start work within 5 s, then settle.
+fn wait_turn(id: &str, timeout_ms: Option<u64>) -> Result<Value, Error> {
+    let started = Instant::now();
+    let timeout = timeout_ms.map(Duration::from_millis);
+    let gate = Duration::from_secs(5).min(timeout.unwrap_or(Duration::MAX));
+    match wait_for(id, &["working", "waiting", "done"], Some(gate)) {
+        Ok(_) => {}
+        Err(Error::Server(f)) if f.code == "timeout" => {
+            return Err(Failure::new("prompt_stalled", "The agent did not start work after the prompt.").into());
+        }
+        Err(e) => return Err(e),
+    }
+    wait_for(id, SETTLED, timeout.map(|t| t.saturating_sub(started.elapsed())))
+}
+
+/// A new agent is ready when its CLI shows the prompt (at most 30 s).
+fn wait_ready(id: &str, timeout_ms: Option<u64>) -> Result<(), Error> {
+    let end = deadline(Some(Duration::from_millis(timeout_ms.unwrap_or(30_000))));
+    loop {
+        let agent = call("get", json!({ "id": id }))?;
+        match agent["state"].as_str().unwrap_or("") {
+            "idle" | "done" if agent["ready"] == json!(true) => return Ok(()),
+            "waiting" => {
+                return Err(Failure::new("agent_waiting", "The agent waits for an answer. Read its screen with agent read.").into())
+            }
+            _ => {}
+        }
+        if agent["state"] == "exited" {
+            return Err(Failure::new("exited", "The agent exited before it was ready.").into());
+        }
+        if timed_out(end) {
+            return Err(Failure::new("agent_not_ready", "The agent did not show its prompt.").into());
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+fn endpoint() -> Result<Endpoint, Failure> {
+    let raw = std::fs::read(super::endpoint_path())
+        .map_err(|_| Failure::new("not_running", "Superior is not running."))?;
+    serde_json::from_slice(&raw).map_err(|_| Failure::new("not_running", "The control file is not valid."))
+}
+
+/// Send one request to the app and return its result.
+fn call(method: &str, params: Value) -> Result<Value, Failure> {
+    call_at(&endpoint()?, method, params)
+}
+
+fn call_at(endpoint: &Endpoint, method: &str, params: Value) -> Result<Value, Failure> {
+    let not_running = |_| Failure::new("not_running", "Superior is not running.");
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, endpoint.port)).map_err(not_running)?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+    let request = Request { token: endpoint.token.clone(), method: method.into(), params };
+    let mut bytes = serde_json::to_vec(&request).map_err(|e| Failure::new("bad_request", e.to_string()))?;
+    bytes.push(b'\n');
+    stream.write_all(&bytes).map_err(not_running)?;
+    let mut line = String::new();
+    BufReader::new(stream).take(MAX_LINE as u64 * 8).read_line(&mut line).map_err(not_running)?;
+    match serde_json::from_str::<Response>(&line) {
+        Ok(Response::Ok(value)) => Ok(value),
+        Ok(Response::Error(failure)) => Err(failure),
+        Err(_) => Err(Failure::new("bad_response", "Superior sent an answer that is not valid.")),
+    }
+}
+
+fn skill(rest: &[String]) -> Result<Option<Value>, Error> {
+    let a = Args::parse(rest.get(1..).unwrap_or_default())?;
+    match rest.first().map(String::as_str) {
+        Some("print") => {
+            a.only(&[])?;
+            print!("{SKILL}");
+            Ok(None)
+        }
+        Some("install") => {
+            a.only(&["--codex"])?;
+            let (var, default) = if a.has("--codex") { ("CODEX_HOME", ".codex") } else { ("CLAUDE_CONFIG_DIR", ".claude") };
+            let base = std::env::var_os(var)
+                .filter(|v| !v.is_empty())
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| crate::state::home_dir().join(default));
+            let dir = base.join("skills").join("superior");
+            std::fs::create_dir_all(&dir).map_err(|e| Failure::new("io", e.to_string()))?;
+            let path = dir.join("SKILL.md");
+            std::fs::write(&path, SKILL).map_err(|e| Failure::new("io", e.to_string()))?;
+            Ok(Some(json!({ "installed": path })))
+        }
+        _ => Err(usage("Give print or install.")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(raw: &[&str]) -> Args {
+        Args::parse(&raw.iter().map(|s| s.to_string()).collect::<Vec<_>>()).ok().unwrap()
+    }
+
+    #[test]
+    fn flags_and_positionals() {
+        let a = args(&["abcd", "fix", "it", "--wait", "--timeout", "500"]);
+        assert_eq!(a.positional, ["abcd", "fix", "it"]);
+        assert!(a.has("--wait"));
+        assert_eq!(a.number("--timeout").ok().flatten(), Some(500));
+        assert!(a.only(&["--wait"]).is_err());
+        let a = args(&["abcd", "--", "--not-a-flag"]);
+        assert_eq!(a.positional, ["abcd", "--not-a-flag"]);
+    }
+
+    #[test]
+    fn a_request_goes_to_the_app_and_back() {
+        let (calls, mut incoming) = futures::channel::mpsc::unbounded::<super::super::server::Call>();
+        let endpoint = super::super::server::listen(calls).unwrap();
+        std::thread::spawn(move || {
+            while let Some(call) = futures::executor::block_on(futures::StreamExt::next(&mut incoming)) {
+                let answer = Response::Ok(json!({ "method": call.method, "id": call.params["id"] }));
+                let _ = call.reply.send(answer);
+            }
+        });
+        let value = call_at(&endpoint, "get", json!({ "id": "abcd" })).ok().unwrap();
+        assert_eq!(value, json!({ "method": "get", "id": "abcd" }));
+        let wrong = Endpoint { token: "x".repeat(64), ..endpoint };
+        assert_eq!(call_at(&wrong, "get", json!({})).err().unwrap().code, "unauthorized");
+    }
+
+    #[test]
+    fn a_value_flag_needs_a_value() {
+        assert!(Args::parse(&["--lines".to_string()]).is_err());
+    }
+
+    #[test]
+    fn the_skill_names_the_commands() {
+        assert!(SKILL.starts_with("---\nname: superior"));
+        for command in ["agent list", "agent read", "agent prompt", "agent wait", "agent keys", "agent start"] {
+            assert!(SKILL.contains(command), "{command}");
+        }
+    }
+}

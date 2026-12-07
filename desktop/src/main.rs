@@ -5,6 +5,7 @@
 mod agents;
 mod attachments;
 mod chat;
+mod control;
 mod file_content;
 mod file_types;
 mod forge;
@@ -60,6 +61,10 @@ fn main() {
     // Before any thread starts: removing variables is not thread safe.
     for var in INHERITED_AGENT_VARS {
         std::env::remove_var(var);
+    }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|arg| control::cli::is_command(arg)) {
+        std::process::exit(control::cli::run(args));
     }
     if std::env::args_os().nth(1).is_some_and(|arg| arg == terminal::daemon::ARG) {
         if let Err(error) = terminal::daemon::run() {

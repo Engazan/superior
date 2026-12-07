@@ -183,7 +183,7 @@ impl Superior {
         Ok(json!({ "type": "transcript", "available": transcript_id.is_some(), "transcriptId": transcript_id, "messages": messages, "offset": end, "more": end < items.len() }))
     }
 
-    fn find_target(&self, id: &str) -> Option<Target> {
+    pub(in crate::ui) fn find_target(&self, id: &str) -> Option<Target> {
         self.state.workspaces.iter().find_map(|ws| {
             if ws.id == id {
                 return Some(Target { workspace: ws.id.clone(), worktree: None });

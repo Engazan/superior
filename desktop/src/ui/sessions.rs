@@ -56,7 +56,8 @@ impl Superior {
     pub fn launch_at(&mut self, target: Target, launch: Launch, cx: &mut Context<Self>) -> Result<(String, Entity<Terminal>), String> {
         let cwd = self.state.target_path(&target).ok_or("Unknown workspace.")?;
         let uuid = Uuid::new_v4().to_string();
-        let spec = process_spec(&launch, &self.state.settings, Some(&uuid));
+        let mut spec = process_spec(&launch, &self.state.settings, Some(&uuid));
+        self.control_env(&mut spec, &uuid, &target);
         let title = spec.title.clone();
         let spawned = daemon::start(spec, cwd.clone(), self.state.settings.scrollback)
             .map_err(|err| format!("Cannot start terminal: {err}"))?;
@@ -236,8 +237,10 @@ impl Superior {
                         _ => process_spec(&record.launch, settings, Some(&record.uuid)),
                     }
                 };
+                let mut spec = spec;
+                self.control_env(&mut spec, &record.uuid, target);
                 let title = spec.title.clone();
-                match daemon::start(spec, cwd.clone(), settings.scrollback) {
+                match daemon::start(spec, cwd.clone(), self.state.settings.scrollback) {
                     Ok(spawned) => {
                         record.title = title;
                         record.endpoint = spawned.endpoint();

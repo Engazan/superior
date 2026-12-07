@@ -6,6 +6,7 @@ mod appearance;
 mod branch_picker;
 mod chat_items;
 mod chat_view;
+mod control;
 mod dashboard;
 mod file_explorer;
 mod file_editor;
@@ -156,6 +157,8 @@ pub struct Superior {
     shortcut_focus: FocusHandle,
     /// Result of the last shortcut change.
     shortcut_note: Option<Result<String, String>>,
+    /// Result of the last "install command" click in Settings → Agents.
+    cli_note: Option<Result<String, String>>,
     file_explorer: Option<file_explorer::FileExplorer>,
     file_editor: file_editor::FileEditor,
     terminal_preset_form: Option<settings_presets::TerminalPresetForm>,
@@ -174,6 +177,8 @@ pub struct Superior {
     focus: FocusHandle,
     _usage_loop: Task<()>,
     _activity_loop: Task<()>,
+    /// Answers `superior agent …` requests; `None` when it cannot listen.
+    _control: Option<Task<()>>,
     _update_loop: Task<()>,
     updater: update::Updater,
     /// Last rendered activity per session, to repaint only on change.
@@ -286,6 +291,7 @@ impl Superior {
             shortcut_recording: None,
             shortcut_focus: cx.focus_handle(),
             shortcut_note: None,
+            cli_note: None,
             file_explorer: None,
             file_editor: file_editor::FileEditor::default(),
             terminal_preset_form: None,
@@ -301,6 +307,7 @@ impl Superior {
             focus,
             _usage_loop: usage_loop,
             _activity_loop: activity_loop,
+            _control: Self::start_control(cx),
             _update_loop: update_loop,
             updater,
             activity: Vec::new(),
