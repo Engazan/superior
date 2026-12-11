@@ -230,15 +230,62 @@ pub fn remove_worktree(repo: &Path, path: &Path, force: bool) -> Result<(), Remo
         args.push("--force");
     }
     args.push(&path);
-    git(repo, &args).map_err(|err| {
+    if let Err(err) = git(repo, &args) {
         if !force && err.contains("modified or untracked files") {
-            RemoveWorktreeError::Changes
-        } else {
-            RemoveWorktreeError::Failed(err)
+            return Err(RemoveWorktreeError::Changes);
         }
-    })?;
+        // Git unregisters the worktree before it deletes the folder. A
+        // read-only folder inside (`vendor/`, `node_modules/`) stops the
+        // delete and leaves the rest. Git already accepted the removal, so
+        // finish it.
+        let path = Path::new(path.as_ref());
+        if is_registered(repo, path) {
+            return Err(RemoveWorktreeError::Failed(err));
+        }
+        delete_tree(path).map_err(|e| RemoveWorktreeError::Failed(format!("{err}\n{e}")))?;
+    }
     let _ = git(repo, &["worktree", "prune"]);
     Ok(())
+}
+
+/// `true` when `git worktree list` still names `path`, or when git cannot tell.
+fn is_registered(repo: &Path, path: &Path) -> bool {
+    let canonical = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let path = canonical(path);
+    match list_worktrees(repo) {
+        Ok(list) => list.iter().any(|w| canonical(&w.path) == path),
+        Err(_) => true,
+    }
+}
+
+/// Delete a folder and all it holds, read-only folders too.
+fn delete_tree(path: &Path) -> std::io::Result<()> {
+    fn make_writable(dir: &Path) -> std::io::Result<()> {
+        let meta = std::fs::symlink_metadata(dir)?;
+        if !meta.is_dir() {
+            return Ok(());
+        }
+        let mut perms = meta.permissions();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if perms.mode() & 0o700 != 0o700 {
+                perms.set_mode(perms.mode() | 0o700);
+                std::fs::set_permissions(dir, perms)?;
+            }
+        }
+        #[cfg(not(unix))]
+        if perms.readonly() {
+            perms.set_readonly(false);
+            std::fs::set_permissions(dir, perms)?;
+        }
+        for entry in std::fs::read_dir(dir)? {
+            make_writable(&entry?.path())?;
+        }
+        Ok(())
+    }
+    make_writable(path)?;
+    std::fs::remove_dir_all(path)
 }
 
 /// Branch and sync state of a checkout, for the top bar.
@@ -534,6 +581,18 @@ mod tests {
         assert_eq!(git(&tracked, &["rev-parse", "--symbolic-full-name", "@{upstream}"]).unwrap().trim(),
             "refs/remotes/origin/feat/remote");
         remove_worktree(&repo, &tracked, false).unwrap();
+
+        // A read-only folder inside stops `git worktree remove` halfway.
+        let locked = add_worktree(&repo, &WorktreeBranch::New { name: "feat/locked".into(), base: None }).unwrap();
+        let vendor = locked.join("vendor/pkg");
+        std::fs::create_dir_all(&vendor).unwrap();
+        std::fs::write(vendor.join("lib.txt"), "x").unwrap();
+        let mut readonly = std::fs::metadata(&vendor).unwrap().permissions();
+        readonly.set_readonly(true);
+        std::fs::set_permissions(&vendor, readonly).unwrap();
+        remove_worktree(&repo, &locked, true).unwrap();
+        assert!(!locked.exists());
+        assert!(list_worktrees(&repo).unwrap().is_empty());
 
         // A worktree folder that was deleted by hand is only pruned.
         let gone = add_worktree(&repo, &WorktreeBranch::New { name: "feat/gone".into(), base: None }).unwrap();
