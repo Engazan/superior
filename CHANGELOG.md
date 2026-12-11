@@ -5,6 +5,23 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.49.0] - 2026-12-11
+
+### Added
+
+- Let agents in panes list, read, and prompt other panes with the `superior agent` command.
+- Show the tags of a commit in the Git history.
+- Show or hide the branch graph in the History tab with a button.
+
+### Changed
+
+- Hide the branch graph lines in the Git history by default.
+- Update desktop crates and mobile packages.
+
+### Fixed
+
+- Remove a worktree that contains read-only folders.
+
 ## [0.48.0] - 2026-12-06
 
 ### Added
