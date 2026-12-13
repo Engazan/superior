@@ -1,0 +1,2 @@
+# The CLI embeds this file and installs it as an agent skill: keep LF on Windows too.
+desktop/src/control/SKILL.md text eol=lf
