@@ -148,11 +148,22 @@ impl Superior {
                 .child(outlined("restore-roles", "Restore defaults").on_click(cx.listener(|this, _, window, cx| this.restore_roles(window, cx)))),
         )];
         rows.extend(self.state.agent_roles.iter().enumerate().map(|(index, role)| {
-            let (edit, remove) = (role.clone(), role.clone());
+            let (edit, open, remove) = (role.clone(), role.clone(), role.clone());
             let (provider, account) = self.role_account(role);
-            block(
+            div()
+                .id(("role-row", index))
+                .w_full()
+                .min_w_0()
+                .px_4()
+                .py_3()
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::hover()))
+                .on_click(cx.listener(move |this, _, window, cx| this.open_role(Some(&open), window, cx)))
+                .child(
                 div()
                     .flex()
+                    .w_full()
+                    .min_w_0()
                     .items_center()
                     .gap_3()
                     .child(match provider {
@@ -174,11 +185,19 @@ impl Superior {
                                     .child(div().text_xs().font_family(theme::mono()).text_color(theme::fg_muted()).child(role.id.clone())),
                             )
                             .child(div().truncate().text_xs().text_color(theme::fg_dim()).child(account))
-                            .child(div().truncate().text_xs().text_color(theme::fg_muted()).child(role.instructions.clone())),
+                            .child(div().text_xs().text_color(theme::fg_muted()).line_clamp(2).child(role.instructions.clone())),
                     )
-                    .child(outlined(("edit-role", index), "Edit").on_click(cx.listener(move |this, _, window, cx| this.open_role(Some(&edit), window, cx))))
-                    .child(outlined(("remove-role", index), "Remove").on_click(cx.listener(move |this, _, window, cx| this.remove_role(&remove, window, cx)))),
-            )
+                    .child(div().flex().flex_none().gap_2()
+                        .child(outlined(("edit-role", index), "Edit").on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.open_role(Some(&edit), window, cx)
+                        })))
+                        .child(outlined(("remove-role", index), "Remove").on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.remove_role(&remove, window, cx)
+                        })))),
+                )
+                .into_any_element()
         }));
         group(
             "Agent roles",
