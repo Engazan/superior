@@ -5,6 +5,23 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.50.0] - 2026-12-21
+
+### Added
+
+- Plan work in the new Projects panel: add issues of the workspace's repository, sort them by drag and see the progress.
+- Start an agent for a project issue in a role, such as Orchestrator, Backend or Review, with the role's account.
+- Edit the agent roles, their instructions and their default accounts in Settings → Agent roles.
+- Start an agent in a role with `superior agent start --role`, and list the roles with `superior agent roles`.
+
+### Changed
+
+- Update the mobile app to the expected Expo SDK 58 package versions.
+
+### Fixed
+
+- Keep LF line endings in the agent skill file on Windows.
+
 ## [0.49.0] - 2026-12-11
 
 ### Added
