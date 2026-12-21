@@ -53,6 +53,9 @@ pub struct ProjectsView {
     request: u64,
     pub picker: Option<Picker>,
     pub import: Option<ImportForm>,
+    /// Search text for the issues of the open project.
+    pub search: TextField,
+    pub search_focus: FocusHandle,
     /// What the last Export copied, shown in the header.
     pub exported: Option<String>,
     /// Issue whose Implement menu is open.
@@ -84,6 +87,8 @@ impl ProjectsView {
             picker: None,
             import: None,
             exported: None,
+            search: TextField::default(),
+            search_focus: cx.focus_handle(),
             menu: None,
             menu_profile: None,
             menu_place: Place::Current,
@@ -184,6 +189,7 @@ impl Superior {
         self.projects.color_menu = false;
         self.projects.import = None;
         self.projects.exported = None;
+        self.projects.search.text.clear();
         cx.notify();
     }
 

@@ -32,6 +32,19 @@ pub struct ProjectIssue {
 }
 
 impl ProjectIssue {
+    /// The issue matches every word of `query` in its title or number
+    /// (`12` or `#12`); case is ignored.
+    pub fn matches(&self, query: &str) -> bool {
+        let title = self.title.to_lowercase();
+        let number = self.id.to_string();
+        query.split_whitespace().all(|word| {
+            let word = word.to_lowercase();
+            word.strip_prefix('#').is_some_and(|n| !n.is_empty() && number.starts_with(n))
+                || number.starts_with(&word)
+                || title.contains(&word)
+        })
+    }
+
     pub fn from_item(item: &Item) -> Self {
         Self { id: item.id, title: item.title.clone(), url: item.url.clone(), closed: item.state != ItemState::Open }
     }
@@ -296,5 +309,16 @@ mod tests {
         assert!(parse_ids(" , ").is_err());
         let many = (1..=MAX_ISSUES as u64 + 1).map(|i| i.to_string()).collect::<Vec<_>>().join(",");
         assert!(parse_ids(&many).is_err());
+    }
+
+    #[test]
+    fn issues_match_words_of_the_title_or_the_number() {
+        let i = ProjectIssue { id: 123, title: "Fix the Login page".into(), url: String::new(), closed: false };
+        for query in ["", "login", "LOGIN fix", "#12", "123", "12 page"] {
+            assert!(i.matches(query), "{query}");
+        }
+        for query in ["logout", "#4", "#", "login 9"] {
+            assert!(!i.matches(query), "{query}");
+        }
     }
 }

@@ -185,6 +185,53 @@ impl Superior {
         div().flex().items_center().gap_1().children(swatches)
     }
 
+    fn search_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = &event.keystroke;
+        if k.key == "escape" {
+            self.projects.search.text.clear();
+            window.focus(&self.focus);
+        } else if !self.projects.search.key(k, || cx.read_from_clipboard().and_then(|c| c.text())) {
+            return;
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// The search field over the issues, with the count of matches.
+    fn render_issue_search(&self, shown: usize, total: usize, window: &Window, cx: &mut Context<Self>) -> Div {
+        let query = !self.projects.search.text.trim().is_empty();
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_1p5()
+            .border_b_1()
+            .border_color(theme::edge())
+            .child(
+                div()
+                    .id("project-search")
+                    .flex_1()
+                    .min_w_0()
+                    .cursor_text()
+                    .track_focus(&self.projects.search_focus)
+                    .on_key_down(cx.listener(Self::search_key))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        window.focus(&this.projects.search_focus);
+                        cx.notify();
+                    }))
+                    .child(self.projects.search.render_field("Search issues by title or #number", self.projects.search_focus.is_focused(window))),
+            )
+            .when(query, |el| {
+                el.child(div().flex_none().text_xs().text_color(theme::fg_muted()).child(format!("{shown} of {total}")))
+                    .child(button("project-search-clear", "×").on_click(cx.listener(|this, _, _, cx| {
+                        this.projects.search.text.clear();
+                        cx.notify();
+                    })))
+            })
+    }
+
     fn render_issue_row(&self, issue: &ProjectIssue, cx: &mut Context<Self>) -> AnyElement {
         let (glyph, color) = if issue.closed { ("issue-closed", closed_color()) } else { ("issue", theme::status()) };
         let missing = self.projects.missing.contains(&issue.id);
@@ -303,16 +350,20 @@ impl Superior {
             )
             .children(self.projects.color_menu.then(|| self.render_color_swatches(project, cx)))
             .child(progress_bar(progress, 6.0, project_color(project)));
+        let query = self.projects.search.text.trim().to_string();
         let mut rows: Vec<AnyElement> = Vec::new();
-        for issue in &project.issues {
+        for issue in project.issues.iter().filter(|i| i.matches(&query)) {
             rows.push(self.render_issue_row(issue, cx));
             if self.projects.menu == Some(issue.id) {
                 rows.push(self.render_implement_menu(issue, cx));
             }
         }
+        let shown = project.issues.iter().filter(|i| i.matches(&query)).count();
         let empty = rows.is_empty().then(|| {
-            div().p_6().flex().justify_center().text_color(theme::fg_muted()).child("Add issues from the repository to plan the work.")
+            let text = if project.issues.is_empty() { "Add issues from the repository to plan the work." } else { "No issues match the search." };
+            div().p_6().flex().justify_center().text_color(theme::fg_muted()).child(text)
         });
+        let search = (!project.issues.is_empty()).then(|| self.render_issue_search(shown, project.issues.len(), window, cx));
         div()
             .flex()
             .flex_col()
@@ -321,6 +372,7 @@ impl Superior {
             .child(header)
             .children(self.render_import(window, cx))
             .children(self.render_issue_picker(&project.id, window, cx))
+            .children(search)
             .child(div().id("project-issues").flex().flex_col().flex_1().overflow_y_scroll().children(empty).children(rows))
     }
 
