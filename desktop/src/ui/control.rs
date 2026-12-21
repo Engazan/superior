@@ -96,12 +96,13 @@ impl Superior {
             "prompt" | "keys" => self.control_type(method, id()?, params, cx),
             "start" => self.control_start(params, cx),
             "roles" => {
+                let starter = self.caller_profile(params);
                 let roles: Vec<Value> = self
                     .state
                     .agent_roles
                     .iter()
                     .map(|r| {
-                        let account = crate::roles::profile_for(r, &self.state.profiles).map(|p| p.label());
+                        let account = crate::roles::profile_from(r, &self.state.profiles, starter.as_deref()).map(|p| p.label());
                         json!({ "id": r.id, "name": r.name, "account": account })
                     })
                     .collect();
@@ -240,12 +241,23 @@ impl Superior {
     }
 
     /// Start an agent in a workspace, without moving the user's focus.
+    /// The agent account of the pane that sent the request, if it runs an agent.
+    fn caller_profile(&self, params: &Value) -> Option<String> {
+        let caller = params["caller"].as_str()?;
+        let session = self.panes.values().flat_map(|p| p.sessions.iter()).find(|s| s.uuid == caller)?;
+        match &session.launch {
+            Launch::Agent(profile) => Some(profile.id.clone()),
+            _ => None,
+        }
+    }
+
     fn control_start(&mut self, params: &Value, cx: &mut Context<Self>) -> Answer {
         let workspace = params["workspace"].as_str().unwrap_or_default();
         let target = self
             .find_target(workspace)
             .ok_or_else(|| Failure::new("not_found", format!("No workspace {workspace}.")))?;
         let role = self.control_role(params)?;
+        let starter = self.caller_profile(params);
         let profiles = &self.state.profiles;
         let profile = match (params["profile"].as_str(), params["kind"].as_str()) {
             (Some(name), _) => profiles.iter().find(|p| {
@@ -255,7 +267,7 @@ impl Superior {
                 let of_kind = || profiles.iter().filter(|p| p.provider.key() == kind);
                 of_kind().find(|p| p.builtin).or_else(|| of_kind().next())
             }
-            (None, None) => role.as_ref().and_then(|r| crate::roles::profile_for(r, profiles)),
+            (None, None) => role.as_ref().and_then(|r| crate::roles::profile_from(r, profiles, starter.as_deref())),
         }
         .cloned()
         .ok_or_else(|| Failure::new("not_found", "No agent account matches --kind, --profile or --role."))?;

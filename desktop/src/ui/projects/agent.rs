@@ -20,10 +20,18 @@ use crate::theme;
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, SharedString, Window};
 
 /// The prompt for `role`: the issue text is cut so the whole fits.
-fn prompt(role: &AgentRole, all: &[AgentRole], profiles: &[crate::state::AgentProfile], repo: &str, item: &Item) -> String {
+/// `own` is the account of the started agent.
+fn prompt(
+    role: &AgentRole,
+    all: &[AgentRole],
+    profiles: &[crate::state::AgentProfile],
+    own: Option<&str>,
+    repo: &str,
+    item: &Item,
+) -> String {
     let wrap = |task: &str| {
         if role.id == roles::ORCHESTRATOR {
-            roles::orchestrator_prompt(role, all, profiles, task)
+            roles::orchestrator_prompt(role, all, profiles, own, task)
         } else {
             roles::role_prompt(role, task)
         }
@@ -126,6 +134,7 @@ impl Superior {
             }
         };
         let all = self.state.agent_roles.clone();
+        let own = profile.id.clone();
         let id = issue.id;
         let fetch = cx.background_executor().spawn(async move {
             let made = create.map(|(path, branch)| issue_worktree(&path, &branch).map(|dir| (branch, dir)));
@@ -137,7 +146,7 @@ impl Superior {
             let (repo, item, made) = fetch.await;
             // The cached title still makes a task when the forge cannot be read.
             let item = item.unwrap_or_else(|| cached_item(&issue));
-            let text = prompt(&role, &all, &profiles, &repo, &item);
+            let text = prompt(&role, &all, &profiles, Some(&own), &repo, &item);
             let _ = this.update_in(cx, |this, window, cx| {
                 let target = match (target, made) {
                     (Some(target), _) => target,
@@ -339,7 +348,7 @@ mod tests {
         let mut item = cached_item(&ProjectIssue { id: 7, title: "Login".into(), url: "https://x/7".into(), closed: false });
         item.body = "x".repeat(2 * MAX_PROMPT);
         for role in &all {
-            let text = prompt(role, &all, &[], "a/b", &item);
+            let text = prompt(role, &all, &[], None, "a/b", &item);
             assert!(text.len() <= MAX_PROMPT, "{}", role.id);
             assert!(text.starts_with(role.instructions.as_str()));
             assert!(text.contains("Implement issue #7 of a/b: Login\nhttps://x/7"));

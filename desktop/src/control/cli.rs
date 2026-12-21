@@ -233,7 +233,13 @@ fn agent(command: &str, a: &Args) -> Result<Option<Value>, Error> {
             }
             let started = call(
                 "start",
-                json!({ "kind": a.value("--kind"), "profile": a.value("--profile"), "role": role, "workspace": workspace }),
+                json!({
+                    "kind": a.value("--kind"),
+                    "profile": a.value("--profile"),
+                    "role": role,
+                    "workspace": workspace,
+                    "caller": caller,
+                }),
             )?;
             let id = started["id"].as_str().unwrap_or_default().to_string();
             let timeout = a.number("--timeout")?;
@@ -253,7 +259,7 @@ fn agent(command: &str, a: &Args) -> Result<Option<Value>, Error> {
         }
         "roles" => {
             a.only(&[])?;
-            call("roles", json!({}))?
+            call("roles", json!({ "caller": caller }))?
         }
         other => return Err(usage(format!("Unknown agent command {other}."))),
     };

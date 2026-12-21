@@ -134,9 +134,21 @@ pub fn from_fields(
 /// The agent account for `role`: its default, else the first built-in
 /// account, else any account.
 pub fn profile_for<'a>(role: &AgentRole, profiles: &'a [AgentProfile]) -> Option<&'a AgentProfile> {
+    profile_from(role, profiles, None)
+}
+
+/// The agent account for `role` started by an agent on `starter`: the
+/// role's default, else the starter's account, else as `profile_for`.
+pub fn profile_from<'a>(
+    role: &AgentRole,
+    profiles: &'a [AgentProfile],
+    starter: Option<&str>,
+) -> Option<&'a AgentProfile> {
+    let find = |id: &str| profiles.iter().find(|p| p.id == id);
     role.profile
-        .as_ref()
-        .and_then(|id| profiles.iter().find(|p| &p.id == id))
+        .as_deref()
+        .and_then(find)
+        .or_else(|| starter.and_then(find))
         .or_else(|| profiles.iter().find(|p| p.builtin))
         .or_else(|| profiles.first())
 }
@@ -148,10 +160,17 @@ pub fn role_prompt(role: &AgentRole, task: &str) -> String {
 
 /// The Orchestrator prompt: its instructions, the roles it can start and
 /// how to start them, then the task.
-pub fn orchestrator_prompt(orchestrator: &AgentRole, roles: &[AgentRole], profiles: &[AgentProfile], task: &str) -> String {
+/// `own` is the account of the Orchestrator: roles without a default use it.
+pub fn orchestrator_prompt(
+    orchestrator: &AgentRole,
+    roles: &[AgentRole],
+    profiles: &[AgentProfile],
+    own: Option<&str>,
+    task: &str,
+) -> String {
     let mut team = String::new();
     for role in roles.iter().filter(|r| r.id != orchestrator.id) {
-        let account = profile_for(role, profiles).map(|p| p.label()).unwrap_or_else(|| "no account".into());
+        let account = profile_from(role, profiles, own).map(|p| p.label()).unwrap_or_else(|| "no account".into());
         team.push_str(&format!("- {} ({}): runs on {}\n", role.id, role.name, account));
     }
     format!(
@@ -228,11 +247,28 @@ mod tests {
     }
 
     #[test]
+    fn roles_without_a_default_use_the_starters_account() {
+        let profiles = [
+            account("claude:default", Provider::Claude, true),
+            account("claude-digitalka", Provider::Claude, false),
+            account("codex-work", Provider::Codex, false),
+        ];
+        let mut role = defaults().remove(1);
+        assert_eq!(profile_from(&role, &profiles, Some("claude-digitalka")).unwrap().id, "claude-digitalka");
+        assert_eq!(profile_from(&role, &profiles, Some("deleted")).unwrap().id, "claude:default");
+        role.profile = Some("codex-work".into());
+        assert_eq!(profile_from(&role, &profiles, Some("claude-digitalka")).unwrap().id, "codex-work");
+        let roles = defaults();
+        let prompt = orchestrator_prompt(&roles[0], &roles, &profiles, Some("claude-digitalka"), "Task");
+        assert!(prompt.contains("- backend (Backend): runs on Claude · claude-digitalka"), "{prompt}");
+    }
+
+    #[test]
     fn builds_prompts() {
         let roles = defaults();
         let profiles = [account("claude:default", Provider::Claude, true)];
         assert_eq!(role_prompt(&roles[4], " Task "), format!("{}\n\n---\n\nTask", roles[4].instructions));
-        let prompt = orchestrator_prompt(&roles[0], &roles, &profiles, "Implement issue #1");
+        let prompt = orchestrator_prompt(&roles[0], &roles, &profiles, None, "Implement issue #1");
         assert!(prompt.starts_with(&roles[0].instructions));
         assert!(prompt.contains("- review (Review): runs on Claude\n"));
         assert!(!prompt.contains("- orchestrator"));

@@ -119,7 +119,7 @@ superior agent roles
 superior agent start --role review --prompt "Review the diff of the last commit." --wait --timeout 1800000
 ```
 
-`roles` lists the roles that the user set in Superior: `id`, `name` and `account`. `start --role <id>` starts the role's agent account and sends the role's instructions before your prompt. `--role` needs `--prompt`. `--kind` or `--profile` replace the role's account.
+`roles` lists the roles that the user set in Superior: `id`, `name` and `account`. `start --role <id>` starts the role's agent account (a role without an account uses your account) and sends the role's instructions before your prompt. `--role` needs `--prompt`. `--kind` or `--profile` replace the role's account.
 
 ## Safety
 

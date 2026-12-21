@@ -134,7 +134,7 @@ impl Superior {
     fn role_account(&self, role: &AgentRole) -> (Option<crate::agents::Provider>, String) {
         match roles::profile_for(role, &self.state.profiles) {
             Some(p) if role.profile.as_ref() == Some(&p.id) => (Some(p.provider), p.label()),
-            Some(p) => (Some(p.provider), format!("{} (default)", p.label())),
+            Some(p) => (Some(p.provider), format!("The starting agent's account, else {}", p.label())),
             None => (None, "No agent account".into()),
         }
     }
@@ -225,7 +225,7 @@ impl Superior {
                 .children(provider.map(|p| provider_icon(p, 12.0)))
                 .child(label)
         };
-        let default = chip("role-account-default".into(), "First built-in".into(), None, form.profile.is_none())
+        let default = chip("role-account-default".into(), "The starting agent's account".into(), None, form.profile.is_none())
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(f) = this.role_form.as_mut() {
                     f.profile = None;
