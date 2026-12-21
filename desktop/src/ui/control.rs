@@ -13,7 +13,7 @@ use gpui::{App, Context, Task};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
-fn state_name(activity: Activity) -> &'static str {
+pub(super) fn state_name(activity: Activity) -> &'static str {
     match activity {
         Activity::Working => "working",
         Activity::Waiting => "waiting",
@@ -27,7 +27,7 @@ fn target_id(target: &Target) -> &str {
     target.worktree.as_deref().unwrap_or(&target.workspace)
 }
 
-type Answer = Result<Value, Failure>;
+pub(super) type Answer = Result<Value, Failure>;
 
 impl Superior {
     /// Start the listener. Requests are answered on the UI thread.
@@ -96,6 +96,9 @@ impl Superior {
             }
             "prompt" | "keys" => self.control_type(method, id()?, params, cx),
             "start" => self.control_start(params, cx),
+            "result" => self.control_result(params, cx),
+            "team" => self.control_team(params, cx),
+            "close" => self.control_close(params, cx),
             "roles" => {
                 let starter = self.caller_profile(params);
                 let roles: Vec<Value> = self
@@ -113,7 +116,7 @@ impl Superior {
         }
     }
 
-    fn control_entry(&self, target: &Target, s: &Session, cx: &App) -> Value {
+    pub(super) fn control_entry(&self, target: &Target, s: &Session, cx: &App) -> Value {
         let t = s.term.read(cx);
         let (_, detail) = s.titles(&t.title);
         let workspace = self.state.workspaces.iter().find(|w| w.id == target.workspace);
@@ -136,11 +139,13 @@ impl Superior {
             "workspace": target_id(target),
             "workspace_name": workspace_name,
             "cwd": self.state.target_path(target),
+            "role": self.agent_team.get(&s.uuid).and_then(|(_, role)| role.clone()),
+            "started_by": self.agent_team.get(&s.uuid).map(|(starter, _)| starter.clone()),
         })
     }
 
     /// The session with this id, or with this unique id prefix.
-    fn control_session(&self, id: &str) -> Result<(&Target, &Session), Failure> {
+    pub(super) fn control_session(&self, id: &str) -> Result<(&Target, &Session), Failure> {
         let all = || self.panes.iter().flat_map(|(target, panes)| panes.sessions.iter().map(move |s| (target, s)));
         if let Some(found) = all().find(|(_, s)| s.uuid == id) {
             return Ok(found);
@@ -278,6 +283,9 @@ impl Superior {
         });
         let place = starter.map_or(TabPlace::Active, TabPlace::With);
         let (uuid, _) = self.launch_in(target, Launch::Agent(profile), place, cx).map_err(|e| Failure::new("launch_failed", e))?;
+        if let Some(caller) = params["caller"].as_str() {
+            self.agent_team.insert(uuid.clone(), (caller.to_string(), role.as_ref().map(|r| r.id.clone())));
+        }
         let (target, session) = self.control_session(&uuid)?;
         Ok(self.control_entry(target, session, cx))
     }

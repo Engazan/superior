@@ -2,11 +2,12 @@
 //! inside Superior panes. Results are JSON on stdout. Errors are JSON on
 //! stderr with exit status 1; usage errors exit with status 2.
 
+use super::wait::{wait_all, wait_for, wait_ready, wait_turn, with_result, SETTLED};
 use super::{Endpoint, Failure, Request, Response, ENV_PANE, ENV_WORKSPACE, MAX_LINE};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub const SKILL: &str = include_str!("SKILL.md");
 
@@ -19,8 +20,11 @@ Agents (run inside a Superior pane):
   superior agent read <pane> [--lines N] [--visible]
   superior agent prompt <pane> <text>|- [--wait] [--timeout MS]
   superior agent keys <pane> <key>...
-  superior agent wait <pane> [--until working|waiting|done|idle|settled] [--timeout MS]
+  superior agent wait <pane>... [--until working|waiting|done|idle|settled] [--any] [--timeout MS]
   superior agent start (--kind claude|codex|gemini | --profile NAME | --role ID) [--workspace ID] [--prompt TEXT] [--wait] [--timeout MS]
+  superior agent result <pane>|--current
+  superior agent team
+  superior agent close <pane>... [--force]
   superior agent roles
 
 Skill:
@@ -28,6 +32,7 @@ Skill:
   superior skill install [--codex]
 
 <pane> is a pane id from `agent list`, or a unique prefix of it.
+`--wait` also returns `result`: the agent's last answer as text.
 Keys: enter, esc, tab, backspace, space, up, down, left, right, ctrl+<letter> or one character.";
 
 /// The first argument starts a command, not the app.
@@ -35,7 +40,7 @@ pub fn is_command(arg: &str) -> bool {
     matches!(arg, "agent" | "skill" | "help" | "--help")
 }
 
-enum Error {
+pub(super) enum Error {
     Usage(String),
     Server(Failure),
 }
@@ -190,7 +195,7 @@ fn agent(command: &str, a: &Args) -> Result<Option<Value>, Error> {
             let timeout = a.number("--timeout")?;
             let sent = call("prompt", json!({ "id": id, "text": text.trim_end(), "caller": caller }))?;
             if a.has("--wait") {
-                wait_turn(&sent["id"].as_str().unwrap_or(&id).to_string(), timeout)?
+                with_result(wait_turn(sent["id"].as_str().unwrap_or(&id), timeout)?)
             } else {
                 sent
             }
@@ -209,14 +214,40 @@ fn agent(command: &str, a: &Args) -> Result<Option<Value>, Error> {
             call("keys", json!({ "id": id, "text": text, "caller": caller }))?
         }
         "wait" => {
-            a.only(&["--current", "--until", "--timeout"])?;
+            a.only(&["--current", "--until", "--timeout", "--any"])?;
             let until = a.value("--until").unwrap_or("settled");
             let states: &[&str] = match until {
                 "settled" => SETTLED,
                 "working" | "waiting" | "done" | "idle" => &[until],
                 _ => return Err(usage("--until must be working, waiting, done, idle or settled.")),
             };
-            wait_for(&a.pane()?, states, a.number("--timeout")?.map(Duration::from_millis))?
+            let timeout = a.number("--timeout")?.map(Duration::from_millis);
+            if a.positional.len() > 1 {
+                wait_all(&a.positional, states, a.has("--any"), timeout)?
+            } else {
+                wait_for(&a.pane()?, states, timeout)?
+            }
+        }
+        "result" => {
+            a.only(&["--current"])?;
+            call("result", json!({ "id": a.pane()? }))?
+        }
+        "team" => {
+            a.only(&[])?;
+            let Some(caller) = caller.as_deref() else { return Err(usage("Run agent team inside a Superior pane.")) };
+            call("team", json!({ "caller": caller }))?
+        }
+        "close" => {
+            a.only(&["--force"])?;
+            if a.positional.is_empty() {
+                return Err(usage("Give one or more pane ids."));
+            }
+            let closed = a
+                .positional
+                .iter()
+                .map(|id| call("close", json!({ "id": id, "caller": caller, "force": a.has("--force") })))
+                .collect::<Result<Vec<_>, _>>()?;
+            json!({ "closed": closed })
         }
         "start" => {
             a.only(&["--kind", "--profile", "--role", "--workspace", "--prompt", "--wait", "--timeout"])?;
@@ -249,7 +280,7 @@ fn agent(command: &str, a: &Args) -> Result<Option<Value>, Error> {
                     wait_ready(&id, timeout)?;
                     call("prompt", json!({ "id": id, "text": text, "caller": caller, "role": role }))?;
                     if a.has("--wait") {
-                        wait_turn(&id, timeout)?
+                        with_result(wait_turn(&id, timeout)?)
                     } else {
                         call("get", json!({ "id": id }))?
                     }
@@ -266,69 +297,6 @@ fn agent(command: &str, a: &Args) -> Result<Option<Value>, Error> {
     Ok(Some(value))
 }
 
-/// States in which an agent takes no more action without input.
-const SETTLED: &[&str] = &["idle", "done", "waiting", "exited"];
-
-fn deadline(timeout: Option<Duration>) -> Option<Instant> {
-    timeout.map(|t| Instant::now() + t)
-}
-
-fn timed_out(deadline: Option<Instant>) -> bool {
-    deadline.is_some_and(|d| Instant::now() >= d)
-}
-
-/// Poll the agent until its state is one of `states`.
-fn wait_for(id: &str, states: &[&str], timeout: Option<Duration>) -> Result<Value, Error> {
-    let end = deadline(timeout);
-    loop {
-        let agent = call("get", json!({ "id": id }))?;
-        if states.contains(&agent["state"].as_str().unwrap_or("")) {
-            return Ok(agent);
-        }
-        if timed_out(end) {
-            return Err(Failure::new("timeout", format!("The agent is still {}.", agent["state"].as_str().unwrap_or("busy"))).into());
-        }
-        std::thread::sleep(Duration::from_millis(250));
-    }
-}
-
-/// After a prompt: the agent must start work within 5 s, then settle.
-fn wait_turn(id: &str, timeout_ms: Option<u64>) -> Result<Value, Error> {
-    let started = Instant::now();
-    let timeout = timeout_ms.map(Duration::from_millis);
-    let gate = Duration::from_secs(5).min(timeout.unwrap_or(Duration::MAX));
-    match wait_for(id, &["working", "waiting", "done"], Some(gate)) {
-        Ok(_) => {}
-        Err(Error::Server(f)) if f.code == "timeout" => {
-            return Err(Failure::new("prompt_stalled", "The agent did not start work after the prompt.").into());
-        }
-        Err(e) => return Err(e),
-    }
-    wait_for(id, SETTLED, timeout.map(|t| t.saturating_sub(started.elapsed())))
-}
-
-/// A new agent is ready when its CLI shows the prompt (at most 30 s).
-fn wait_ready(id: &str, timeout_ms: Option<u64>) -> Result<(), Error> {
-    let end = deadline(Some(Duration::from_millis(timeout_ms.unwrap_or(30_000))));
-    loop {
-        let agent = call("get", json!({ "id": id }))?;
-        match agent["state"].as_str().unwrap_or("") {
-            "idle" | "done" if agent["ready"] == json!(true) => return Ok(()),
-            "waiting" => {
-                return Err(Failure::new("agent_waiting", "The agent waits for an answer. Read its screen with agent read.").into())
-            }
-            _ => {}
-        }
-        if agent["state"] == "exited" {
-            return Err(Failure::new("exited", "The agent exited before it was ready.").into());
-        }
-        if timed_out(end) {
-            return Err(Failure::new("agent_not_ready", "The agent did not show its prompt.").into());
-        }
-        std::thread::sleep(Duration::from_millis(250));
-    }
-}
-
 fn endpoint() -> Result<Endpoint, Failure> {
     let raw = std::fs::read(super::endpoint_path())
         .map_err(|_| Failure::new("not_running", "Superior is not running."))?;
@@ -336,7 +304,7 @@ fn endpoint() -> Result<Endpoint, Failure> {
 }
 
 /// Send one request to the app and return its result.
-fn call(method: &str, params: Value) -> Result<Value, Failure> {
+pub(super) fn call(method: &str, params: Value) -> Result<Value, Failure> {
     call_at(&endpoint()?, method, params)
 }
 
@@ -444,7 +412,10 @@ mod tests {
     #[test]
     fn the_skill_names_the_commands() {
         assert!(SKILL.starts_with("---\nname: superior"));
-        for command in ["agent list", "agent read", "agent prompt", "agent wait", "agent keys", "agent start", "agent roles", "--role"] {
+        for command in [
+            "agent list", "agent read", "agent prompt", "agent wait", "agent keys", "agent start", "agent roles", "--role",
+            "agent result", "agent team", "agent close",
+        ] {
             assert!(SKILL.contains(command), "{command}");
         }
     }

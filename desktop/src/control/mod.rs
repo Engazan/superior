@@ -8,6 +8,7 @@ pub mod cli;
 pub mod install;
 pub mod keys;
 pub mod server;
+mod wait;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

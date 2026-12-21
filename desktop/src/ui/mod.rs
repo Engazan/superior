@@ -7,6 +7,7 @@ mod branch_picker;
 mod chat_items;
 mod chat_view;
 mod control;
+mod control_team;
 mod dashboard;
 mod file_explorer;
 mod file_editor;
@@ -136,6 +137,9 @@ pub struct Superior {
     pub relay: relay::RelayRuntime,
     /// Pane whose × was clicked once while its agent works.
     pub confirm_close: Option<u64>,
+    /// Agents started with `superior agent start`: pane uuid → (uuid of
+    /// the starting pane, role id).
+    pub agent_team: HashMap<String, (String, Option<String>)>,
     /// Tab whose name is being edited in the tab bar.
     pub tab_rename: Option<tabs::TabRename>,
     /// Right-click menu of a tab.
@@ -280,6 +284,7 @@ impl Superior {
             git: HashMap::new(),
             drop_hint: None,
             confirm_close: None,
+            agent_team: HashMap::new(),
             tab_rename: None,
             tab_menu: None,
             pane_menu: None,

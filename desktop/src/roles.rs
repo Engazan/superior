@@ -176,9 +176,11 @@ pub fn orchestrator_prompt(
     format!(
         "{}\n\nYou run inside Superior. Use the `superior` skill and the `superior agent` command to start the roles.\n\
          Roles:\n{team}\n\
-         Start a role agent with: superior agent start --role <id> --prompt \"<task>\" --wait --timeout 1800000\n\
-         Read its result with: superior agent read <pane> --lines 120\n\
-         Start a role only when the tasks it depends on are done. Run independent tasks in parallel.\n\
+         Start a role agent and wait for it: superior agent start --role <id> --prompt \"<task>\" --wait --timeout 1800000\n\
+         Its answer is in the `result` field. Read it again with: superior agent result <pane>\n\
+         Run independent tasks in parallel: start them without --wait, then: superior agent wait <pane> <pane> --timeout 1800000\n\
+         See your agents and their states with: superior agent team. Close finished panes with: superior agent close <pane>\n\
+         Start a role only when the tasks it depends on are done.\n\
          Keep the order and the dependencies of your plan. Report the plan and the results of each task at the end.\n\n---\n\n{}",
         orchestrator.instructions.trim(),
         task.trim()
