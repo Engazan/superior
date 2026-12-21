@@ -4,13 +4,13 @@
 
 use super::text_field::TextField;
 use super::settings_kit::{block, group};
-use super::widgets::{button, outlined};
+use super::widgets::{button, outlined, primary};
 use super::Superior;
 use crate::forge::{self, secrets, Forge, Integration};
 use crate::icons::forge_logo;
 use crate::state::new_id;
 use crate::theme;
-use gpui::{div, prelude::*, AnyElement, Context, FocusHandle, KeyDownEvent, MouseButton, Window};
+use gpui::{div, prelude::*, relative, AnyElement, Context, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Window};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum FormField {
@@ -39,6 +39,19 @@ fn token_hint(forge: Forge) -> &'static str {
         Forge::Github => "Personal access token with the repo and read:user scopes.",
         Forge::Gitlab => "Personal access token with the read_api and read_repository scopes.",
         Forge::Gitea => "Access token with read access to repositories, issues and the user.",
+    }
+}
+
+/// The page where the user creates an access token with the right scopes.
+fn token_url(forge: Forge, url: &str) -> String {
+    let base = if url.starts_with("http") { url.trim_end_matches('/') } else { forge.default_url() };
+    match forge {
+        Forge::Github if base == "https://github.com" => {
+            "https://github.com/settings/tokens/new?scopes=repo,read:user&description=Superior".into()
+        }
+        Forge::Github => format!("{base}/settings/tokens/new?scopes=repo,read:user&description=Superior"),
+        Forge::Gitlab => format!("{base}/-/user_settings/personal_access_tokens?name=Superior&scopes=read_api,read_repository"),
+        Forge::Gitea => format!("{base}/user/settings/applications"),
     }
 }
 
@@ -198,15 +211,19 @@ impl Superior {
     fn render_integration_form(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let form = self.integration_form.as_ref()?;
         let selected = form.forge;
-        let field = |id: &'static str, label: &str, input: &TextField, which: FormField, placeholder: &str, focused: bool| {
+        let focused = form.focus.is_focused(window);
+        let field = |id: &'static str, label: &str, hint: Option<String>, input: &TextField, which: FormField, placeholder: &str| {
             div()
                 .flex()
                 .flex_col()
-                .gap_1()
-                .child(div().text_xs().text_color(theme::fg_dim()).child(label.to_string()))
+                .gap_1p5()
+                .w_full()
+                .min_w_0()
+                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(label.to_string()))
                 .child(
                     div()
                         .id(id)
+                        .w_full()
                         .cursor_text()
                         .on_click(cx.listener(move |this, _, window, cx| {
                             if let Some(form) = this.integration_form.as_mut() {
@@ -215,25 +232,28 @@ impl Superior {
                             }
                             cx.notify();
                         }))
-                        .child(input.render_field(placeholder, focused && form.field == which)),
+                        .child(input.render_field(placeholder, focused && form.field == which).w_full()),
                 )
+                .children(hint.map(|h| div().text_xs().text_color(theme::fg_muted()).child(h)))
         };
-        let focused = form.focus.is_focused(window);
         let forges = Forge::ALL.into_iter().map(|forge| {
             let active = forge == selected;
             div()
                 .id(forge.label())
                 .flex()
+                .flex_1()
                 .items_center()
+                .justify_center()
                 .gap_2()
                 .px_3()
-                .py_1p5()
-                .rounded_md()
+                .py_2p5()
+                .rounded_lg()
                 .border_1()
                 .cursor_pointer()
+                .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                 .border_color(if active { theme::accent() } else { theme::edge() })
-                .when(active, |el| el.bg(theme::accent_bg()))
-                .hover(|s| s.bg(theme::hover()))
+                .when(active, |el| el.border_2().bg(theme::accent_bg()))
+                .when(!active, |el| el.hover(|s| s.bg(theme::hover())))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(form) = this.integration_form.as_mut() {
                         form.forge = forge;
@@ -241,56 +261,86 @@ impl Superior {
                     }
                     cx.notify();
                 }))
-                .child(forge_logo(forge, 18.0))
+                .child(forge_logo(forge, 20.0))
                 .child(forge.label())
         });
+        let token_page = token_url(selected, form.url.text.trim());
+        let section = |title: &str| div().pt_1().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(theme::fg_muted()).child(title.to_uppercase());
         let panel = div()
             .flex()
             .flex_col()
-            .gap_3()
-            .p_4()
+            .gap_4()
+            .p_5()
             .rounded_lg()
             .border_1()
             .border_color(theme::edge())
             .bg(theme::panel())
+            .shadow_sm()
             .track_focus(&form.focus)
             .on_key_down(cx.listener(Self::integration_key))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(if form.editing.is_some() { "Edit integration" } else { "New integration" }))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child(if form.editing.is_some() { "Edit integration" } else { "New integration" }))
+                    .child(div().text_sm().text_color(theme::fg_muted()).child("Connect a repository host. Projects and Dashboard read its issues and merge requests.")),
+            )
             .child(div().flex().gap_2().children(forges))
-            .child(field("int-name", "Name", &form.name, FormField::Name, selected.label(), focused))
-            .child(field("int-url", "Server URL", &form.url, FormField::Url, url_placeholder(selected), focused))
-            .child(field("int-aliases", "SSH host aliases (optional)", &form.aliases, FormField::Aliases, "github-work, gitlab-company", focused))
-            .child(div().text_xs().text_color(theme::fg_muted()).child(
-                "Host names from ~/.ssh/config that remotes use in place of the server, as in git@github-work:org/app.git. Aliases with a matching HostName are found without this.",
+            .child(section("Server"))
+            .child(
+                div()
+                    .flex()
+                    .gap_3()
+                    .child(div().w(relative(0.35)).child(field("int-name", "Name", None, &form.name, FormField::Name, selected.label())))
+                    .child(div().flex_1().min_w_0().child(field("int-url", "Server URL", None, &form.url, FormField::Url, url_placeholder(selected)))),
+            )
+            .child(field(
+                "int-aliases",
+                "SSH host aliases (optional)",
+                Some("Host names from ~/.ssh/config that remotes use in place of the server, as in git@github-work:org/app.git. Aliases with a matching HostName are found without this.".into()),
+                &form.aliases,
+                FormField::Aliases,
+                "github-work, gitlab-company",
             ))
+            .child(section("Access"))
             .child(field(
                 "int-token",
                 "Access token",
+                Some(format!("{} The token is kept in the system keychain.", token_hint(selected))),
                 &form.token,
                 FormField::Token,
                 if form.editing.is_some() { "Leave empty to keep the saved token" } else { "Paste the token" },
-                focused,
             ))
-            .child(div().text_xs().text_color(theme::fg_muted()).child(format!(
-                "{} The token is kept in the macOS keychain.",
-                token_hint(selected)
-            )))
-            .children(form.error.clone().map(|e| div().text_xs().text_color(theme::danger()).child(e)))
+            .child(
+                div()
+                    .flex()
+                    .child(button("int-token-page", format!("Create a token on {} ↗", selected.label())).text_color(theme::accent()).on_click(
+                        move |_, _, cx| cx.open_url(&token_page),
+                    )),
+            )
+            .children(form.error.clone().map(|e| {
+                div().px_3().py_2().rounded_md().bg(theme::danger_bg()).text_sm().text_color(theme::danger()).child(e)
+            }))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(
-                        outlined("int-save", if form.busy { "Checking…" } else { "Test and save" })
-                            .on_click(cx.listener(|this, _, _, cx| this.save_integration(cx))),
-                    )
+                    .pt_3()
+                    .border_t_1()
+                    .border_color(theme::edge())
+                    .child(div().flex_1().text_xs().text_color(theme::fg_muted()).child("Tab moves between fields. Enter saves."))
                     .child(button("int-cancel", "Cancel").on_click(cx.listener(|this, _, _, cx| {
                         this.integration_form = None;
                         cx.notify();
                     })))
-                    .child(div().text_xs().text_color(theme::fg_muted()).child("Tab moves between fields.")),
+                    .child(
+                        primary("int-save", if form.busy { "Checking…" } else { "Test and save" })
+                            .when(form.busy, |el| el.opacity(0.6))
+                            .on_click(cx.listener(|this, _, _, cx| this.save_integration(cx))),
+                    ),
             );
         Some(panel.into_any_element())
     }
@@ -346,5 +396,18 @@ impl Superior {
         let mut out = vec![list];
         out.extend(self.render_integration_form(window, cx));
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_pages_follow_the_server() {
+        assert_eq!(token_url(Forge::Github, ""), "https://github.com/settings/tokens/new?scopes=repo,read:user&description=Superior");
+        assert!(token_url(Forge::Github, "https://git.corp.io/").starts_with("https://git.corp.io/settings/tokens/new"));
+        assert!(token_url(Forge::Gitlab, "").starts_with("https://gitlab.com/-/user_settings/personal_access_tokens"));
+        assert_eq!(token_url(Forge::Gitea, "https://gitea.x.io"), "https://gitea.x.io/user/settings/applications");
     }
 }

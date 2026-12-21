@@ -38,25 +38,7 @@ pub(super) fn closed_color() -> Hsla {
     theme::c(0x8250df)
 }
 
-/// A filled button for the main action of a view.
-pub(super) fn primary(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>) -> gpui::Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_1()
-        .px_3()
-        .py_1()
-        .rounded_md()
-        .text_sm()
-        .font_weight(FontWeight::MEDIUM)
-        .bg(theme::accent())
-        .text_color(gpui::white())
-        .cursor_pointer()
-        .hover(|s| s.opacity(0.9))
-        .child(label.into())
-}
+pub(super) use super::super::widgets::primary;
 
 /// A centered message with a hint under it.
 pub(super) fn empty_state(title: &str, hint: &str) -> Div {

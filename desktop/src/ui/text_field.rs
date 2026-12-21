@@ -218,8 +218,10 @@ impl TextField {
     /// The field; `focused` draws the accent border and the caret.
     /// Multi-line fields grow with their lines, top aligned.
     pub fn render_field(&self, placeholder: &str, focused: bool) -> Div {
+        // The field fills its container; a narrow container gives a narrow field.
         let frame = div()
             .flex()
+            .w_full()
             .px_2()
             .rounded_md()
             .bg(theme::bar())

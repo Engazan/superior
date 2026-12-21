@@ -20,6 +20,26 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> State
         .child(label.into())
 }
 
+/// A filled button for the main action of a view.
+pub fn primary(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .px_3()
+        .py_1()
+        .rounded_md()
+        .text_sm()
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .bg(theme::accent())
+        .text_color(gpui::white())
+        .cursor_pointer()
+        .hover(|s| s.opacity(0.9))
+        .child(label.into())
+}
+
 pub fn outlined(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
     button(id, label).border_1().border_color(theme::edge())
 }
