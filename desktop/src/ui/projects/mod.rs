@@ -27,6 +27,8 @@ pub struct ProjectsView {
     pub name_error: Option<&'static str>,
     /// Project whose Delete was clicked once.
     pub confirm_delete: Option<String>,
+    /// The colour swatches of the open project are visible.
+    pub color_menu: bool,
     pub loading: bool,
     pub error: Option<String>,
     /// Seconds since the epoch of the last good answer.
@@ -54,6 +56,7 @@ impl ProjectsView {
             renaming: None,
             name_error: None,
             confirm_delete: None,
+            color_menu: false,
             loading: false,
             error: None,
             loaded_at: None,
@@ -157,6 +160,7 @@ impl Superior {
         self.projects.confirm_delete = None;
         self.projects.picker = None;
         self.projects.menu = None;
+        self.projects.color_menu = false;
         cx.notify();
     }
 

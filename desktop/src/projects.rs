@@ -2,6 +2,7 @@
 //! progress of a project is the share of its issues that are closed.
 
 use crate::forge::dashboard::{Item, ItemState};
+use crate::ui::tabs::TabColor;
 use serde::{Deserialize, Serialize};
 
 pub const MAX_NAME: usize = 80;
@@ -11,6 +12,9 @@ pub const MAX_ISSUES: usize = 200;
 pub struct Project {
     pub id: String,
     pub name: String,
+    /// Colour label in the list and on the progress bar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<TabColor>,
     /// In the order that the user chose.
     #[serde(default)]
     pub issues: Vec<ProjectIssue>,
@@ -51,7 +55,7 @@ pub fn validate_name<'a>(name: &str, mut existing: impl Iterator<Item = &'a Proj
 
 impl Project {
     pub fn new(name: String) -> Self {
-        Self { id: crate::state::new_id(), name, issues: Vec::new() }
+        Self { id: crate::state::new_id(), name, color: None, issues: Vec::new() }
     }
 
     pub fn has(&self, id: u64) -> bool {
@@ -150,7 +154,7 @@ mod tests {
     }
 
     fn project(ids: &[u64]) -> Project {
-        Project { id: "p".into(), name: "BlackArea".into(), issues: ids.iter().map(|&i| issue(i)).collect() }
+        Project { id: "p".into(), name: "BlackArea".into(), color: None, issues: ids.iter().map(|&i| issue(i)).collect() }
     }
 
     fn ids(p: &Project) -> Vec<u64> {
@@ -209,5 +213,16 @@ mod tests {
         assert_eq!(issue_task("a/b", &item(3, ItemState::Open, ""), crate::control::MAX_PROMPT), "Implement issue #3 of a/b: new3\nhttps://y/3\n");
         let long = issue_task("a/b", &item(1, ItemState::Open, &"ž".repeat(100)), 80);
         assert!(long.len() <= 80 && long.ends_with('ž'));
+    }
+
+    #[test]
+    fn the_colour_is_saved_and_old_projects_have_none() {
+        let old: Project = serde_json::from_str(r#"{"id":"p","name":"BlackArea"}"#).unwrap();
+        assert_eq!(old.color, None);
+        let mut project = project(&[1]);
+        project.color = Some(TabColor::Teal);
+        let json = serde_json::to_string(&project).unwrap();
+        assert!(json.contains(r#""color":"teal""#));
+        assert_eq!(serde_json::from_str::<Project>(&json).unwrap(), project);
     }
 }

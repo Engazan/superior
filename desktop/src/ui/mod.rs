@@ -42,7 +42,7 @@ mod sidebar_resize;
 mod sidebar_terminals;
 mod tab_bar;
 mod tab_menu;
-mod tabs;
+pub(crate) mod tabs;
 
 pub const SIDEBAR_MIN: f32 = sidebar_resize::MIN_WIDTH;
 pub const SIDEBAR_MAX: f32 = sidebar_resize::MAX_WIDTH;

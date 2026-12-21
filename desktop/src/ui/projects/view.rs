@@ -1,7 +1,8 @@
 //! Projects layout: header, the list of projects with their progress, and
 //! the open project's issues in the user's order (drag a row to move it).
 
-use super::super::widgets::{button, outlined};
+use super::super::tabs::TabColor;
+use super::super::widgets::{button, outlined, Tooltip};
 use super::super::Superior;
 use crate::gitdata::relative_time;
 use crate::icons::{forge_mark, icon};
@@ -38,14 +39,27 @@ impl Render for IssuePreview {
     }
 }
 
-fn progress_bar((closed, total): (usize, usize), height: f32) -> Div {
+/// The project's colour, or the default progress colour.
+fn project_color(project: &Project) -> Hsla {
+    project.color.map_or_else(theme::status, TabColor::solid)
+}
+
+fn color_dot(project: &Project, size: f32) -> Div {
+    let dot = div().flex_none().size(px(size)).rounded_full();
+    match project.color {
+        Some(color) => dot.bg(color.solid()),
+        None => dot.border_1().border_color(theme::fg_muted()),
+    }
+}
+
+fn progress_bar((closed, total): (usize, usize), height: f32, color: Hsla) -> Div {
     let fraction = if total == 0 { 0.0 } else { closed as f32 / total as f32 };
     div()
         .w_full()
         .h(px(height))
         .rounded_full()
         .bg(theme::hover())
-        .child(div().h_full().w(relative(fraction)).rounded_full().bg(theme::status()))
+        .child(div().h_full().w(relative(fraction)).rounded_full().bg(color))
 }
 
 fn closed_color() -> Hsla {
@@ -93,10 +107,11 @@ impl Superior {
                         .flex()
                         .items_center()
                         .gap_2()
+                        .child(color_dot(p, 8.0))
                         .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(p.name.clone()))
                         .child(div().flex_none().text_xs().text_color(theme::fg_muted()).child(format!("{} / {}", progress.0, progress.1))),
                 )
-                .child(progress_bar(progress, 4.0))
+                .child(progress_bar(progress, 4.0, project_color(p)))
         });
         let focused = self.projects.name_focus.is_focused(window);
         let placeholder = if self.projects.renaming.is_some() { "New name, then Enter" } else { "New project, then Enter" };
@@ -130,6 +145,44 @@ impl Superior {
                     )
                     .children(self.projects.name_error.map(|e| div().text_xs().text_color(theme::danger()).child(e))),
             )
+    }
+
+    fn render_color_swatches(&self, project: &Project, cx: &mut Context<Self>) -> Div {
+        let swatches = std::iter::once(None).chain(TabColor::ALL.into_iter().map(Some)).enumerate().map(|(n, color)| {
+            let id = project.id.clone();
+            let selected = project.color == color;
+            div()
+                .id(("project-swatch", n))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(22.0))
+                .rounded_full()
+                .cursor_pointer()
+                .border_2()
+                .border_color(if selected { theme::fg() } else { gpui::transparent_black() })
+                .hover(|s| s.border_color(theme::fg_dim()))
+                .tooltip(Tooltip::text(color.map_or("No colour", TabColor::label)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.projects.color_menu = false;
+                    this.change_project(&id, |p| p.color = color, cx);
+                }))
+                .child(match color {
+                    Some(c) => div().size(px(14.0)).rounded_full().bg(c.solid()),
+                    None => div()
+                        .size(px(14.0))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(theme::fg_muted())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(theme::fg_muted())
+                        .text_xs()
+                        .child("∅"),
+                })
+        });
+        div().flex().items_center().gap_1().children(swatches)
     }
 
     fn render_issue_row(&self, issue: &ProjectIssue, cx: &mut Context<Self>) -> AnyElement {
@@ -204,6 +257,20 @@ impl Superior {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .child(
+                        div()
+                            .id("project-color")
+                            .p_1()
+                            .rounded_full()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(theme::hover()))
+                            .tooltip(Tooltip::text("Colour"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.projects.color_menu ^= true;
+                                cx.notify();
+                            }))
+                            .child(color_dot(project, 12.0)),
+                    )
                     .child(div().flex_1().min_w_0().truncate().text_lg().font_weight(FontWeight::SEMIBOLD).child(project.name.clone()))
                     .child(
                         div()
@@ -224,7 +291,8 @@ impl Superior {
                             .on_click(cx.listener(move |this, _, _, cx| this.delete_project(&delete_id, cx))),
                     ),
             )
-            .child(progress_bar(progress, 6.0));
+            .children(self.projects.color_menu.then(|| self.render_color_swatches(project, cx)))
+            .child(progress_bar(progress, 6.0, project_color(project)));
         let mut rows: Vec<AnyElement> = Vec::new();
         for issue in &project.issues {
             rows.push(self.render_issue_row(issue, cx));
