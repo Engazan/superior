@@ -111,6 +111,26 @@ pub fn percent((closed, total): (usize, usize)) -> usize {
     (closed * 100).checked_div(total).unwrap_or(0)
 }
 
+/// The task text for an agent: the issue reference, its title, URL and
+/// description. The description is cut so the text fits in `limit` bytes.
+pub fn issue_task(repo: &str, item: &Item, limit: usize) -> String {
+    let head = format!("Implement issue #{} of {repo}: {}\n{}\n", item.id, item.title, item.url);
+    let body = item.body.trim();
+    if body.is_empty() {
+        return head;
+    }
+    let intro = "\nDescription:\n";
+    let room = limit.saturating_sub(head.len() + intro.len());
+    if room == 0 {
+        return head;
+    }
+    let mut end = body.len().min(room);
+    while !body.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{head}{intro}{}", &body[..end])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,5 +200,14 @@ mod tests {
         assert!(!p.apply(&[item(2, ItemState::Closed, "")]));
         assert_eq!((p.progress(), percent(p.progress())), ((1, 3), 33));
         assert_eq!(percent((0, 0)), 0);
+    }
+
+    #[test]
+    fn builds_issue_task() {
+        let task = issue_task("a/b", &item(12, ItemState::Open, " Fix it. "), crate::control::MAX_PROMPT);
+        assert_eq!(task, "Implement issue #12 of a/b: new12\nhttps://y/12\n\nDescription:\nFix it.");
+        assert_eq!(issue_task("a/b", &item(3, ItemState::Open, ""), crate::control::MAX_PROMPT), "Implement issue #3 of a/b: new3\nhttps://y/3\n");
+        let long = issue_task("a/b", &item(1, ItemState::Open, &"ž".repeat(100)), 80);
+        assert!(long.len() <= 80 && long.ends_with('ž'));
     }
 }

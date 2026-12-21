@@ -4,15 +4,13 @@
 
 use super::{Session, Superior};
 use crate::agents::{Launch, ProcessSpec};
-use crate::control::{self, server::Call, Failure, Response};
+use crate::control::{self, server::Call, Failure, Response, MAX_PROMPT};
 use crate::state::Target;
 use crate::terminal::Activity;
 use futures::StreamExt;
 use gpui::{App, Context, Task};
 use serde_json::{json, Value};
-
-/// Longest prompt that one request may type.
-const MAX_PROMPT: usize = 64 * 1024;
+use std::time::{Duration, Instant};
 
 fn state_name(activity: Activity) -> &'static str {
     match activity {
@@ -97,6 +95,18 @@ impl Superior {
             }
             "prompt" | "keys" => self.control_type(method, id()?, params, cx),
             "start" => self.control_start(params, cx),
+            "roles" => {
+                let roles: Vec<Value> = self
+                    .state
+                    .agent_roles
+                    .iter()
+                    .map(|r| {
+                        let account = crate::roles::profile_for(r, &self.state.profiles).map(|p| p.label());
+                        json!({ "id": r.id, "name": r.name, "account": account })
+                    })
+                    .collect();
+                Ok(json!({ "roles": roles }))
+            }
             _ => Err(Failure::new("unknown_method", format!("Unknown method {method}."))),
         }
     }
@@ -145,8 +155,25 @@ impl Superior {
     }
 
     /// Type a prompt (text and Enter) or raw keys into a pane.
+    /// The role named in `params["role"]`; `None` when no role is given.
+    fn control_role(&self, params: &Value) -> Result<Option<crate::roles::AgentRole>, Failure> {
+        let Some(id) = params["role"].as_str() else { return Ok(None) };
+        self.state
+            .agent_roles
+            .iter()
+            .find(|r| r.id == id)
+            .cloned()
+            .map(Some)
+            .ok_or_else(|| Failure::new("not_found", format!("No role {id}. Run superior agent roles.")))
+    }
+
     fn control_type(&mut self, method: &str, id: &str, params: &Value, cx: &mut Context<Self>) -> Answer {
-        let text = params["text"].as_str().unwrap_or_default().to_string();
+        let mut text = params["text"].as_str().unwrap_or_default().to_string();
+        if method == "prompt" && !text.trim().is_empty() {
+            if let Some(role) = self.control_role(params)? {
+                text = crate::roles::role_prompt(&role, &text);
+            }
+        }
         let (_, session) = self.control_session(id)?;
         let (uuid, term, state) = (session.uuid.clone(), session.term.clone(), session.activity(cx));
         if session.offline || state == Activity::Exited {
@@ -179,12 +206,46 @@ impl Superior {
         Ok(json!({ "id": uuid, "sent": true }))
     }
 
+    /// Type `text` into the agent of pane `uuid` once its CLI shows the
+    /// prompt. A question (such as "trust this folder?") waits for the user.
+    /// After `READY_TIMEOUT` the text goes to the clipboard instead.
+    pub fn submit_when_ready(&mut self, uuid: String, text: String, cx: &mut Context<Self>) {
+        const READY_TIMEOUT: Duration = Duration::from_secs(120);
+        let started = Instant::now();
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(250)).await;
+            let done = this.update(cx, |this, cx| {
+                let session = this.panes.values_mut().flat_map(|p| p.sessions.iter_mut()).find(|s| s.uuid == uuid);
+                let Some(session) = session else { return true };
+                let failure = match session.activity(cx) {
+                    Activity::Idle | Activity::Done if session.agent_activity.ready() => {
+                        session.agent_activity.mark_seen();
+                        session.term.update(cx, |t, cx| t.submit(&[], &text, cx));
+                        return true;
+                    }
+                    Activity::Exited => "The agent exited before it got the task.",
+                    _ if started.elapsed() > READY_TIMEOUT => "The agent did not show its prompt in 2 minutes.",
+                    _ => return false,
+                };
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                this.notice = Some(format!("{failure} The task is in the clipboard."));
+                cx.notify();
+                true
+            });
+            if done.unwrap_or(true) {
+                break;
+            }
+        })
+        .detach();
+    }
+
     /// Start an agent in a workspace, without moving the user's focus.
     fn control_start(&mut self, params: &Value, cx: &mut Context<Self>) -> Answer {
         let workspace = params["workspace"].as_str().unwrap_or_default();
         let target = self
             .find_target(workspace)
             .ok_or_else(|| Failure::new("not_found", format!("No workspace {workspace}.")))?;
+        let role = self.control_role(params)?;
         let profiles = &self.state.profiles;
         let profile = match (params["profile"].as_str(), params["kind"].as_str()) {
             (Some(name), _) => profiles.iter().find(|p| {
@@ -194,10 +255,10 @@ impl Superior {
                 let of_kind = || profiles.iter().filter(|p| p.provider.key() == kind);
                 of_kind().find(|p| p.builtin).or_else(|| of_kind().next())
             }
-            (None, None) => None,
+            (None, None) => role.as_ref().and_then(|r| crate::roles::profile_for(r, profiles)),
         }
         .cloned()
-        .ok_or_else(|| Failure::new("not_found", "No agent account matches --kind or --profile."))?;
+        .ok_or_else(|| Failure::new("not_found", "No agent account matches --kind, --profile or --role."))?;
         let (uuid, _) = self.launch_at(target, Launch::Agent(profile), cx).map_err(|e| Failure::new("launch_failed", e))?;
         let (target, session) = self.control_session(&uuid)?;
         Ok(self.control_entry(target, session, cx))

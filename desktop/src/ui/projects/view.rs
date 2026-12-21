@@ -168,6 +168,15 @@ impl Superior {
                     .child(issue.title.clone()),
             )
             .when(missing, |el| el.child(div().flex_none().text_xs().text_color(theme::danger()).child("Not found")))
+            .children(self.render_issue_agent(id, cx))
+            .child(
+                outlined(("project-issue-implement", id as usize), "Implement")
+                    .when(self.projects.menu == Some(id), |el| el.border_color(theme::accent()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.toggle_implement_menu(id, cx);
+                    })),
+            )
             .child(
                 button(("project-issue-remove", id as usize), "×").on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -216,7 +225,13 @@ impl Superior {
                     ),
             )
             .child(progress_bar(progress, 6.0));
-        let rows: Vec<AnyElement> = project.issues.iter().map(|issue| self.render_issue_row(issue, cx)).collect();
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for issue in &project.issues {
+            rows.push(self.render_issue_row(issue, cx));
+            if self.projects.menu == Some(issue.id) {
+                rows.push(self.render_implement_menu(issue, cx));
+            }
+        }
         let empty = rows.is_empty().then(|| {
             div().p_6().flex().justify_center().text_color(theme::fg_muted()).child("Add issues from the repository to plan the work.")
         });

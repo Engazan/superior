@@ -20,7 +20,8 @@ Agents (run inside a Superior pane):
   superior agent prompt <pane> <text>|- [--wait] [--timeout MS]
   superior agent keys <pane> <key>...
   superior agent wait <pane> [--until working|waiting|done|idle|settled] [--timeout MS]
-  superior agent start (--kind claude|codex|gemini | --profile NAME) [--workspace ID] [--prompt TEXT] [--wait] [--timeout MS]
+  superior agent start (--kind claude|codex|gemini | --profile NAME | --role ID) [--workspace ID] [--prompt TEXT] [--wait] [--timeout MS]
+  superior agent roles
 
 Skill:
   superior skill print
@@ -218,17 +219,21 @@ fn agent(command: &str, a: &Args) -> Result<Option<Value>, Error> {
             wait_for(&a.pane()?, states, a.number("--timeout")?.map(Duration::from_millis))?
         }
         "start" => {
-            a.only(&["--kind", "--profile", "--workspace", "--prompt", "--wait", "--timeout"])?;
+            a.only(&["--kind", "--profile", "--role", "--workspace", "--prompt", "--wait", "--timeout"])?;
             let workspace = a.value("--workspace").map(String::from).or_else(|| std::env::var(ENV_WORKSPACE).ok());
             let Some(workspace) = workspace else {
                 return Err(usage("Give --workspace, or run it inside a Superior pane."));
             };
-            if a.value("--kind").is_none() && a.value("--profile").is_none() {
-                return Err(usage("Give --kind or --profile."));
+            let role = a.value("--role");
+            if a.value("--kind").is_none() && a.value("--profile").is_none() && role.is_none() {
+                return Err(usage("Give --kind, --profile or --role."));
+            }
+            if role.is_some() && a.value("--prompt").is_none() {
+                return Err(usage("Give --prompt with --role: the role's instructions go before it."));
             }
             let started = call(
                 "start",
-                json!({ "kind": a.value("--kind"), "profile": a.value("--profile"), "workspace": workspace }),
+                json!({ "kind": a.value("--kind"), "profile": a.value("--profile"), "role": role, "workspace": workspace }),
             )?;
             let id = started["id"].as_str().unwrap_or_default().to_string();
             let timeout = a.number("--timeout")?;
@@ -236,7 +241,7 @@ fn agent(command: &str, a: &Args) -> Result<Option<Value>, Error> {
                 Some(text) => {
                     // The CLI must show its prompt before it can take text.
                     wait_ready(&id, timeout)?;
-                    call("prompt", json!({ "id": id, "text": text, "caller": caller }))?;
+                    call("prompt", json!({ "id": id, "text": text, "caller": caller, "role": role }))?;
                     if a.has("--wait") {
                         wait_turn(&id, timeout)?
                     } else {
@@ -245,6 +250,10 @@ fn agent(command: &str, a: &Args) -> Result<Option<Value>, Error> {
                 }
                 None => started,
             }
+        }
+        "roles" => {
+            a.only(&[])?;
+            call("roles", json!({}))?
         }
         other => return Err(usage(format!("Unknown agent command {other}."))),
     };
@@ -410,7 +419,7 @@ mod tests {
     #[test]
     fn the_skill_names_the_commands() {
         assert!(SKILL.starts_with("---\nname: superior"));
-        for command in ["agent list", "agent read", "agent prompt", "agent wait", "agent keys", "agent start"] {
+        for command in ["agent list", "agent read", "agent prompt", "agent wait", "agent keys", "agent start", "agent roles", "--role"] {
             assert!(SKILL.contains(command), "{command}");
         }
     }

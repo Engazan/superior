@@ -22,6 +22,9 @@ pub const ENV_CLI: &str = "SUPERIOR_CLI";
 /// One line of a request or a response may not be longer than this.
 pub const MAX_LINE: usize = 1024 * 1024;
 
+/// Longest prompt that one request may type into a pane.
+pub const MAX_PROMPT: usize = 64 * 1024;
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Endpoint {
     pub port: u16,

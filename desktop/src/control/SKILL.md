@@ -110,7 +110,16 @@ superior agent start --profile work --prompt "Write tests for src/parser.rs" --w
 
 `start` opens a new pane with an agent account in your workspace. Give `--workspace <id>` for a different workspace. `--kind` picks the default account of `claude`, `codex` or `gemini`. `--profile` picks an account by its name, its label or its id. With `--prompt`, the command waits until the agent shows its prompt, then sends the prompt.
 
-Start agents only when the user asks for it.
+Start agents only when the user asks for it. When your instructions make you the orchestrator and tell you to start roles, the user asked for it.
+
+## Start an agent in a role
+
+```bash
+superior agent roles
+superior agent start --role review --prompt "Review the diff of the last commit." --wait --timeout 1800000
+```
+
+`roles` lists the roles that the user set in Superior: `id`, `name` and `account`. `start --role <id>` starts the role's agent account and sends the role's instructions before your prompt. `--role` needs `--prompt`. `--kind` or `--profile` replace the role's account.
 
 ## Safety
 

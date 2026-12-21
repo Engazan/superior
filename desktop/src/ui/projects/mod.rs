@@ -1,6 +1,7 @@
 //! Projects: ordered issue plans of the active workspace, with their
 //! progress. The issues come from the workspace's forge repository.
 
+mod agent;
 mod picker;
 mod view;
 
@@ -13,7 +14,7 @@ use crate::forge::secrets;
 use crate::projects::{self, Project};
 use crate::usage::now_ms;
 use gpui::{Context, FocusHandle};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub struct ProjectsView {
     /// Id of the open project.
@@ -36,6 +37,12 @@ pub struct ProjectsView {
     pub missing: HashSet<u64>,
     request: u64,
     pub picker: Option<Picker>,
+    /// Issue whose Implement menu is open.
+    pub menu: Option<u64>,
+    /// Account picked in the Implement menu in place of the role's default.
+    pub menu_profile: Option<String>,
+    /// (workspace, issue) → pane uuid of the agent started for the issue.
+    pub agents: HashMap<(String, u64), String>,
 }
 
 impl ProjectsView {
@@ -54,6 +61,9 @@ impl ProjectsView {
             missing: HashSet::new(),
             request: 0,
             picker: None,
+            menu: None,
+            menu_profile: None,
+            agents: HashMap::new(),
         }
     }
 }
@@ -146,6 +156,7 @@ impl Superior {
         self.projects.selected = Some(id.to_string());
         self.projects.confirm_delete = None;
         self.projects.picker = None;
+        self.projects.menu = None;
         cx.notify();
     }
 
@@ -165,6 +176,7 @@ impl Superior {
             self.projects.missing.clear();
             self.projects.picker = None;
             self.projects.confirm_delete = None;
+            self.projects.menu = None;
         }
         let mut ids: Vec<u64> = self.active_projects().iter().flat_map(|p| p.issues.iter().map(|i| i.id)).collect();
         ids.sort_unstable();
