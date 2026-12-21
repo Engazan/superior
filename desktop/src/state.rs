@@ -168,6 +168,8 @@ pub struct Settings {
     pub confirm_close_working: bool,
     /// Each workspace and worktree has tabs, each with its own panes.
     pub tabs_enabled: bool,
+    /// Where Cmd-click on a file link opens the file.
+    pub file_links: crate::output_links::FileLinks,
     /// Keyboard shortcuts the user changed (see `shortcuts`).
     pub shortcuts: crate::shortcuts::Overrides,
 }
@@ -217,6 +219,7 @@ impl Default for Settings {
             terminal_padding: 8.0,
             confirm_close_working: true,
             tabs_enabled: true,
+            file_links: Default::default(),
             shortcuts: Default::default(),
         }
     }

@@ -4,6 +4,7 @@
 use super::settings_kit::{block, group, seg, segs, setting};
 use super::widgets::{outlined, toggle};
 use super::Superior;
+use crate::output_links::FileLinks;
 use crate::state::{CursorChoice, FONT_CHOICES, LINE_HEIGHT_CHOICES, PADDING_CHOICES, SCROLLBACK_CHOICES};
 use crate::theme;
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, Hsla};
@@ -150,10 +151,19 @@ impl Superior {
             ],
         );
 
+        let file_links = segs(FileLinks::ALL.into_iter().map(|choice| {
+            seg(choice.label(), choice.label(), s.file_links == choice)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_terminal(|s| s.file_links = choice, cx)))
+        }));
         let behavior = group(
             "Behavior",
             None,
             vec![
+                setting(
+                    "Open file links",
+                    "Cmd-click on a file path. Superior opens files outside the workspace in the default app.",
+                    file_links,
+                ),
                 setting(
                     "Copy on select",
                     "Selecting text with the mouse copies it at once.",

@@ -2,6 +2,7 @@ use std::{
     ops::Range,
     path::{Path, PathBuf},
 };
+use serde::{Deserialize, Serialize};
 use url::Url;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -93,6 +94,60 @@ fn file_location(text: &str) -> (&str, Option<(u32, u32)>) {
         }
     }
     (text, None)
+}
+
+/// Where Cmd-click (Ctrl-click) opens a file link.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FileLinks {
+    /// The Files panel; files outside the workspace open in the default app.
+    #[default]
+    Superior,
+    /// The default app of the system for this file type.
+    System,
+}
+
+impl FileLinks {
+    pub const ALL: [FileLinks; 2] = [FileLinks::Superior, FileLinks::System];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FileLinks::Superior => "In Superior",
+            FileLinks::System => "In the default app",
+        }
+    }
+}
+
+/// File types that the system runs or installs instead of showing.
+const LAUNCHERS: &[&str] = &[
+    "app", "action", "applescript", "appimage", "bash", "bat", "cmd", "com", "command", "cpl", "csh",
+    "desktop", "dmg", "exe", "fish", "hta", "inetloc", "jar", "js", "jse", "lnk", "mpkg", "msi", "pkg",
+    "pl", "ps1", "py", "rb", "reg", "run", "scpt", "scr", "sh", "terminal", "tool", "url", "vbs",
+    "webloc", "workflow", "wsf", "zsh",
+];
+
+/// The real path of `path` (relative paths start at `root`) when the
+/// default app may open it: an existing regular file that does not run.
+pub(crate) fn system_openable(root: &Path, path: &Path) -> Result<PathBuf, &'static str> {
+    let file = root.join(path).canonicalize().map_err(|_| "does not exist")?;
+    let metadata = std::fs::metadata(&file).map_err(|_| "does not exist")?;
+    if !metadata.is_file() {
+        return Err("is not a file");
+    }
+    let runs = [path, file.as_path()].iter().any(|path| {
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| LAUNCHERS.contains(&ext.to_ascii_lowercase().as_str()))
+    });
+    #[cfg(unix)]
+    let runs = runs || {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    };
+    if runs {
+        return Err("is a program, so Superior does not open it");
+    }
+    Ok(file)
 }
 
 pub(crate) fn workspace_relative(root: &Path, path: &Path) -> Option<PathBuf> {
@@ -207,6 +262,32 @@ mod tests {
         let text = "Žltý (https://example.test/a_(b)), or `src/main.rs:5`.";
         let spans: Vec<_> = plain_links(text).map(|(range, _)| &text[range]).collect();
         assert_eq!(spans, ["https://example.test/a_(b)", "src/main.rs:5"]);
+    }
+
+    #[test]
+    fn the_default_app_opens_only_files_that_do_not_run() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::write(root.join("notes.md"), "x").unwrap();
+        std::fs::write(root.join("run.command"), "x").unwrap();
+        std::fs::create_dir(root.join("dir")).unwrap();
+        assert_eq!(
+            system_openable(root, Path::new("notes.md")),
+            Ok(root.canonicalize().unwrap().join("notes.md"))
+        );
+        assert!(system_openable(root, Path::new("run.command")).is_err());
+        assert!(system_openable(root, Path::new("dir")).is_err());
+        assert!(system_openable(root, Path::new("missing.md")).is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let tool = root.join("tool.txt");
+            std::fs::write(&tool, "x").unwrap();
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(system_openable(root, &tool).is_err());
+            std::os::unix::fs::symlink(root.join("run.command"), root.join("link.md")).unwrap();
+            assert!(system_openable(root, Path::new("link.md")).is_err());
+        }
     }
 
     #[test]

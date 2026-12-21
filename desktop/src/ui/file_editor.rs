@@ -2,7 +2,7 @@ use super::{AppMode, Superior};
 use crate::{
     file_content::{self, FileContent, Snapshot},
     file_types::{self, FileType},
-    output_links::{workspace_relative, OutputLink},
+    output_links::{workspace_relative, FileLinks, OutputLink},
     state::Target,
 };
 use gpui::{
@@ -161,28 +161,45 @@ impl Superior {
         let Some(root) = self.state.target_path(target) else {
             return;
         };
+        if self.state.settings.file_links == FileLinks::System {
+            self.open_with_system(&root, path, cx);
+            return;
+        }
         let relative = workspace_relative(&root, path);
         let file = relative.filter(|path| {
             crate::project_files::checked_path(&root, path).is_ok_and(|path| {
                 std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
             })
         });
+        // Files outside the workspace open in the default app.
         let Some(file) = file else {
-            self.notice = Some(format!("Cannot open {} in this workspace.", path.display()));
-            cx.notify();
+            self.open_with_system(&root, path, cx);
             return;
         };
         if self.state.active_target().as_ref() != Some(target) {
             self.select_target(target, window, cx);
         }
         if self.available_mode(AppMode::Files) != AppMode::Files {
-            self.notice = Some("Enable Files in the workspace layout to open this link.".into());
-            cx.notify();
+            self.open_with_system(&root, path, cx);
             return;
         }
         self.notice = None;
         let position = position.map(|(line, character)| Position { line, character });
         self.open_file_at(file, position, window, cx);
+    }
+
+    /// Opens `path` in the default app of the system, if it does not run.
+    fn open_with_system(&mut self, root: &Path, path: &Path, cx: &mut Context<Self>) {
+        match crate::output_links::system_openable(root, path) {
+            Ok(file) => {
+                self.notice = None;
+                cx.open_with_system(&file);
+            }
+            Err(reason) => {
+                self.notice = Some(format!("Cannot open {}: the file {reason}.", path.display()));
+            }
+        }
+        cx.notify();
     }
 
     fn open_file_at(
