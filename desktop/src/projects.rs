@@ -115,6 +115,36 @@ pub fn percent((closed, total): (usize, usize)) -> usize {
     (closed * 100).checked_div(total).unwrap_or(0)
 }
 
+/// The issue ids of `project` in its order, for example `12, 15, 7`.
+pub fn export_ids(project: &Project) -> String {
+    project.issues.iter().map(|i| i.id.to_string()).collect::<Vec<_>>().join(", ")
+}
+
+/// Issue ids from text such as `12, #15, 7`: commas or white space between
+/// them, a `#` is allowed. Keeps the first of repeated ids.
+pub fn parse_ids(text: &str) -> Result<Vec<u64>, String> {
+    let mut ids = Vec::new();
+    for token in text.split(|c: char| c == ',' || c == ';' || c.is_whitespace()).filter(|t| !t.is_empty()) {
+        let id = token
+            .strip_prefix('#')
+            .unwrap_or(token)
+            .parse::<u64>()
+            .ok()
+            .filter(|id| *id > 0)
+            .ok_or_else(|| format!("\"{token}\" is not an issue number."))?;
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if ids.is_empty() {
+        return Err("Enter issue numbers, for example 12, 15, 7.".into());
+    }
+    if ids.len() > MAX_ISSUES {
+        return Err(format!("Import at most {MAX_ISSUES} issues at a time."));
+    }
+    Ok(ids)
+}
+
 /// The branch for an issue's worktree, for example `issue-12-fix-the-login`.
 pub fn issue_branch(id: u64, title: &str) -> String {
     let mut words = String::new();
@@ -253,5 +283,18 @@ mod tests {
         for name in [issue_branch(12, "a/b..c"), long] {
             assert!(crate::git::valid_branch(&name), "{name}");
         }
+    }
+
+    #[test]
+    fn ids_export_and_import_in_order() {
+        let p = project(&[12, 15, 7]);
+        assert_eq!(export_ids(&p), "12, 15, 7");
+        assert_eq!(parse_ids(&export_ids(&p)), Ok(vec![12, 15, 7]));
+        assert_eq!(parse_ids(" #3,4 ;5\n3,, "), Ok(vec![3, 4, 5]));
+        assert!(parse_ids("12, abc").unwrap_err().contains("abc"));
+        assert!(parse_ids("0").is_err());
+        assert!(parse_ids(" , ").is_err());
+        let many = (1..=MAX_ISSUES as u64 + 1).map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+        assert!(parse_ids(&many).is_err());
     }
 }

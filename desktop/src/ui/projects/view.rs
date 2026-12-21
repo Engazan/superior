@@ -281,6 +281,16 @@ impl Superior {
                     .when(self.projects.picker.is_none(), |el| {
                         el.child(outlined("project-add-issues", "Add issues").on_click(cx.listener(|this, _, window, cx| this.open_issue_picker(window, cx))))
                     })
+                    .children(self.projects.exported.clone().map(|text| div().text_xs().text_color(theme::fg_muted()).child(text)))
+                    .child({
+                        let id = project.id.clone();
+                        button("project-export", "Export").on_click(cx.listener(move |this, _, _, cx| this.export_project(&id, cx)))
+                    })
+                    .child(
+                        button("project-import", "Import")
+                            .when(self.projects.import.is_some(), |el| el.text_color(theme::accent()))
+                            .on_click(cx.listener(|this, _, window, cx| this.toggle_import(window, cx))),
+                    )
                     .child(button("project-rename", "Rename").on_click(cx.listener(move |this, _, window, cx| {
                         this.start_rename(&rename_id, cx);
                         window.focus(&this.projects.name_focus);
@@ -309,6 +319,7 @@ impl Superior {
             .flex_1()
             .min_w_0()
             .child(header)
+            .children(self.render_import(window, cx))
             .children(self.render_issue_picker(&project.id, window, cx))
             .child(div().id("project-issues").flex().flex_col().flex_1().overflow_y_scroll().children(empty).children(rows))
     }

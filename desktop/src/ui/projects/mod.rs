@@ -3,9 +3,11 @@
 
 mod agent;
 mod picker;
+mod transfer;
 mod view;
 
 pub use picker::Picker;
+pub use transfer::ImportForm;
 
 use super::text_field::TextField;
 use super::{AppMode, Superior};
@@ -50,6 +52,9 @@ pub struct ProjectsView {
     pub missing: HashSet<u64>,
     request: u64,
     pub picker: Option<Picker>,
+    pub import: Option<ImportForm>,
+    /// What the last Export copied, shown in the header.
+    pub exported: Option<String>,
     /// Issue whose Implement menu is open.
     pub menu: Option<u64>,
     /// Account picked in the Implement menu in place of the role's default.
@@ -77,6 +82,8 @@ impl ProjectsView {
             missing: HashSet::new(),
             request: 0,
             picker: None,
+            import: None,
+            exported: None,
             menu: None,
             menu_profile: None,
             menu_place: Place::Current,
@@ -175,6 +182,8 @@ impl Superior {
         self.projects.picker = None;
         self.projects.menu = None;
         self.projects.color_menu = false;
+        self.projects.import = None;
+        self.projects.exported = None;
         cx.notify();
     }
 
@@ -193,6 +202,8 @@ impl Superior {
             self.projects.loaded_at = None;
             self.projects.missing.clear();
             self.projects.picker = None;
+            self.projects.import = None;
+            self.projects.exported = None;
             self.projects.confirm_delete = None;
             self.projects.menu = None;
         }
