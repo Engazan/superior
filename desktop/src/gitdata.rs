@@ -98,12 +98,13 @@ fn parse_commit(fields: &[&str]) -> Option<Commit> {
     })
 }
 
-/// The newest commits of HEAD and every branch, children before parents.
+/// The newest commits of HEAD, children before parents. Worktrees share one
+/// repository, so only HEAD tells their histories apart.
 pub fn log(repo: &Path, limit: usize) -> Result<Vec<Commit>, String> {
     let format = format!("--format=%H{SEP}%an{SEP}%at{SEP}%s{SEP}%P{SEP}%D{END}");
     let raw = git(
         repo,
-        &["log", "--date-order", "--decorate=short", "HEAD", "--branches", "--remotes", &format, &format!("-n{limit}")],
+        &["log", "--date-order", "--decorate=short", "HEAD", &format, &format!("-n{limit}")],
     )?;
     Ok(raw
         .split(END)
@@ -422,5 +423,27 @@ mod tests {
         assert_eq!(file_counts(&root).unwrap(), FileCounts { changed: 2, deleted: 1 });
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn each_worktree_has_its_own_history() {
+        let base = std::env::temp_dir().join(format!("superior-gitdata-wt-{}", std::process::id()));
+        let (root, tree) = (base.join("main"), base.join("feature"));
+        std::fs::create_dir_all(&root).unwrap();
+        let run = |dir: &Path, args: &[&str]| git(dir, args).unwrap();
+        run(&root, &["init", "-q", "-b", "main"]);
+        run(&root, &["config", "user.name", "T"]);
+        run(&root, &["config", "user.email", "t@t"]);
+        std::fs::write(root.join("a.txt"), "one\n").unwrap();
+        commit_all(&root, "base", "").unwrap();
+        run(&root, &["worktree", "add", "-q", "-b", "feature", tree.to_str().unwrap()]);
+        std::fs::write(tree.join("b.txt"), "two\n").unwrap();
+        commit_all(&tree, "on feature", "").unwrap();
+        std::fs::write(root.join("a.txt"), "one\nmain\n").unwrap();
+        commit_all(&root, "on main", "").unwrap();
+        let titles = |dir: &Path| log(dir, 10).unwrap().into_iter().map(|c| c.title).collect::<Vec<_>>();
+        assert_eq!(titles(&root), ["on main", "base"]);
+        assert_eq!(titles(&tree), ["on feature", "base"]);
+        std::fs::remove_dir_all(base).unwrap();
     }
 }
