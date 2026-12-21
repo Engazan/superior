@@ -5,6 +5,26 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.51.0] - 2026-12-21
+
+### Added
+
+- Choose where Cmd-click opens a file link: in Superior or in the default app. Files outside the workspace open in the default app.
+- Give a project a colour label.
+- Choose the account and the worktree when you implement a project issue. A new worktree gets its own branch for the issue.
+- Export and import the issues of a project as numbers separated by commas.
+- Search the issues of a project by title or number, and hide the done issues.
+
+### Changed
+
+- Redesign the Projects view and the Implement panel.
+
+### Fixed
+
+- Show the history of the selected worktree in the Git tab.
+- Keep the Edit and Remove buttons of agent roles visible in Settings.
+- Start role agents on the account of the agent that starts them, when the role has no account.
+
 ## [0.50.0] - 2026-12-21
 
 ### Added
