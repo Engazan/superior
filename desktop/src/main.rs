@@ -19,6 +19,7 @@ mod process;
 mod project_files;
 mod projects;
 mod relay;
+mod roles;
 mod shortcuts;
 mod icons;
 mod usage;

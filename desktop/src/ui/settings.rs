@@ -57,6 +57,7 @@ impl Superior {
             SettingsSection::Terminal => self.render_terminal_settings(cx),
             SettingsSection::TerminalPresets => vec![self.render_terminal_presets(cx)],
             SettingsSection::Agents => self.render_agent_settings(cx),
+            SettingsSection::AgentRoles => vec![self.render_agent_roles(cx)],
             SettingsSection::Integrations => self.render_integration_settings(window, cx),
             SettingsSection::Mobile => self.render_mobile_settings(cx),
             SettingsSection::Shortcuts => self.render_shortcut_settings(cx),
@@ -149,6 +150,7 @@ pub enum SettingsSection {
     Terminal,
     TerminalPresets,
     Agents,
+    AgentRoles,
     Integrations,
     Mobile,
     Shortcuts,
@@ -156,12 +158,13 @@ pub enum SettingsSection {
 }
 
 impl SettingsSection {
-    pub const ALL: [SettingsSection; 8] = [
+    pub const ALL: [SettingsSection; 9] = [
         SettingsSection::General,
         SettingsSection::Terminal,
         SettingsSection::TerminalPresets,
         SettingsSection::Shortcuts,
         SettingsSection::Agents,
+        SettingsSection::AgentRoles,
         SettingsSection::Integrations,
         SettingsSection::Mobile,
         SettingsSection::Layout,
@@ -173,6 +176,7 @@ impl SettingsSection {
             SettingsSection::Terminal => "Terminal",
             SettingsSection::TerminalPresets => "Terminal presets",
             SettingsSection::Agents => "Agents",
+            SettingsSection::AgentRoles => "Agent roles",
             SettingsSection::Integrations => "Integrations",
             SettingsSection::Mobile => "Mobile",
             SettingsSection::Shortcuts => "Keyboard shortcuts",
@@ -186,6 +190,7 @@ impl SettingsSection {
             SettingsSection::Terminal => "›_",
             SettingsSection::TerminalPresets => "⊞",
             SettingsSection::Agents => "✳",
+            SettingsSection::AgentRoles => "◎",
             SettingsSection::Integrations => "⇄",
             SettingsSection::Mobile => "▯",
             SettingsSection::Shortcuts => "⌘",
@@ -199,6 +204,7 @@ impl SettingsSection {
             SettingsSection::Terminal => "Shortcuts, font, cursor, shell",
             SettingsSection::TerminalPresets => "Saved launch commands",
             SettingsSection::Agents => "Launch, accounts",
+            SettingsSection::AgentRoles => "Orchestrator, backend, review…",
             SettingsSection::Integrations => "GitHub, GitLab, Gitea",
             SettingsSection::Mobile => "Phone access via relay",
             SettingsSection::Shortcuts => "Keys for commands",

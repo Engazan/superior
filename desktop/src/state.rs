@@ -273,6 +273,10 @@ pub struct AppState {
     pub onboarded: bool,
     /// Profile ids in the order the footer shows them.
     pub footer_order: Vec<String>,
+    /// Agent roles for Projects and `superior agent start --role`.
+    pub agent_roles: Vec<crate::roles::AgentRole>,
+    /// The default roles were added once; the user may delete them all.
+    pub roles_seeded: bool,
 }
 
 pub fn home_dir() -> PathBuf {
@@ -388,6 +392,10 @@ impl AppState {
         }
         self.profiles.sort_by_key(|p| (p.provider, !p.builtin));
         self.settings.font_size = self.settings.font_size.clamp(8.0, 32.0);
+        if !self.roles_seeded {
+            self.agent_roles = crate::roles::defaults();
+            self.roles_seeded = true;
+        }
         self.normalize_profiles();
         let visible = self.visible_ids();
         let active_ok = self.active_workspace.as_ref().is_some_and(|id| visible.contains(id));
@@ -613,6 +621,18 @@ mod tests {
         assert!(state.active_layout().is_enabled(AppMode::Files));
         state.workspace_mut(&id).unwrap().layout_override = None;
         assert!(!state.active_layout().is_enabled(AppMode::Files));
+    }
+
+    #[test]
+    fn old_states_get_the_default_roles_once() {
+        let mut state = AppState::decode_saved(r#"{"workspaces":[{"id":"a","name":"A","path":"a"}]}"#).unwrap();
+        assert!(state.agent_roles.is_empty() && state.workspaces[0].projects.is_empty());
+        state.normalize();
+        assert_eq!(state.agent_roles, crate::roles::defaults());
+        state.agent_roles.clear();
+        let mut state = AppState::decode_saved(&serde_json::to_string(&state).unwrap()).unwrap();
+        state.normalize();
+        assert!(state.agent_roles.is_empty());
     }
 
     #[test]

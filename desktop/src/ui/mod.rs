@@ -31,6 +31,7 @@ mod settings_agents;
 mod settings_kit;
 mod settings_mobile;
 mod settings_presets;
+mod settings_roles;
 mod settings_shortcuts;
 mod settings_terminal;
 mod side_modules;
@@ -163,6 +164,7 @@ pub struct Superior {
     file_explorer: Option<file_explorer::FileExplorer>,
     file_editor: file_editor::FileEditor,
     terminal_preset_form: Option<settings_presets::TerminalPresetForm>,
+    role_form: Option<settings_roles::RoleForm>,
     pub integration_form: Option<settings_integrations::IntegrationForm>,
     /// Workspace id → its forge repository, when one integration hosts it.
     pub forge_projects: HashMap<String, crate::forge::ForgeBinding>,
@@ -297,6 +299,7 @@ impl Superior {
             file_explorer: None,
             file_editor: file_editor::FileEditor::default(),
             terminal_preset_form: None,
+            role_form: None,
             integration_form: None,
             forge_projects: HashMap::new(),
             forge_resolution: None,
@@ -422,6 +425,7 @@ impl Superior {
 
     pub fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.terminal_preset_form = None;
+        self.role_form = None;
         self.stop_recording(cx);
         self.shortcut_note = None;
         self.layout_feedback = None;
@@ -612,6 +616,7 @@ impl Render for Superior {
             .children(self.render_profile_menu(cx))
             .children(self.render_add_project(cx))
             .children(self.render_terminal_preset_form(window, cx))
+            .children(self.render_role_form(window, cx))
             .children(self.render_sidebar_menu(window, cx))
             .children(self.render_file_overlays(cx))
             .children(self.render_tab_menu(cx))
