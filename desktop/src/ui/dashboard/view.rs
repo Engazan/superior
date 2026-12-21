@@ -24,7 +24,7 @@ fn state_style(item: &Item) -> (&'static str, Hsla, &'static str) {
     }
 }
 
-fn label_chip(label: &Label) -> Div {
+pub(in crate::ui) fn label_chip(label: &Label) -> Div {
     let color = label.color.map(theme::c).unwrap_or_else(theme::fg_muted);
     div()
         .flex()

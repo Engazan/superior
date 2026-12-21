@@ -2,7 +2,7 @@
 //! workspace's repository (GitHub, GitLab or Gitea).
 
 mod tiles;
-mod view;
+pub(in crate::ui) mod view;
 
 pub use tiles::DashView;
 
