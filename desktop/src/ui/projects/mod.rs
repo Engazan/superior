@@ -16,6 +16,17 @@ use crate::usage::now_ms;
 use gpui::{Context, FocusHandle};
 use std::collections::{HashMap, HashSet};
 
+/// Where an issue's agent works.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// The workspace or worktree open in the sidebar.
+    Current,
+    /// A worktree on the issue's own branch; made when it does not exist.
+    IssueWorktree,
+    /// A worktree of the workspace, by id.
+    Worktree(String),
+}
+
 pub struct ProjectsView {
     /// Id of the open project.
     pub selected: Option<String>,
@@ -43,6 +54,8 @@ pub struct ProjectsView {
     pub menu: Option<u64>,
     /// Account picked in the Implement menu in place of the role's default.
     pub menu_profile: Option<String>,
+    /// Where the Implement menu starts the agent.
+    pub menu_place: Place,
     /// (workspace, issue) → pane uuid of the agent started for the issue.
     pub agents: HashMap<(String, u64), String>,
 }
@@ -66,6 +79,7 @@ impl ProjectsView {
             picker: None,
             menu: None,
             menu_profile: None,
+            menu_place: Place::Current,
             agents: HashMap::new(),
         }
     }

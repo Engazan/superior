@@ -4,12 +4,16 @@
 
 use super::super::sidebar::activity_style;
 use super::super::Superior;
+use super::Place;
+use crate::git::{self, WorktreeBranch};
+use crate::state::Target;
+use std::path::{Path, PathBuf};
 use crate::agents::Launch;
 use crate::control::MAX_PROMPT;
 use crate::forge::dashboard::{self, Item, ItemState, Kind};
 use crate::forge::secrets;
 use crate::icons::provider_icon;
-use crate::projects::{issue_task, ProjectIssue};
+use crate::projects::{issue_branch, issue_task, ProjectIssue};
 use crate::roles::{self, AgentRole};
 use crate::terminal::Activity;
 use crate::theme;
@@ -26,6 +30,18 @@ fn prompt(role: &AgentRole, all: &[AgentRole], profiles: &[crate::state::AgentPr
     };
     let room = MAX_PROMPT.saturating_sub(wrap("").len());
     wrap(&issue_task(repo, item, room))
+}
+
+/// A worktree on `branch`: the local branch when it exists, else a new
+/// branch from the repository's HEAD.
+fn issue_worktree(repo: &Path, branch: &str) -> Result<PathBuf, String> {
+    let local = git::list_branches(repo)?.into_iter().find(|b| !b.remote && b.name == branch);
+    let branch = match local {
+        Some(b) if b.checked_out => return Err(format!("{branch} is checked out in another folder.")),
+        Some(b) => WorktreeBranch::Existing(b),
+        None => WorktreeBranch::New { name: branch.to_string(), base: None },
+    };
+    git::add_worktree(repo, &branch)
 }
 
 /// An item from the cached issue, for when the forge cannot be read.
@@ -74,36 +90,71 @@ impl Superior {
         let open = self.projects.menu == Some(issue);
         self.projects.menu = (!open).then_some(issue);
         self.projects.menu_profile = None;
+        self.projects.menu_place = Place::Current;
         cx.notify();
     }
 
     fn implement_issue(&mut self, issue: ProjectIssue, role: AgentRole, window: &mut Window, cx: &mut Context<Self>) {
         self.projects.menu = None;
+        let place = std::mem::replace(&mut self.projects.menu_place, Place::Current);
         let profiles = self.state.profiles.clone();
         let chosen = self.projects.menu_profile.take();
         let profile = chosen
             .and_then(|id| profiles.iter().find(|p| p.id == id).cloned())
             .or_else(|| roles::profile_for(&role, &profiles).cloned());
-        let (Some(profile), Some((integration, repo)), Some(target)) =
+        let (Some(profile), Some((integration, repo)), Some(active)) =
             (profile, self.active_forge(), self.state.active_target())
         else {
             self.notice = Some("Add an agent account in Settings → Agents, and open a linked workspace.".into());
             cx.notify();
             return;
         };
+        let workspace = active.workspace.clone();
+        let Some(ws) = self.state.workspace(&workspace) else { return };
+        let worktree = |id: &str| Target { workspace: workspace.clone(), worktree: Some(id.to_string()) };
+        // Some(target) runs there; None makes the issue's worktree first.
+        let (target, create) = match place {
+            Place::Current => (Some(active), None),
+            Place::Worktree(id) if ws.worktrees.iter().any(|w| w.id == id) => (Some(worktree(&id)), None),
+            Place::Worktree(_) => (Some(active), None),
+            Place::IssueWorktree => {
+                let branch = issue_branch(issue.id, &issue.title);
+                match ws.worktrees.iter().find(|w| w.branch == branch) {
+                    Some(w) => (Some(worktree(&w.id)), None),
+                    None => (None, Some((ws.path.clone(), branch))),
+                }
+            }
+        };
         let all = self.state.agent_roles.clone();
-        let workspace = target.workspace.clone();
         let id = issue.id;
         let fetch = cx.background_executor().spawn(async move {
-            let token = secrets::load(&integration.id)?;
-            dashboard::issues_by_id(&integration, &token, &repo, &[id]).ok()?.pop().map(|item| (repo, item))
+            let made = create.map(|(path, branch)| issue_worktree(&path, &branch).map(|dir| (branch, dir)));
+            let token = secrets::load(&integration.id);
+            let item = token.and_then(|token| dashboard::issues_by_id(&integration, &token, &repo, &[id]).ok()?.pop());
+            (repo, item, made)
         });
-        let repo = self.active_forge().map(|(_, r)| r).unwrap_or_default();
         cx.spawn_in(window, async move |this, cx| {
+            let (repo, item, made) = fetch.await;
             // The cached title still makes a task when the forge cannot be read.
-            let (repo, item) = fetch.await.unwrap_or_else(|| (repo, cached_item(&issue)));
+            let item = item.unwrap_or_else(|| cached_item(&issue));
             let text = prompt(&role, &all, &profiles, &repo, &item);
             let _ = this.update_in(cx, |this, window, cx| {
+                let target = match (target, made) {
+                    (Some(target), _) => target,
+                    (None, Some(Ok((branch, dir)))) => {
+                        let Some(target) = this.state.add_worktree(&workspace, branch, dir) else { return };
+                        this.select_target(&target, window, cx);
+                        this.refresh_branches();
+                        target
+                    }
+                    (None, Some(Err(err))) => {
+                        this.notice = Some(format!("Cannot create the worktree: {err}"));
+                        cx.notify();
+                        return;
+                    }
+                    (None, None) => return,
+                };
+                this.notice = None;
                 match this.launch_at(target, Launch::Agent(profile), cx) {
                     Ok((uuid, _)) => {
                         this.projects.agents.insert((workspace, id), uuid.clone());
@@ -116,6 +167,7 @@ impl Superior {
             });
         })
         .detach();
+        cx.notify();
     }
 
     /// The role menu under an issue row.
@@ -160,6 +212,47 @@ impl Superior {
                         cx.notify();
                     }))
             }));
+        let place = self.projects.menu_place.clone();
+        let current = self.state.active_target();
+        let current_label = match current.as_ref().and_then(|t| t.worktree.as_ref().map(|w| (t, w))) {
+            Some((t, w)) => self.state.workspace(&t.workspace).and_then(|ws| ws.worktrees.iter().find(|x| &x.id == w)).map(|w| w.branch.clone()),
+            None => Some("Workspace".to_string()),
+        };
+        let worktrees: Vec<(String, String)> = current
+            .as_ref()
+            .and_then(|t| self.state.workspace(&t.workspace))
+            .map(|ws| {
+                ws.worktrees
+                    .iter()
+                    .filter(|w| current.as_ref().and_then(|t| t.worktree.as_ref()) != Some(&w.id))
+                    .map(|w| (w.id.clone(), w.branch.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let pick = |place: Place| {
+            cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                this.projects.menu_place = place.clone();
+                cx.notify();
+            })
+        };
+        let places = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .child(div().text_xs().text_color(theme::fg_muted()).child("Where"))
+            .child(
+                chip("implement-place-current".into(), format!("Here · {}", current_label.unwrap_or_default()), None, place == Place::Current)
+                    .on_click(pick(Place::Current)),
+            )
+            .child(
+                chip("implement-place-issue".into(), format!("Issue worktree · {}", issue_branch(issue.id, &issue.title)), None, place == Place::IssueWorktree)
+                    .on_click(pick(Place::IssueWorktree)),
+            )
+            .children(worktrees.into_iter().map(|(id, branch)| {
+                let on = place == Place::Worktree(id.clone());
+                chip(format!("implement-place-{id}").into(), format!("Worktree · {branch}"), None, on).on_click(pick(Place::Worktree(id)))
+            }));
         let roles = self.state.agent_roles.iter().enumerate().map(|(ix, role)| {
             let account = chosen
                 .as_ref()
@@ -202,6 +295,7 @@ impl Superior {
             .border_color(theme::edge())
             .bg(theme::bar())
             .child(accounts)
+            .child(places)
             .children(empty.map(|text| div().text_xs().text_color(theme::fg_muted()).child(text)))
             .child(div().flex().flex_col().children(roles))
             .into_any_element()

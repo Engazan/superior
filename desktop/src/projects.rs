@@ -115,6 +115,23 @@ pub fn percent((closed, total): (usize, usize)) -> usize {
     (closed * 100).checked_div(total).unwrap_or(0)
 }
 
+/// The branch for an issue's worktree, for example `issue-12-fix-the-login`.
+pub fn issue_branch(id: u64, title: &str) -> String {
+    let mut words = String::new();
+    for c in title.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_alphanumeric() {
+            words.push(c);
+        } else if !words.ends_with('-') {
+            words.push('-');
+        }
+        if words.len() >= 40 {
+            break;
+        }
+    }
+    let words = words.trim_matches('-');
+    if words.is_empty() { format!("issue-{id}") } else { format!("issue-{id}-{words}") }
+}
+
 /// The task text for an agent: the issue reference, its title, URL and
 /// description. The description is cut so the text fits in `limit` bytes.
 pub fn issue_task(repo: &str, item: &Item, limit: usize) -> String {
@@ -224,5 +241,17 @@ mod tests {
         let json = serde_json::to_string(&project).unwrap();
         assert!(json.contains(r#""color":"teal""#));
         assert_eq!(serde_json::from_str::<Project>(&json).unwrap(), project);
+    }
+
+    #[test]
+    fn issue_branches_are_short_valid_names() {
+        assert_eq!(issue_branch(12, "Fix the login: OAuth (v2)!"), "issue-12-fix-the-login-oauth-v2");
+        assert_eq!(issue_branch(3, "Žltý kôň"), "issue-3-lt-k");
+        assert_eq!(issue_branch(4, "…"), "issue-4");
+        let long = issue_branch(5, &"word ".repeat(30));
+        assert!(long.len() <= "issue-5-".len() + 41, "{long}");
+        for name in [issue_branch(12, "a/b..c"), long] {
+            assert!(crate::git::valid_branch(&name), "{name}");
+        }
     }
 }
