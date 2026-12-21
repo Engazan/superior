@@ -4,6 +4,7 @@
 mod agent;
 mod picker;
 mod detail;
+mod implement;
 mod rows;
 mod transfer;
 mod view;
@@ -25,8 +26,9 @@ use std::collections::{HashMap, HashSet};
 pub enum Place {
     /// The workspace or worktree open in the sidebar.
     Current,
-    /// A worktree on the issue's own branch; made when it does not exist.
-    IssueWorktree,
+    /// A new worktree on the branch typed in the Implement panel. A
+    /// worktree that has this branch already is used instead.
+    NewWorktree,
     /// A worktree of the workspace, by id.
     Worktree(String),
 }
@@ -70,6 +72,12 @@ pub struct ProjectsView {
     pub menu_profile: Option<String>,
     /// Where the Implement menu starts the agent.
     pub menu_place: Place,
+    /// Branch of a new worktree, prefilled from the issue.
+    pub menu_branch: TextField,
+    pub menu_branch_focus: FocusHandle,
+    pub menu_branch_error: Option<&'static str>,
+    /// The role picked in the Implement panel.
+    pub menu_role: Option<String>,
     /// (workspace, issue) → pane uuid of the agent started for the issue.
     pub agents: HashMap<(String, u64), String>,
 }
@@ -100,6 +108,10 @@ impl ProjectsView {
             menu: None,
             menu_profile: None,
             menu_place: Place::Current,
+            menu_branch: TextField::default(),
+            menu_branch_focus: cx.focus_handle(),
+            menu_branch_error: None,
+            menu_role: None,
             agents: HashMap::new(),
         }
     }

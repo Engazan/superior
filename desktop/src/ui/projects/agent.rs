@@ -4,6 +4,7 @@
 
 use super::super::sidebar::activity_style;
 use super::super::Superior;
+use super::super::tab_place::TabPlace;
 use super::Place;
 use crate::git::{self, WorktreeBranch};
 use crate::state::Target;
@@ -12,12 +13,11 @@ use crate::agents::Launch;
 use crate::control::MAX_PROMPT;
 use crate::forge::dashboard::{self, Item, ItemState, Kind};
 use crate::forge::secrets;
-use crate::icons::provider_icon;
 use crate::projects::{issue_branch, issue_task, ProjectIssue};
 use crate::roles::{self, AgentRole};
 use crate::terminal::Activity;
 use crate::theme;
-use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, SharedString, Window};
+use gpui::{div, prelude::*, px, AnyElement, Context, Window};
 
 /// The prompt for `role`: the issue text is cut so the whole fits.
 /// `own` is the account of the started agent.
@@ -50,6 +50,17 @@ fn issue_worktree(repo: &Path, branch: &str) -> Result<PathBuf, String> {
         None => WorktreeBranch::New { name: branch.to_string(), base: None },
     };
     git::add_worktree(repo, &branch)
+}
+
+/// The name of an issue's tab, such as `#12 Fix the login`.
+fn tab_name(id: u64, title: &str) -> String {
+    const MAX: usize = 24;
+    let title = title.trim();
+    if title.chars().count() <= MAX {
+        return format!("#{id} {title}").trim_end().to_string();
+    }
+    let short: String = title.chars().take(MAX - 1).collect();
+    format!("#{id} {}…", short.trim_end())
 }
 
 /// An item from the cached issue, for when the forge cannot be read.
@@ -99,10 +110,32 @@ impl Superior {
         self.projects.menu = (!open).then_some(issue);
         self.projects.menu_profile = None;
         self.projects.menu_place = Place::Current;
+        self.projects.menu_branch_error = None;
+        let roles = &self.state.agent_roles;
+        self.projects.menu_role =
+            roles.iter().find(|r| r.id == roles::ORCHESTRATOR).or_else(|| roles.first()).map(|r| r.id.clone());
+        let title = self.open_project().and_then(|p| p.issues.iter().find(|i| i.id == issue)).map(|i| i.title.clone());
+        self.projects.menu_branch.text = issue_branch(issue, &title.unwrap_or_default());
         cx.notify();
     }
 
-    fn implement_issue(&mut self, issue: ProjectIssue, role: AgentRole, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn implement_branch_key(&mut self, event: &gpui::KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let k = &event.keystroke;
+        if !self.projects.menu_branch.key(k, || cx.read_from_clipboard().and_then(|c| c.text())) {
+            return;
+        }
+        self.projects.menu_branch_error = None;
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    pub(super) fn implement_issue(&mut self, issue: ProjectIssue, role: AgentRole, window: &mut Window, cx: &mut Context<Self>) {
+        let branch = self.projects.menu_branch.text.trim().to_string();
+        if self.projects.menu_place == Place::NewWorktree && !git::valid_branch(&branch) {
+            self.projects.menu_branch_error = Some("Enter a valid branch name, for example issue-12-login.");
+            cx.notify();
+            return;
+        }
         self.projects.menu = None;
         let place = std::mem::replace(&mut self.projects.menu_place, Place::Current);
         let profiles = self.state.profiles.clone();
@@ -125,8 +158,7 @@ impl Superior {
             Place::Current => (Some(active), None),
             Place::Worktree(id) if ws.worktrees.iter().any(|w| w.id == id) => (Some(worktree(&id)), None),
             Place::Worktree(_) => (Some(active), None),
-            Place::IssueWorktree => {
-                let branch = issue_branch(issue.id, &issue.title);
+            Place::NewWorktree => {
                 match ws.worktrees.iter().find(|w| w.branch == branch) {
                     Some(w) => (Some(worktree(&w.id)), None),
                     None => (None, Some((ws.path.clone(), branch))),
@@ -147,6 +179,7 @@ impl Superior {
             // The cached title still makes a task when the forge cannot be read.
             let item = item.unwrap_or_else(|| cached_item(&issue));
             let text = prompt(&role, &all, &profiles, Some(&own), &repo, &item);
+            let item_title = item.title.clone();
             let _ = this.update_in(cx, |this, window, cx| {
                 let target = match (target, made) {
                     (Some(target), _) => target,
@@ -164,7 +197,9 @@ impl Superior {
                     (None, None) => return,
                 };
                 this.notice = None;
-                match this.launch_at(target, Launch::Agent(profile), cx) {
+                // The issue's agents get their own tab, so open terminals stay as they are.
+                let tab = TabPlace::New(tab_name(id, &item_title));
+                match this.launch_in(target, Launch::Agent(profile), tab, cx) {
                     Ok((uuid, _)) => {
                         this.projects.agents.insert((workspace, id), uuid.clone());
                         this.focus_agent(&uuid, window, cx);
@@ -177,199 +212,6 @@ impl Superior {
         })
         .detach();
         cx.notify();
-    }
-
-    /// The Implement panel under an issue row: account, place, then role.
-    pub(super) fn render_implement_menu(&self, issue: &ProjectIssue, cx: &mut Context<Self>) -> AnyElement {
-        let profiles = &self.state.profiles;
-        let chip = |id: SharedString, label: String, provider: Option<crate::agents::Provider>, on: bool| {
-            div()
-                .id(id)
-                .flex()
-                .items_center()
-                .gap_1()
-                .px_2()
-                .py_1()
-                .rounded_md()
-                .border_1()
-                .bg(theme::panel())
-                .text_xs()
-                .cursor_pointer()
-                .border_color(if on { theme::accent() } else { theme::edge() })
-                .when(on, |el| el.bg(theme::accent_bg()))
-                .hover(|s| s.bg(theme::hover()))
-                .children(provider.map(|p| provider_icon(p, 11.0)))
-                .child(label)
-        };
-        let chosen = self.projects.menu_profile.clone();
-        let accounts = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_1()
-            .child(chip("implement-account-role".into(), "Role default".into(), None, chosen.is_none()).on_click(cx.listener(
-                |this, _, _, cx| {
-                    this.projects.menu_profile = None;
-                    cx.notify();
-                },
-            )))
-            .children(profiles.iter().map(|p| {
-                let id = p.id.clone();
-                chip(format!("implement-account-{}", p.id).into(), p.label(), Some(p.provider), chosen.as_ref() == Some(&p.id))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.projects.menu_profile = Some(id.clone());
-                        cx.notify();
-                    }))
-            }));
-        let place = self.projects.menu_place.clone();
-        let current = self.state.active_target();
-        let current_label = match current.as_ref().and_then(|t| t.worktree.as_ref().map(|w| (t, w))) {
-            Some((t, w)) => self.state.workspace(&t.workspace).and_then(|ws| ws.worktrees.iter().find(|x| &x.id == w)).map(|w| w.branch.clone()),
-            None => Some("Workspace".to_string()),
-        };
-        let worktrees: Vec<(String, String)> = current
-            .as_ref()
-            .and_then(|t| self.state.workspace(&t.workspace))
-            .map(|ws| {
-                ws.worktrees
-                    .iter()
-                    .filter(|w| current.as_ref().and_then(|t| t.worktree.as_ref()) != Some(&w.id))
-                    .map(|w| (w.id.clone(), w.branch.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let pick = |place: Place| {
-            cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
-                this.projects.menu_place = place.clone();
-                cx.notify();
-            })
-        };
-        let places = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_1()
-            .child(
-                chip("implement-place-current".into(), format!("Here · {}", current_label.unwrap_or_default()), None, place == Place::Current)
-                    .on_click(pick(Place::Current)),
-            )
-            .child(
-                chip("implement-place-issue".into(), format!("Issue worktree · {}", issue_branch(issue.id, &issue.title)), None, place == Place::IssueWorktree)
-                    .on_click(pick(Place::IssueWorktree)),
-            )
-            .children(worktrees.into_iter().map(|(id, branch)| {
-                let on = place == Place::Worktree(id.clone());
-                chip(format!("implement-place-{id}").into(), format!("Worktree · {branch}"), None, on).on_click(pick(Place::Worktree(id)))
-            }));
-        let roles = self.state.agent_roles.iter().enumerate().map(|(ix, role)| {
-            let account = chosen
-                .as_ref()
-                .and_then(|id| profiles.iter().find(|p| &p.id == id))
-                .or_else(|| roles::profile_for(role, profiles));
-            let lead = role.id == roles::ORCHESTRATOR;
-            let (role_value, issue_value) = (role.clone(), issue.clone());
-            div()
-                .id(("implement-role", ix))
-                .flex()
-                .flex_col()
-                .gap_1()
-                .p_2p5()
-                .rounded_md()
-                .border_1()
-                .border_color(if lead { theme::accent() } else { theme::edge() })
-                .bg(theme::panel())
-                .cursor_pointer()
-                .hover(|s| s.border_color(theme::accent()).bg(theme::accent_bg()))
-                .when(lead, |el| el.col_span(2))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.implement_issue(issue_value.clone(), role_value.clone(), window, cx)
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(role.name.clone()))
-                        .children(account.map(|p| provider_icon(p.provider, 12.0)))
-                        .child(div().flex_none().text_xs().text_color(theme::fg_dim()).child(account.map(|p| p.label()).unwrap_or_default())),
-                )
-                .when(lead, |el| {
-                    el.child(div().text_xs().text_color(theme::accent()).child("Plans the work and starts the other roles."))
-                })
-                .child(div().text_xs().text_color(theme::fg_muted()).line_clamp(2).child(role.instructions.clone()))
-        });
-        let empty = if profiles.is_empty() {
-            Some("Add an agent account in Settings → Agents.")
-        } else if self.state.agent_roles.is_empty() {
-            Some("Add a role in Settings → Agent roles.")
-        } else {
-            None
-        };
-        let step = |n: &str, title: &str, body: gpui::Div| {
-            div()
-                .flex()
-                .gap_3()
-                .child(
-                    div()
-                        .flex_none()
-                        .size(px(18.0))
-                        .rounded_full()
-                        .bg(theme::hover())
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_xs()
-                        .text_color(theme::fg_dim())
-                        .child(n.to_string()),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_1p5()
-                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(theme::fg_dim()).child(title.to_string()))
-                        .child(body),
-                )
-        };
-        let issue_id = issue.id;
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .mx_3()
-            .mt_1()
-            .mb_3()
-            .ml(px(64.0))
-            .p_3()
-            .rounded_lg()
-            .border_1()
-            .border_color(theme::edge())
-            .bg(theme::bar())
-            .shadow_sm()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("Implement #{issue_id}")))
-                    .child(div().flex_1().min_w_0().truncate().text_sm().text_color(theme::fg_muted()).child(issue.title.clone()))
-                    .child(
-                        super::super::widgets::button("implement-close", "×").on_click(cx.listener(move |this, _, _, cx| {
-                            this.toggle_implement_menu(issue_id, cx);
-                        })),
-                    ),
-            )
-            .child(step("1", "Account", accounts))
-            .child(step("2", "Where the agent works", places))
-            .children(empty.map(|text| div().text_sm().text_color(theme::danger()).child(text)))
-            .child(step(
-                "3",
-                "Role: click one to start the agent",
-                div().grid().grid_cols(3).gap_2().children(roles),
-            ))
-            .into_any_element()
     }
 
     /// The agent state of an issue row; a click shows the agent's pane.
@@ -403,6 +245,13 @@ impl Superior {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn issue_tabs_have_short_names() {
+        assert_eq!(tab_name(12, "Login"), "#12 Login");
+        assert_eq!(tab_name(7, " "), "#7");
+        assert_eq!(tab_name(1280, "Horná lišta: prepínač obchodu, hľadanie"), "#1280 Horná lišta: prepínač o…");
+    }
 
     #[test]
     fn prompts_fit_the_limit() {

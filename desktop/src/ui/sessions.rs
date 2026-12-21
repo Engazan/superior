@@ -5,7 +5,7 @@ pub mod store;
 use super::{MainView, Session, Superior, TargetPanes};
 use crate::agents::{otel, process_spec, resume_spec, Launch, Provider};
 use crate::chat::ChatLog;
-use super::tabs::Tab;
+use super::tab_place::TabPlace;
 use crate::panes::Direction;
 use crate::state::Target;
 use crate::terminal::{self, daemon, Activity, Terminal};
@@ -54,6 +54,11 @@ impl Superior {
     /// Start a terminal in `target` without moving focus (also used by
     /// paired phones). Returns the session id and its terminal.
     pub fn launch_at(&mut self, target: Target, launch: Launch, cx: &mut Context<Self>) -> Result<(String, Entity<Terminal>), String> {
+        self.launch_in(target, launch, TabPlace::Active, cx)
+    }
+
+    /// Start a terminal in `target`, in the tab that `place` names.
+    pub fn launch_in(&mut self, target: Target, launch: Launch, place: TabPlace, cx: &mut Context<Self>) -> Result<(String, Entity<Terminal>), String> {
         let cwd = self.state.target_path(&target).ok_or("Unknown workspace.")?;
         let uuid = Uuid::new_v4().to_string();
         let mut spec = process_spec(&launch, &self.state.settings, Some(&uuid));
@@ -74,14 +79,10 @@ impl Superior {
         let term = session.term.clone();
         let split_id = self.next_id();
         let tab_id = self.next_id();
+        // With tabs off, all panes share one tab.
+        let place = if self.state.settings.tabs_enabled { place } else { TabPlace::Active };
         let panes = self.panes.entry(target).or_default();
-        if panes.tabs.is_empty() {
-            panes.tabs.push(Tab::new(tab_id));
-            panes.active_tab = 0;
-        }
-        if let Some(tab) = panes.tab_mut() {
-            tab.add(id, split_id);
-        }
+        panes.place(id, split_id, tab_id, &place);
         panes.sessions.push(session);
         self.save_terminals();
         cx.notify();

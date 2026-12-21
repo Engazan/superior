@@ -278,7 +278,7 @@ impl Superior {
         for (position, issue) in &visible {
             rows.push(self.render_issue_row(*position + 1, issue, cx));
             if self.projects.menu == Some(issue.id) {
-                rows.push(self.render_implement_menu(issue, cx));
+                rows.push(self.render_implement_menu(issue, window, cx));
             }
         }
         let list = if project.issues.is_empty() {

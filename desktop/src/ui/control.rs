@@ -2,6 +2,7 @@
 //! panes' own state, and gives each new pane the variables that the
 //! command needs.
 
+use super::tab_place::TabPlace;
 use super::{Session, Superior};
 use crate::agents::{Launch, ProcessSpec};
 use crate::control::{self, server::Call, Failure, Response, MAX_PROMPT};
@@ -271,7 +272,12 @@ impl Superior {
         }
         .cloned()
         .ok_or_else(|| Failure::new("not_found", "No agent account matches --kind, --profile or --role."))?;
-        let (uuid, _) = self.launch_at(target, Launch::Agent(profile), cx).map_err(|e| Failure::new("launch_failed", e))?;
+        // A role agent joins the tab of the agent that starts it.
+        let starter = params["caller"].as_str().and_then(|caller| {
+            self.panes.get(&target)?.sessions.iter().find(|s| s.uuid == caller).map(|s| s.id)
+        });
+        let place = starter.map_or(TabPlace::Active, TabPlace::With);
+        let (uuid, _) = self.launch_in(target, Launch::Agent(profile), place, cx).map_err(|e| Failure::new("launch_failed", e))?;
         let (target, session) = self.control_session(&uuid)?;
         Ok(self.control_entry(target, session, cx))
     }

@@ -158,10 +158,20 @@ pub fn parse_ids(text: &str) -> Result<Vec<u64>, String> {
     Ok(ids)
 }
 
+/// A Latin letter without its accent, such as `č` → `c`; other characters stay.
+fn plain_letter(c: char) -> char {
+    const PAIRS: &[(&str, char)] = &[
+        ("áàâäãåā", 'a'), ("čćç", 'c'), ("ď", 'd'), ("éèêëěē", 'e'), ("íìîïī", 'i'), ("ĺľł", 'l'),
+        ("ňńñ", 'n'), ("óòôöõőø", 'o'), ("ŕř", 'r'), ("šśß", 's'), ("ť", 't'), ("úùûüůűū", 'u'),
+        ("ýÿ", 'y'), ("žźż", 'z'),
+    ];
+    PAIRS.iter().find(|(from, _)| from.contains(c)).map_or(c, |(_, to)| *to)
+}
+
 /// The branch for an issue's worktree, for example `issue-12-fix-the-login`.
 pub fn issue_branch(id: u64, title: &str) -> String {
     let mut words = String::new();
-    for c in title.chars().flat_map(char::to_lowercase) {
+    for c in title.chars().flat_map(char::to_lowercase).map(plain_letter) {
         if c.is_ascii_alphanumeric() {
             words.push(c);
         } else if !words.ends_with('-') {
@@ -289,7 +299,8 @@ mod tests {
     #[test]
     fn issue_branches_are_short_valid_names() {
         assert_eq!(issue_branch(12, "Fix the login: OAuth (v2)!"), "issue-12-fix-the-login-oauth-v2");
-        assert_eq!(issue_branch(3, "Žltý kôň"), "issue-3-lt-k");
+        assert_eq!(issue_branch(3, "Žltý kôň"), "issue-3-zlty-kon");
+        assert_eq!(issue_branch(1293, "Formuláre: pomocné texty"), "issue-1293-formulare-pomocne-texty");
         assert_eq!(issue_branch(4, "…"), "issue-4");
         let long = issue_branch(5, &"word ".repeat(30));
         assert!(long.len() <= "issue-5-".len() + 41, "{long}");
