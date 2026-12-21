@@ -5,6 +5,29 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.52.0] - 2026-12-21
+
+### Added
+
+- Start an issue's agent with a Start button after you pick the account, the place and the role.
+- Create a new worktree with an editable branch name when you implement an issue.
+- Start the agents of an issue in their own tab. Role agents join the tab of the agent that starts them.
+- Pick several issues at once in Add issues, with their labels, author and last update.
+- Wait for several agents with `superior agent wait`, read an agent's last answer with `superior agent result`, list the agents that you started with `superior agent team`, and close panes with `superior agent close`.
+- Return the agent's last answer as `result` from `superior agent start --wait` and `superior agent prompt --wait`.
+- Open the token page of GitHub, GitLab or Gitea from the integration form.
+
+### Changed
+
+- Redesign the integration form.
+- Let text fields fill the width of their place.
+
+### Fixed
+
+- Move the caret and edit anywhere in text fields, not only at the end.
+- Read the role of `superior agent start --role`, so role agents get their instructions.
+- Keep the accents of letters out of issue branch names, for example `formulare` in place of `formul-re`.
+
 ## [0.51.0] - 2026-12-21
 
 ### Added
