@@ -179,7 +179,7 @@ impl Superior {
         cx.notify();
     }
 
-    /// The role menu under an issue row.
+    /// The Implement panel under an issue row: account, place, then role.
     pub(super) fn render_implement_menu(&self, issue: &ProjectIssue, cx: &mut Context<Self>) -> AnyElement {
         let profiles = &self.state.profiles;
         let chip = |id: SharedString, label: String, provider: Option<crate::agents::Provider>, on: bool| {
@@ -188,10 +188,11 @@ impl Superior {
                 .flex()
                 .items_center()
                 .gap_1()
-                .px_1p5()
-                .py_0p5()
+                .px_2()
+                .py_1()
                 .rounded_md()
                 .border_1()
+                .bg(theme::panel())
                 .text_xs()
                 .cursor_pointer()
                 .border_color(if on { theme::accent() } else { theme::edge() })
@@ -206,7 +207,6 @@ impl Superior {
             .flex_wrap()
             .items_center()
             .gap_1()
-            .child(div().text_xs().text_color(theme::fg_muted()).child("Account"))
             .child(chip("implement-account-role".into(), "Role default".into(), None, chosen.is_none()).on_click(cx.listener(
                 |this, _, _, cx| {
                     this.projects.menu_profile = None;
@@ -249,7 +249,6 @@ impl Superior {
             .flex_wrap()
             .items_center()
             .gap_1()
-            .child(div().text_xs().text_color(theme::fg_muted()).child("Where"))
             .child(
                 chip("implement-place-current".into(), format!("Here · {}", current_label.unwrap_or_default()), None, place == Place::Current)
                     .on_click(pick(Place::Current)),
@@ -267,24 +266,37 @@ impl Superior {
                 .as_ref()
                 .and_then(|id| profiles.iter().find(|p| &p.id == id))
                 .or_else(|| roles::profile_for(role, profiles));
+            let lead = role.id == roles::ORCHESTRATOR;
             let (role_value, issue_value) = (role.clone(), issue.clone());
             div()
                 .id(("implement-role", ix))
                 .flex()
-                .items_center()
-                .gap_2()
-                .px_2()
-                .py_1()
+                .flex_col()
+                .gap_1()
+                .p_2p5()
                 .rounded_md()
+                .border_1()
+                .border_color(if lead { theme::accent() } else { theme::edge() })
+                .bg(theme::panel())
                 .cursor_pointer()
-                .hover(|s| s.bg(theme::hover()))
+                .hover(|s| s.border_color(theme::accent()).bg(theme::accent_bg()))
+                .when(lead, |el| el.col_span(2))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.implement_issue(issue_value.clone(), role_value.clone(), window, cx)
                 }))
-                .child(div().w(px(110.0)).flex_none().font_weight(FontWeight::MEDIUM).child(role.name.clone()))
-                .children(account.map(|p| provider_icon(p.provider, 12.0)))
-                .child(div().flex_none().text_xs().text_color(theme::fg_dim()).child(account.map(|p| p.label()).unwrap_or_default()))
-                .child(div().flex_1().min_w_0().truncate().text_xs().text_color(theme::fg_muted()).child(role.instructions.clone()))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(role.name.clone()))
+                        .children(account.map(|p| provider_icon(p.provider, 12.0)))
+                        .child(div().flex_none().text_xs().text_color(theme::fg_dim()).child(account.map(|p| p.label()).unwrap_or_default())),
+                )
+                .when(lead, |el| {
+                    el.child(div().text_xs().text_color(theme::accent()).child("Plans the work and starts the other roles."))
+                })
+                .child(div().text_xs().text_color(theme::fg_muted()).line_clamp(2).child(role.instructions.clone()))
         });
         let empty = if profiles.is_empty() {
             Some("Add an agent account in Settings → Agents.")
@@ -293,20 +305,70 @@ impl Superior {
         } else {
             None
         };
+        let step = |n: &str, title: &str, body: gpui::Div| {
+            div()
+                .flex()
+                .gap_3()
+                .child(
+                    div()
+                        .flex_none()
+                        .size(px(18.0))
+                        .rounded_full()
+                        .bg(theme::hover())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_xs()
+                        .text_color(theme::fg_dim())
+                        .child(n.to_string()),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1p5()
+                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(theme::fg_dim()).child(title.to_string()))
+                        .child(body),
+                )
+        };
+        let issue_id = issue.id;
         div()
             .flex()
             .flex_col()
-            .gap_2()
-            .px_3()
-            .py_2()
-            .ml(px(28.0))
-            .border_b_1()
+            .gap_3()
+            .mx_3()
+            .mt_1()
+            .mb_3()
+            .ml(px(64.0))
+            .p_3()
+            .rounded_lg()
+            .border_1()
             .border_color(theme::edge())
             .bg(theme::bar())
-            .child(accounts)
-            .child(places)
-            .children(empty.map(|text| div().text_xs().text_color(theme::fg_muted()).child(text)))
-            .child(div().flex().flex_col().children(roles))
+            .shadow_sm()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("Implement #{issue_id}")))
+                    .child(div().flex_1().min_w_0().truncate().text_sm().text_color(theme::fg_muted()).child(issue.title.clone()))
+                    .child(
+                        super::super::widgets::button("implement-close", "×").on_click(cx.listener(move |this, _, _, cx| {
+                            this.toggle_implement_menu(issue_id, cx);
+                        })),
+                    ),
+            )
+            .child(step("1", "Account", accounts))
+            .child(step("2", "Where the agent works", places))
+            .children(empty.map(|text| div().text_sm().text_color(theme::danger()).child(text)))
+            .child(step(
+                "3",
+                "Role: click one to start the agent",
+                div().grid().grid_cols(3).gap_2().children(roles),
+            ))
             .into_any_element()
     }
 

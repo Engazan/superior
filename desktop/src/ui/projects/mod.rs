@@ -3,6 +3,8 @@
 
 mod agent;
 mod picker;
+mod detail;
+mod rows;
 mod transfer;
 mod view;
 
@@ -56,6 +58,10 @@ pub struct ProjectsView {
     /// Search text for the issues of the open project.
     pub search: TextField,
     pub search_focus: FocusHandle,
+    /// Closed issues are hidden from the list.
+    pub hide_done: bool,
+    /// The "⋯" menu of the open project is open.
+    pub more_menu: bool,
     /// What the last Export copied, shown in the header.
     pub exported: Option<String>,
     /// Issue whose Implement menu is open.
@@ -89,6 +95,8 @@ impl ProjectsView {
             exported: None,
             search: TextField::default(),
             search_focus: cx.focus_handle(),
+            hide_done: false,
+            more_menu: false,
             menu: None,
             menu_profile: None,
             menu_place: Place::Current,
@@ -190,6 +198,7 @@ impl Superior {
         self.projects.import = None;
         self.projects.exported = None;
         self.projects.search.text.clear();
+        self.projects.more_menu = false;
         cx.notify();
     }
 
