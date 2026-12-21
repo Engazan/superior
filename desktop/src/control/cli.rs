@@ -86,7 +86,7 @@ struct Args {
     flags: Vec<(String, Option<String>)>,
 }
 
-const VALUE_FLAGS: &[&str] = &["--lines", "--timeout", "--until", "--kind", "--profile", "--workspace", "--prompt"];
+const VALUE_FLAGS: &[&str] = &["--lines", "--timeout", "--until", "--kind", "--profile", "--role", "--workspace", "--prompt"];
 
 impl Args {
     fn parse(raw: &[String]) -> Result<Self, Error> {
@@ -415,6 +415,25 @@ mod tests {
         assert_eq!(value, json!({ "method": "get", "id": "abcd" }));
         let wrong = Endpoint { token: "x".repeat(64), ..endpoint };
         assert_eq!(call_at(&wrong, "get", json!({})).err().unwrap().code, "unauthorized");
+    }
+
+    #[test]
+    fn start_reads_the_role_and_its_prompt() {
+        let a = args(&["--role", "backend", "--prompt", "Fix it", "--wait"]);
+        assert_eq!((a.value("--role"), a.value("--prompt")), (Some("backend"), Some("Fix it")));
+        assert!(a.positional.is_empty());
+    }
+
+    /// Every flag that the commands read with a value must take one.
+    #[test]
+    fn flags_read_with_a_value_take_a_value() {
+        let source = include_str!("cli.rs");
+        for part in source.split(".value(\"").skip(1) {
+            let flag = &part[..part.find('"').unwrap()];
+            if flag.starts_with("--") {
+                assert!(VALUE_FLAGS.contains(&flag), "{flag} is missing in VALUE_FLAGS");
+            }
+        }
     }
 
     #[test]
