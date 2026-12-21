@@ -26,6 +26,7 @@ fn glyph(panel: AppMode) -> &'static str {
         AppMode::Git => "branch",
         AppMode::Dashboard => "dashboard",
         AppMode::Files => "folder",
+        AppMode::Projects => "project",
     }
 }
 
@@ -35,6 +36,7 @@ fn hint(panel: AppMode) -> &'static str {
         AppMode::Git => "History, changes and branches.",
         AppMode::Dashboard => "Issues and merge requests. Needs a forge in Integrations.",
         AppMode::Files => "Browse and edit the files of the project.",
+        AppMode::Projects => "Your issue plans with progress. Needs a forge in Integrations.",
     }
 }
 

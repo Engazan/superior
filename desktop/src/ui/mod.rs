@@ -23,6 +23,7 @@ mod onboarding_view;
 mod panes_view;
 mod relay;
 mod profile_menu;
+mod projects;
 mod reveal;
 mod sessions;
 mod settings;
@@ -167,6 +168,7 @@ pub struct Superior {
     pub forge_projects: HashMap<String, crate::forge::ForgeBinding>,
     forge_resolution: Option<Task<()>>,
     pub dashboard: dashboard::Dashboard,
+    pub projects: projects::ProjectsView,
     pub add_project: Option<add_project::AddProject>,
     /// Free reset flow per agent profile (footer hover card).
     pub usage_reset: HashMap<String, usage_card::ResetUi>,
@@ -299,6 +301,7 @@ impl Superior {
             forge_projects: HashMap::new(),
             forge_resolution: None,
             dashboard: dashboard::Dashboard::new(cx),
+            projects: projects::ProjectsView::new(cx),
             add_project: None,
             usage_reset: HashMap::new(),
             reset_keys: HashMap::new(),
@@ -400,6 +403,9 @@ impl Superior {
         } else if mode == AppMode::Dashboard {
             self.load_dashboard(false, cx);
             window.focus(&self.focus);
+        } else if mode == AppMode::Projects {
+            self.load_projects(false, cx);
+            window.focus(&self.focus);
         } else if mode == AppMode::Files {
             window.focus(&self.focus);
         } else {
@@ -458,6 +464,8 @@ impl Superior {
             self.reload_git_view(cx);
         } else if self.mode == AppMode::Dashboard {
             self.load_dashboard(false, cx);
+        } else if self.mode == AppMode::Projects {
+            self.load_projects(false, cx);
         }
         self.focus_active(window, cx);
         cx.notify();

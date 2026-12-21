@@ -22,7 +22,7 @@ impl Superior {
 
     pub(super) fn available_mode(&self, mode: AppMode) -> AppMode {
         if self.workspace_panels().contains(&mode)
-            && (mode != AppMode::Dashboard || self.active_forge().is_some())
+            && (!mode.uses_forge() || self.active_forge().is_some())
         {
             mode
         } else {
@@ -54,6 +54,7 @@ impl Superior {
             AppMode::Git => self.render_git_view(window, cx),
             AppMode::Dashboard => self.render_dashboard(window, cx),
             AppMode::Files => self.render_files_view(cx),
+            AppMode::Projects => self.render_projects(window, cx),
         };
         // The workspace sidebar holds the left modules in the Agents mode.
         let left = if self.mode == AppMode::Agents {
@@ -221,7 +222,7 @@ impl Superior {
         let git_was_enabled = self.workspace_panels().contains(&AppMode::Git);
         let mut resolve_forge = false;
         let mut disabled_roots = Vec::new();
-        let dashboard_enabled = layout.is_enabled(AppMode::Dashboard);
+        let dashboard_enabled = layout.uses_forge();
         let mut clear_forge = Vec::new();
         for workspace in affected {
             let previous = self.state.layout_for(workspace);
@@ -230,7 +231,7 @@ impl Superior {
                 disabled_roots.extend(workspace.worktrees.iter().map(|tree| tree.path.clone()));
             }
             if dashboard_enabled {
-                resolve_forge |= !previous.is_enabled(AppMode::Dashboard);
+                resolve_forge |= !previous.uses_forge();
             } else {
                 clear_forge.push(workspace.id.clone());
             }

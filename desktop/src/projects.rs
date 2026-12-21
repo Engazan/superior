@@ -1,0 +1,184 @@
+//! Projects: named, ordered lists of forge issues in one workspace. The
+//! progress of a project is the share of its issues that are closed.
+
+use crate::forge::dashboard::{Item, ItemState};
+use serde::{Deserialize, Serialize};
+
+pub const MAX_NAME: usize = 80;
+pub const MAX_ISSUES: usize = 200;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    /// In the order that the user chose.
+    #[serde(default)]
+    pub issues: Vec<ProjectIssue>,
+}
+
+/// An issue of the workspace's repository. Title, URL and state are a copy
+/// of the last answer from the forge, so the list shows offline too.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectIssue {
+    pub id: u64,
+    pub title: String,
+    pub url: String,
+    #[serde(default)]
+    pub closed: bool,
+}
+
+impl ProjectIssue {
+    pub fn from_item(item: &Item) -> Self {
+        Self { id: item.id, title: item.title.clone(), url: item.url.clone(), closed: item.state != ItemState::Open }
+    }
+}
+
+/// A trimmed project name, or why it cannot be used. `existing` holds the
+/// other projects of the workspace.
+pub fn validate_name<'a>(name: &str, mut existing: impl Iterator<Item = &'a Project>) -> Result<String, &'static str> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Enter a project name.");
+    }
+    if name.chars().count() > MAX_NAME {
+        return Err("Use at most 80 characters.");
+    }
+    if existing.any(|p| p.name.eq_ignore_ascii_case(name)) {
+        return Err("A project with this name exists.");
+    }
+    Ok(name.to_string())
+}
+
+impl Project {
+    pub fn new(name: String) -> Self {
+        Self { id: crate::state::new_id(), name, issues: Vec::new() }
+    }
+
+    pub fn has(&self, id: u64) -> bool {
+        self.issues.iter().any(|i| i.id == id)
+    }
+
+    /// Add `issue` at the end. Returns `false` for a duplicate or a full project.
+    pub fn add_issue(&mut self, issue: ProjectIssue) -> bool {
+        if self.has(issue.id) || self.issues.len() >= MAX_ISSUES {
+            return false;
+        }
+        self.issues.push(issue);
+        true
+    }
+
+    pub fn remove_issue(&mut self, id: u64) {
+        self.issues.retain(|i| i.id != id);
+    }
+
+    /// Move issue `id` to the place of issue `onto`.
+    pub fn move_issue(&mut self, id: u64, onto: u64) {
+        let (Some(from), Some(to)) =
+            (self.issues.iter().position(|i| i.id == id), self.issues.iter().position(|i| i.id == onto))
+        else {
+            return;
+        };
+        if from != to {
+            let issue = self.issues.remove(from);
+            self.issues.insert(to, issue);
+        }
+    }
+
+    /// (closed, total).
+    pub fn progress(&self) -> (usize, usize) {
+        (self.issues.iter().filter(|i| i.closed).count(), self.issues.len())
+    }
+
+    /// Copy title, URL and state from fresh forge items. Returns `true` when
+    /// something changed.
+    pub fn apply(&mut self, items: &[Item]) -> bool {
+        let mut changed = false;
+        for issue in &mut self.issues {
+            if let Some(item) = items.iter().find(|i| i.id == issue.id) {
+                let fresh = ProjectIssue::from_item(item);
+                if *issue != fresh {
+                    *issue = fresh;
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+}
+
+/// Percent of closed issues, rounded down; 0 for an empty project.
+pub fn percent((closed, total): (usize, usize)) -> usize {
+    (closed * 100).checked_div(total).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::forge::dashboard::Kind;
+
+    fn issue(id: u64) -> ProjectIssue {
+        ProjectIssue { id, title: format!("t{id}"), url: format!("https://x/{id}"), closed: false }
+    }
+
+    fn item(id: u64, state: ItemState, body: &str) -> Item {
+        Item {
+            id, kind: Kind::Issue, title: format!("new{id}"), state, url: format!("https://y/{id}"),
+            created_at: None, updated_at: None, author: String::new(), assignees: vec![], labels: vec![],
+            comments: None, draft: false, pipeline: None, conflicts: None, source_branch: None,
+            target_branch: None, body: body.into(),
+        }
+    }
+
+    fn project(ids: &[u64]) -> Project {
+        Project { id: "p".into(), name: "BlackArea".into(), issues: ids.iter().map(|&i| issue(i)).collect() }
+    }
+
+    fn ids(p: &Project) -> Vec<u64> {
+        p.issues.iter().map(|i| i.id).collect()
+    }
+
+    #[test]
+    fn validates_names() {
+        let others = [project(&[])];
+        assert_eq!(validate_name("  Web  ", others.iter()), Ok("Web".into()));
+        assert!(validate_name("   ", others.iter()).is_err());
+        assert!(validate_name("blackarea", others.iter()).is_err());
+        assert!(validate_name(&"x".repeat(81), others.iter()).is_err());
+        assert!(validate_name(&"é".repeat(80), others.iter()).is_ok());
+    }
+
+    #[test]
+    fn adds_and_removes_issues() {
+        let mut p = project(&[1]);
+        assert!(!p.add_issue(issue(1)));
+        assert!(p.add_issue(issue(2)));
+        assert_eq!(ids(&p), [1, 2]);
+        p.remove_issue(1);
+        assert_eq!(ids(&p), [2]);
+        let mut full = project(&(1..=MAX_ISSUES as u64).collect::<Vec<_>>());
+        assert!(!full.add_issue(issue(999)));
+    }
+
+    #[test]
+    fn moves_issues() {
+        let mut p = project(&[1, 2, 3, 4]);
+        p.move_issue(1, 3);
+        assert_eq!(ids(&p), [2, 3, 1, 4]);
+        p.move_issue(4, 2);
+        assert_eq!(ids(&p), [4, 2, 3, 1]);
+        p.move_issue(9, 2);
+        assert_eq!(ids(&p), [4, 2, 3, 1]);
+    }
+
+    #[test]
+    fn counts_progress() {
+        let mut p = project(&[1, 2, 3]);
+        assert_eq!((p.progress(), percent(p.progress())), ((0, 3), 0));
+        assert!(p.apply(&[item(2, ItemState::Closed, ""), item(7, ItemState::Closed, "")]));
+        assert_eq!(p.issues[1], ProjectIssue { id: 2, title: "new2".into(), url: "https://y/2".into(), closed: true });
+        assert_eq!(p.issues[0], issue(1));
+        assert!(!p.apply(&[item(2, ItemState::Closed, "")]));
+        assert_eq!((p.progress(), percent(p.progress())), ((1, 3), 33));
+        assert_eq!(percent((0, 0)), 0);
+    }
+}

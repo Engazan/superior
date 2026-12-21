@@ -7,7 +7,7 @@ mod view;
 pub use tiles::DashView;
 
 use super::text_field::TextField;
-use super::{AppMode, Superior};
+use super::Superior;
 use crate::forge::dashboard::{self, Filter, Item, ItemState, Kind};
 use crate::forge::{self, secrets, ForgeBinding, Integration};
 use crate::usage::now_ms;
@@ -100,7 +100,7 @@ impl Dashboard {
 impl Superior {
     /// The forge repository of the active workspace, with its integration.
     pub fn active_forge(&self) -> Option<(Integration, String)> {
-        let ws = self.state.active().filter(|ws| self.state.layout_for(ws).is_enabled(AppMode::Dashboard))?;
+        let ws = self.state.active().filter(|ws| self.state.layout_for(ws).uses_forge())?;
         let binding = self.forge_projects.get(&ws.id)?;
         let integration = self.state.integrations.iter().find(|i| i.id == binding.integration)?.clone();
         Some((integration, binding.full_name.clone()))
@@ -111,7 +111,7 @@ impl Superior {
     pub fn resolve_forge_projects(&mut self, cx: &mut Context<Self>) {
         let integrations = self.state.integrations.clone();
         let workspaces: Vec<_> = self.state.workspaces.iter()
-            .filter(|ws| self.state.layout_for(ws).is_enabled(AppMode::Dashboard))
+            .filter(|ws| self.state.layout_for(ws).uses_forge())
             .map(|w| (w.id.clone(), w.path.clone(), w.forge.clone()))
             .collect();
         if integrations.is_empty() || workspaces.is_empty() {
@@ -133,9 +133,9 @@ impl Superior {
             let found = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.forge_projects = found.into_iter()
-                    .filter(|(id, _)| this.state.workspace(id).is_some_and(|ws| this.state.layout_for(ws).is_enabled(AppMode::Dashboard)))
+                    .filter(|(id, _)| this.state.workspace(id).is_some_and(|ws| this.state.layout_for(ws).uses_forge()))
                     .collect();
-                if this.mode == super::AppMode::Dashboard && this.active_forge().is_none() {
+                if this.mode.uses_forge() && this.active_forge().is_none() {
                     this.mode = super::AppMode::Agents;
                 }
                 cx.notify();

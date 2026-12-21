@@ -34,6 +34,9 @@ pub struct Workspace {
         deserialize_with = "workspace_layout::deserialize_override"
     )]
     pub layout_override: Option<WorkspaceLayout>,
+    /// Issue plans of this workspace, in the order the user made them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<crate::projects::Project>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -490,7 +493,7 @@ impl AppState {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
         let id = new_id();
-        self.workspaces.push(Workspace { id: id.clone(), name, path, worktrees: Vec::new(), collapsed: false, image: None, forge: None, layout_override: None });
+        self.workspaces.push(Workspace { id: id.clone(), name, path, worktrees: Vec::new(), collapsed: false, image: None, forge: None, layout_override: None, projects: Vec::new() });
         self.attach_to_profile(&id);
         self.active_workspace = Some(id.clone());
         self.active_worktree = None;

@@ -8,10 +8,11 @@ pub enum AppMode {
     Git,
     Dashboard,
     Files,
+    Projects,
 }
 
 impl AppMode {
-    pub const ALL: [Self; 4] = [Self::Agents, Self::Git, Self::Dashboard, Self::Files];
+    pub const ALL: [Self; 5] = [Self::Agents, Self::Git, Self::Dashboard, Self::Files, Self::Projects];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -19,7 +20,13 @@ impl AppMode {
             Self::Git => "Git",
             Self::Dashboard => "Dashboard",
             Self::Files => "Files",
+            Self::Projects => "Projects",
         }
+    }
+
+    /// The panel reads the workspace's forge repository.
+    pub fn uses_forge(self) -> bool {
+        matches!(self, Self::Dashboard | Self::Projects)
     }
 
     pub fn required(self) -> bool {
@@ -97,7 +104,7 @@ pub struct WorkspaceLayout {
 impl Default for WorkspaceLayout {
     fn default() -> Self {
         Self {
-            panel_schema: 1,
+            panel_schema: 2,
             panels: AppMode::ALL.to_vec(),
             left: Vec::new(),
             right: Vec::new(),
@@ -113,6 +120,11 @@ impl WorkspaceLayout {
 
     pub fn is_enabled(&self, panel: AppMode) -> bool {
         self.panels.contains(&panel)
+    }
+
+    /// Dashboard or Projects is on, so the forge repository is needed.
+    pub fn uses_forge(&self) -> bool {
+        self.panels.iter().any(|p| p.uses_forge())
     }
 
     pub fn set_enabled(&mut self, panel: AppMode, enabled: bool) {
@@ -198,6 +210,11 @@ impl WorkspaceLayout {
             self.set_enabled(AppMode::Files, true);
             self.panel_schema = 1;
         }
+        // Projects came with schema 2.
+        if self.panel_schema == 1 {
+            self.set_enabled(AppMode::Projects, true);
+            self.panel_schema = 2;
+        }
         if let Some(position) = self.waiting_agents.take() {
             if self.left.is_empty() && self.right.is_empty() {
                 self.set_module_position(SideModule::WaitingAgents, position);
@@ -262,7 +279,7 @@ mod tests {
         layout.set_module_position(SideModule::WaitingAgents, PanelPosition::Right);
         assert_eq!(
             layout.panels(),
-            &[AppMode::Git, AppMode::Agents, AppMode::Files]
+            &[AppMode::Git, AppMode::Agents, AppMode::Files, AppMode::Projects]
         );
         assert_eq!(
             WorkspaceLayout::import(&layout.export().unwrap()),
@@ -280,7 +297,8 @@ mod tests {
                 AppMode::Files,
                 AppMode::Agents,
                 AppMode::Git,
-                AppMode::Dashboard
+                AppMode::Dashboard,
+                AppMode::Projects
             ]
         );
         layout.move_panel_to(AppMode::Files, AppMode::Dashboard);
@@ -290,14 +308,15 @@ mod tests {
                 AppMode::Agents,
                 AppMode::Git,
                 AppMode::Dashboard,
-                AppMode::Files
+                AppMode::Files,
+                AppMode::Projects
             ]
         );
         layout.set_enabled(AppMode::Git, false);
         layout.move_panel_to(AppMode::Git, AppMode::Agents);
         assert_eq!(
             layout.panels(),
-            &[AppMode::Agents, AppMode::Dashboard, AppMode::Files]
+            &[AppMode::Agents, AppMode::Dashboard, AppMode::Files, AppMode::Projects]
         );
     }
 
@@ -318,10 +337,24 @@ mod tests {
         let layout = WorkspaceLayout::import(json).unwrap();
         assert_eq!(
             layout.panels(),
-            &[AppMode::Agents, AppMode::Git, AppMode::Files]
+            &[AppMode::Agents, AppMode::Git, AppMode::Files, AppMode::Projects]
         );
         assert_eq!(layout.right_modules(), &[SideModule::WaitingAgents]);
         assert!(!layout.export().unwrap().contains("file_explorer"));
+    }
+
+    #[test]
+    fn schema_one_layouts_get_projects_once() {
+        let json = r#"{"version":1,"layout":{"panel_schema":1,"panels":["agents","dashboard"]}}"#;
+        let layout = WorkspaceLayout::import(json).unwrap();
+        assert_eq!(layout.panels(), &[AppMode::Agents, AppMode::Dashboard, AppMode::Projects]);
+        assert!(layout.uses_forge());
+
+        let mut off = WorkspaceLayout::default();
+        off.set_enabled(AppMode::Projects, false);
+        off.set_enabled(AppMode::Dashboard, false);
+        assert!(!off.uses_forge());
+        assert_eq!(WorkspaceLayout::import(&off.export().unwrap()), Ok(off));
     }
 
     #[test]

@@ -17,6 +17,7 @@ mod panes;
 mod profiles;
 mod process;
 mod project_files;
+mod projects;
 mod relay;
 mod shortcuts;
 mod icons;

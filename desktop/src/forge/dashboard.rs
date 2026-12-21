@@ -295,6 +295,37 @@ pub(super) fn list_as(integration: &Integration, token: &str, full_name: &str, f
     Ok(ItemList { items, truncated })
 }
 
+/// Read the issues `ids` one by one, so the answer does not depend on the
+/// page limit of `list`. A missing issue (or a pull request number) is left out.
+pub fn issues_by_id(integration: &Integration, token: &str, full_name: &str, ids: &[u64]) -> Result<Vec<Item>, ForgeError> {
+    let forge = integration.forge;
+    if !valid_repo(forge, full_name) {
+        return Err(ForgeError::InvalidRepo);
+    }
+    let base = base_path(forge, full_name, Kind::Issue);
+    let mut items = Vec::new();
+    for id in ids {
+        let row = match get(forge, &integration.base_url, token, &format!("{base}/{id}")) {
+            Ok(row) => row,
+            Err(ForgeError::NotFound) => continue,
+            Err(err) => return Err(err),
+        };
+        if let Some(item) = issue_row(&row) {
+            items.push(item);
+        }
+    }
+    Ok(items)
+}
+
+/// One issue from the API; `None` for a pull request (GitHub and Gitea
+/// answer pull request numbers on the issues path too).
+fn issue_row(row: &Value) -> Option<Item> {
+    if row.get("pull_request").is_some_and(|v| !v.is_null()) {
+        return None;
+    }
+    normalize(row, Kind::Issue)
+}
+
 pub(super) fn base_path(forge: Forge, full_name: &str, kind: Kind) -> String {
     format!("{}/{}", repo_path(forge, full_name), kind_path(forge, kind))
 }
@@ -327,6 +358,15 @@ mod tests {
         assert_eq!((item.state, item.comments, item.reference()), (ItemState::Open, Some(2), "#3".to_string()));
         assert_eq!(item.assignees, vec!["eve"]);
         assert!(normalize(&json!({"number": 1, "html_url": "javascript:x", "title": "t"}), Kind::Issue).is_none());
+    }
+
+    #[test]
+    fn issue_rows_skip_pull_requests() {
+        let issue = json!({"number": 4, "html_url": "https://github.com/a/b/issues/4", "title": "Bug", "state": "closed", "body": "x"});
+        let item = issue_row(&issue).unwrap();
+        assert_eq!((item.id, item.state, item.body.as_str()), (4, ItemState::Closed, "x"));
+        let pull = json!({"number": 5, "html_url": "https://github.com/a/b/pull/5", "title": "PR", "state": "open", "pull_request": {}});
+        assert!(issue_row(&pull).is_none());
     }
 
     #[test]
