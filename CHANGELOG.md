@@ -5,6 +5,17 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.54.0] - 2026-12-22
+
+### Changed
+
+- Redesign Settings: the section menu has groups and icons, the theme is picked from cards with a preview, and add actions are in the group headers.
+- Fit Settings to the window size: rows wrap, the page never scrolls sideways, and a narrow window shows the section menu as icons.
+
+### Fixed
+
+- Send mouse clicks to terminal apps that turn on mouse reporting, such as Codex: its "scroll to end" button works. Shift+click still selects text.
+
 ## [0.53.1] - 2026-12-22
 
 ### Fixed
