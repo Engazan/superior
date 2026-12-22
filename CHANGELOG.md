@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.53.1] - 2026-12-22
+
+### Fixed
+
+- Make the release build pass on Windows: the Git discard test keeps LF line endings. The v0.53.0 release was not published; this release has its changes.
+
 ## [0.53.0] - 2026-12-22
 
 ### Added
