@@ -13,6 +13,7 @@ mod control;
 mod control_team;
 mod dashboard;
 mod file_explorer;
+mod file_finder;
 mod file_editor;
 mod file_editor_view;
 mod footer;
@@ -135,6 +136,13 @@ pub struct Superior {
     pub notice: Option<String>,
     pub launcher: Option<launcher::Launcher>,
     pub palette: Option<palette::Palette>,
+    pub file_finder: Option<file_finder::FileFinder>,
+    /// File lists per workspace folder, for the file finder.
+    pub file_index: HashMap<std::path::PathBuf, file_finder::FileIndex>,
+    /// Files opened lately per workspace folder, most recent first.
+    pub recent_files: HashMap<std::path::PathBuf, std::collections::VecDeque<String>>,
+    /// Shift pressed twice opens the file finder.
+    double_shift: crate::file_finder::DoubleShift,
     pub worktree_dialog: Option<worktree_dialog::WorktreeDialog>,
     pub branch_picker: Option<branch_picker::BranchPicker>,
     pub profile_menu: Option<profile_menu::ProfileMenu>,
@@ -287,6 +295,10 @@ impl Superior {
             notice: None,
             launcher: None,
             palette: None,
+            file_finder: None,
+            file_index: HashMap::new(),
+            recent_files: HashMap::new(),
+            double_shift: Default::default(),
             worktree_dialog: None,
             branch_picker: None,
             profile_menu: None,
@@ -623,6 +635,16 @@ impl Render for Superior {
             .on_action(cx.listener(|this, _: &NextTab, window, cx| this.cycle_tab(1, window, cx)))
             .on_action(cx.listener(|this, _: &PrevTab, window, cx| this.cycle_tab(-1, window, cx)))
             .on_action(cx.listener(|this, a: &RunCommand, window, cx| this.run_command(a.0, window, cx)))
+            // Shift, Shift: find a file. Any other key in between cancels it.
+            // Capture: seen before a terminal or field takes the key.
+            .capture_key_down(cx.listener(|this, _: &gpui::KeyDownEvent, _, _| this.double_shift.key()))
+            .on_modifiers_changed(cx.listener(|this, e: &gpui::ModifiersChangedEvent, window, cx| {
+                let m = e.modifiers;
+                let others = m.control || m.alt || m.platform || m.function;
+                if this.double_shift.modifiers(m.shift, others, std::time::Instant::now()) {
+                    this.toggle_file_finder(window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, a: &SelectTab, window, cx| {
                 if let Some(target) = this.state.active_target() {
                     this.select_tab(&target, a.0, window, cx);
@@ -638,6 +660,7 @@ impl Render for Superior {
             .when(self.view != MainView::Settings, |el| el.child(self.render_footer(window, cx)))
             .children(self.render_launcher(cx))
             .children(self.render_palette(cx))
+            .children(self.render_file_finder(cx))
             .children(self.render_worktree_dialog(cx))
             .children(self.render_branch_picker(cx))
             .children(self.render_profile_menu(cx))

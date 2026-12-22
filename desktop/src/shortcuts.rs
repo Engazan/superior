@@ -55,6 +55,7 @@ pub const COMMANDS: &[Command] = &[
     cmd("command-palette", "Command palette", "Window"),
     cmd("quit", "Quit Superior", "Window"),
     cmd("save-file", "Save file", "Files"),
+    cmd("find-file", "Find a file by name (also Shift Shift)", "Files"),
     cmd("maximize-pane", "Maximize or restore the terminal", "Terminals"),
     cmd("toggle-chat", "Show the chat or the terminal of an agent", "Terminals"),
     cmd("rename-tab", "Rename tab", "Tabs"),
@@ -99,6 +100,7 @@ pub fn default_keys(id: &str) -> Vec<String> {
         "interrupt-process" => vec!["ctrl-c".into()],
         // Cmd+K opens the command palette; clearing the terminal adds Shift.
         "command-palette" => vec![format!("{m}-k")],
+        "find-file" => vec![format!("{m}-p")],
         "clear" => vec![if MAC { "cmd-shift-k".into() } else { "ctrl-alt-shift-k".into() }],
         "new-tab" => vec![format!("{t}-t")],
         "close-tab" => vec![format!("{t}-w")],

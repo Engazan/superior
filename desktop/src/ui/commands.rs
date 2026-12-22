@@ -55,6 +55,7 @@ impl Superior {
                 }
             }
             "command-palette" => self.toggle_palette(window, cx),
+            "find-file" => self.toggle_file_finder(window, cx),
             "open-shortcuts" => self.show_settings(super::settings::SettingsSection::Shortcuts, window, cx),
             "rename-tab" | "move-tab-left" | "move-tab-right" => self.tab_command(id, window, cx),
             "maximize-pane" | "toggle-chat" => self.pane_command(id, window, cx),

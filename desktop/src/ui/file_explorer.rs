@@ -84,6 +84,11 @@ impl FileExplorer {
         &self.root
     }
 
+    /// Git marks (M, A, ?) by path relative to the root.
+    pub(super) fn marks(&self) -> &HashMap<PathBuf, char> {
+        &self.marks
+    }
+
     pub(super) fn is_busy(&self) -> bool {
         self.operation.is_some()
     }
@@ -134,6 +139,22 @@ impl FileExplorer {
 }
 
 impl Superior {
+    /// Open the folders of `path` (relative) in the tree and select it.
+    pub(super) fn reveal_in_file_tree(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let Some(tree) = self.file_explorer.as_mut() else { return };
+        let folders: Vec<PathBuf> = path.ancestors().skip(1).filter(|p| !p.as_os_str().is_empty()).map(Path::to_path_buf).collect();
+        let mut load = Vec::new();
+        for folder in folders.into_iter().rev() {
+            if tree.expanded.insert(folder.clone()) && !tree.folders.contains_key(&folder) {
+                load.push(folder);
+            }
+        }
+        tree.selected = Some(path.to_path_buf());
+        for folder in load {
+            self.load_file_directory(folder, cx);
+        }
+    }
+
     fn load_file_directory(&mut self, directory: PathBuf, cx: &mut Context<Self>) {
         let Some(tree) = self.file_explorer.as_mut() else {
             return;

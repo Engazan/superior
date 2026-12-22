@@ -7,6 +7,7 @@ mod attachments;
 mod chat;
 mod control;
 mod file_content;
+mod file_finder;
 mod file_types;
 mod forge;
 mod git;

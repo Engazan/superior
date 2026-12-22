@@ -3,6 +3,7 @@
 
 mod change_menu;
 mod changes;
+pub(super) use changes::status_badge;
 mod diff;
 mod graph;
 mod header;

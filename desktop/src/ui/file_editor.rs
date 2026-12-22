@@ -202,7 +202,7 @@ impl Superior {
         cx.notify();
     }
 
-    fn open_file_at(
+    pub(super) fn open_file_at(
         &mut self,
         path: PathBuf,
         position: Option<Position>,
@@ -218,6 +218,7 @@ impl Superior {
         let Some(root) = self.editor_root() else {
             return;
         };
+        self.note_recent_file(&root, &path);
         if let Some(doc) = self.file_editor.documents.get_mut(&root) {
             if doc.relative == path {
                 if let Some(position) = position {
