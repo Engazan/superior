@@ -1,21 +1,39 @@
 //! A small text field: typing, a caret that moves (arrows, Option for words,
-//! Cmd for the line), Backspace and Delete at the caret, Cmd/Ctrl+V. No IME.
+//! Cmd for the line, Up and Down between lines), a selection (Shift with the
+//! moves, Cmd+A, mouse drag, double click for a word), Backspace and Delete,
+//! Cmd+C, Cmd+X and Cmd+V. Click places the caret. No IME.
 
 use crate::theme;
-use gpui::{div, prelude::*, px, Div, Keystroke};
+use gpui::{
+    canvas, div, fill, point, prelude::*, px, size, App, Bounds, ClipboardItem, Div, HighlightStyle, Keystroke, MouseButton,
+    MouseDownEvent, MouseMoveEvent, StyledText,
+};
+use std::cell::Cell;
+use std::rc::Rc;
+
+/// The caret and the selection. The rendered field shares them, so a click
+/// or a drag moves the caret without the owner of the field.
+#[derive(Default)]
+pub struct Caret {
+    /// Char index; `None` is the end of the text, so code that sets `text`
+    /// puts the caret at the end.
+    at: Cell<Option<usize>>,
+    /// The other end of the selection (char index), if there is one.
+    anchor: Cell<Option<usize>>,
+    dragging: Cell<bool>,
+}
 
 #[derive(Default)]
 pub struct TextField {
     pub text: String,
-    /// The caret as a char index; `None` is the end of the text, so code
-    /// that sets `text` puts the caret at the end.
-    pub cursor: Option<usize>,
     /// Replacement for a typed space (branch names use "-").
     pub space: Option<char>,
     /// Enter inserts a new line.
     pub multiline: bool,
     /// Show dots instead of the text (tokens).
     pub secret: bool,
+    /// Shared with the rendered field; public only for `..TextField::default()`.
+    pub caret: Rc<Caret>,
 }
 
 /// The char index of the start of the word before `at`.
@@ -42,6 +60,18 @@ fn word_after(chars: &[char], at: usize) -> usize {
     i
 }
 
+/// Start and end (char indexes) of the line that holds `at`.
+fn line_bounds(chars: &[char], at: usize) -> (usize, usize) {
+    let start = chars[..at].iter().rposition(|c| *c == '\n').map_or(0, |i| i + 1);
+    let end = chars[at..].iter().position(|c| *c == '\n').map_or(chars.len(), |i| at + i);
+    (start, end)
+}
+
+/// The byte index of a char index in `s`.
+fn byte_of(s: &str, at: usize) -> usize {
+    s.char_indices().nth(at).map_or(s.len(), |(b, _)| b)
+}
+
 impl TextField {
     pub fn with_space(space: char) -> Self {
         Self { space: Some(space), ..Self::default() }
@@ -55,75 +85,136 @@ impl TextField {
         Self { secret: true, ..Self::default() }
     }
 
+    fn len(&self) -> usize {
+        self.text.chars().count()
+    }
+
     /// The caret as a char index within the text.
     pub fn caret(&self) -> usize {
-        let len = self.text.chars().count();
-        self.cursor.map_or(len, |c| c.min(len))
+        let len = self.len();
+        self.caret.at.get().map_or(len, |c| c.min(len))
     }
 
-    fn set_caret(&mut self, at: usize) {
-        let len = self.text.chars().count();
-        self.cursor = (at < len).then_some(at);
+    fn set_caret(&self, at: usize) {
+        self.caret.at.set((at < self.len()).then_some(at));
     }
 
-    fn byte(&self, at: usize) -> usize {
-        self.text.char_indices().nth(at).map_or(self.text.len(), |(b, _)| b)
-    }
-
-    fn insert(&mut self, s: &str) {
+    /// The selected chars (start, end), if any.
+    pub fn selection(&self) -> Option<(usize, usize)> {
+        let anchor = self.caret.anchor.get()?.min(self.len());
         let at = self.caret();
-        let byte = self.byte(at);
-        self.text.insert_str(byte, s);
-        self.set_caret(at + s.chars().count());
+        (anchor != at).then(|| (anchor.min(at), anchor.max(at)))
+    }
+
+    fn selected_text(&self) -> Option<String> {
+        let (from, to) = self.selection()?;
+        Some(self.text.chars().skip(from).take(to - from).collect())
     }
 
     /// Remove the chars between two char indexes; the caret goes to the start.
-    fn remove(&mut self, from: usize, to: usize) -> bool {
-        if from >= to {
-            return false;
+    fn remove(&mut self, from: usize, to: usize) {
+        if from < to {
+            let (a, b) = (byte_of(&self.text, from), byte_of(&self.text, to));
+            self.text.replace_range(a..b, "");
         }
-        let (a, b) = (self.byte(from), self.byte(to));
-        self.text.replace_range(a..b, "");
+        self.caret.anchor.set(None);
         self.set_caret(from);
-        true
     }
 
-    /// Start and end (char indexes) of the line that holds the caret.
-    fn line_bounds(&self, chars: &[char], at: usize) -> (usize, usize) {
-        let start = chars[..at].iter().rposition(|c| *c == '\n').map_or(0, |i| i + 1);
-        let end = chars[at..].iter().position(|c| *c == '\n').map_or(chars.len(), |i| at + i);
-        (start, end)
+    /// Remove the selection. Returns `true` when there was one.
+    fn remove_selection(&mut self) -> bool {
+        match self.selection() {
+            Some((from, to)) => {
+                self.remove(from, to);
+                true
+            }
+            None => {
+                self.caret.anchor.set(None);
+                false
+            }
+        }
     }
 
-    fn shown(&self) -> String {
-        if self.secret { "•".repeat(self.text.chars().count().min(40)) } else { self.text.clone() }
+    fn insert(&mut self, s: &str) {
+        self.remove_selection();
+        let at = self.caret();
+        self.text.insert_str(byte_of(&self.text, at), s);
+        self.set_caret(at + s.chars().count());
     }
 
-    /// Apply a keystroke. Returns `true` when the text or the caret changed.
-    pub fn key(&mut self, k: &Keystroke, clipboard: impl FnOnce() -> Option<String>) -> bool {
+    /// The char index one line up or down from `at`, at the same column.
+    fn vertical(chars: &[char], at: usize, down: bool) -> usize {
+        let (start, end) = line_bounds(chars, at);
+        let column = at - start;
+        if down {
+            if end == chars.len() {
+                return end;
+            }
+            let (next_start, next_end) = line_bounds(chars, end + 1);
+            next_start + column.min(next_end - next_start)
+        } else {
+            if start == 0 {
+                return 0;
+            }
+            let (prev_start, prev_end) = line_bounds(chars, start - 1);
+            prev_start + column.min(prev_end - prev_start)
+        }
+    }
+
+    /// Move the caret to `to`; Shift extends the selection.
+    fn move_to(&self, to: usize, extend: bool) {
+        if extend {
+            if self.caret.anchor.get().is_none() {
+                self.caret.anchor.set(Some(self.caret()));
+            }
+        } else {
+            self.caret.anchor.set(None);
+        }
+        self.set_caret(to);
+    }
+
+    /// Apply a keystroke. Returns `true` when the text, the caret or the
+    /// selection changed, or the key was a copy.
+    pub fn key(&mut self, k: &Keystroke, cx: &mut App) -> bool {
+        self.edit(k, &mut |write: Option<String>| match write {
+            Some(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                None
+            }
+            None => cx.read_from_clipboard().and_then(|c| c.text()),
+        })
+    }
+
+    /// `clipboard(Some(text))` writes the clipboard; `clipboard(None)` reads it.
+    fn edit(&mut self, k: &Keystroke, clipboard: &mut dyn FnMut(Option<String>) -> Option<String>) -> bool {
         let m = &k.modifiers;
         let chars: Vec<char> = self.text.chars().collect();
         let at = self.caret();
-        let (line_start, line_end) = self.line_bounds(&chars, at);
+        let (line_start, line_end) = line_bounds(&chars, at);
+        let plain = !m.platform && !m.alt;
+        let to = match k.key.as_str() {
+            "left" if plain && !m.shift && self.selection().is_some() => self.selection().map(|s| s.0),
+            "right" if plain && !m.shift && self.selection().is_some() => self.selection().map(|s| s.1),
+            "left" if m.platform => Some(line_start),
+            "left" if m.alt => Some(word_before(&chars, at)),
+            "left" => Some(at.saturating_sub(1)),
+            "right" if m.platform => Some(line_end),
+            "right" if m.alt => Some(word_after(&chars, at)),
+            "right" => Some((at + 1).min(chars.len())),
+            "up" | "down" if !self.multiline => return false,
+            "up" if m.platform => Some(0),
+            "down" if m.platform => Some(chars.len()),
+            "up" | "down" => Some(Self::vertical(&chars, at, k.key == "down")),
+            "home" => Some(line_start),
+            "end" => Some(line_end),
+            _ => None,
+        };
+        if let Some(to) = to {
+            self.move_to(to, m.shift);
+            return true;
+        }
         match k.key.as_str() {
-            "left" => {
-                let to = if m.platform { line_start } else if m.alt { word_before(&chars, at) } else { at.saturating_sub(1) };
-                self.set_caret(to);
-                return true;
-            }
-            "right" => {
-                let to = if m.platform { line_end } else if m.alt { word_after(&chars, at) } else { (at + 1).min(chars.len()) };
-                self.set_caret(to);
-                return true;
-            }
-            "home" => {
-                self.set_caret(line_start);
-                return true;
-            }
-            "end" => {
-                self.set_caret(line_end);
-                return true;
-            }
+            "backspace" | "delete" if self.remove_selection() => return true,
             "backspace" => {
                 let from = if m.platform { line_start } else if m.alt { word_before(&chars, at) } else { at.saturating_sub(1) };
                 self.remove(from, at);
@@ -136,18 +227,35 @@ impl TextField {
             }
             _ => {}
         }
-        if (m.platform || m.control) && k.key == "v" {
-            let pasted = clipboard().unwrap_or_default();
-            if self.multiline {
-                self.insert(&pasted.replace("\r\n", "\n"));
-            } else {
-                self.insert(pasted.lines().next().unwrap_or("").trim());
+        let command = m.platform || (m.control && !cfg!(target_os = "macos"));
+        match k.key.as_str() {
+            "a" if command => {
+                self.caret.anchor.set(Some(0));
+                self.set_caret(chars.len());
+                return true;
             }
-            return true;
-        }
-        if m.control && !m.platform && (k.key == "a" || k.key == "e") {
-            self.set_caret(if k.key == "a" { line_start } else { line_end });
-            return true;
+            "c" | "x" if command => {
+                let Some(selected) = self.selected_text().filter(|_| !self.secret) else { return false };
+                clipboard(Some(selected));
+                if k.key == "x" {
+                    self.remove_selection();
+                }
+                return true;
+            }
+            "v" if m.platform || m.control => {
+                let pasted = clipboard(None).unwrap_or_default();
+                if self.multiline {
+                    self.insert(&pasted.replace("\r\n", "\n"));
+                } else {
+                    self.insert(pasted.lines().next().unwrap_or("").trim());
+                }
+                return true;
+            }
+            "a" | "e" if m.control && !m.platform => {
+                self.move_to(if k.key == "a" { line_start } else { line_end }, m.shift);
+                return true;
+            }
+            _ => {}
         }
         if m.platform || m.control {
             return false;
@@ -167,52 +275,100 @@ impl TextField {
         true
     }
 
-    /// The shown text as lines, each split at the caret when it holds it.
-    fn lines_with_caret(&self) -> Vec<(String, Option<String>)> {
-        let shown = self.shown();
-        let caret = if self.secret { shown.chars().count() } else { self.caret() };
-        let mut out = Vec::new();
-        let mut index = 0;
-        for line in shown.split('\n') {
-            let len = line.chars().count();
-            if caret >= index && caret <= index + len && out.iter().all(|(_, c): &(String, Option<String>)| c.is_none()) {
-                let split = line.char_indices().nth(caret - index).map_or(line.len(), |(b, _)| b);
-                out.push((line[..split].to_string(), Some(line[split..].to_string())));
-            } else {
-                out.push((line.to_string(), None));
+    fn shown(&self) -> String {
+        if self.secret { "•".repeat(self.text.chars().count().min(40)) } else { self.text.clone() }
+    }
+
+    /// The text (or the placeholder) with the selection, the caret when
+    /// `focused`, and mouse handling: click, drag, double click.
+    fn body(&self, placeholder: &str, focused: bool) -> Div {
+        let empty = self.text.is_empty();
+        let shown = if empty { placeholder.to_string() } else { self.shown() };
+        let shown_len = if empty { 0 } else { shown.chars().count() };
+        let caret_byte = if empty { 0 } else { byte_of(&shown, self.caret().min(shown_len)) };
+        let mut highlights = Vec::new();
+        if empty {
+            highlights.push((0..shown.len(), HighlightStyle { color: Some(theme::fg_muted()), ..HighlightStyle::default() }));
+        } else if let Some((from, to)) = self.selection() {
+            let range = byte_of(&shown, from.min(shown_len))..byte_of(&shown, to.min(shown_len));
+            let tint = if focused { theme::accent().opacity(0.3) } else { theme::fg_muted().opacity(0.25) };
+            highlights.push((range, HighlightStyle { background_color: Some(tint), ..HighlightStyle::default() }));
+        }
+        let text = StyledText::new(shown.clone()).with_highlights(highlights);
+        let layout = text.layout().clone();
+        let caret = focused.then(|| {
+            let layout = layout.clone();
+            canvas(
+                |_, _, _| (),
+                move |_, _, window, _| {
+                    if let Some(at) = layout.position_for_index(caret_byte) {
+                        let height = layout.line_height();
+                        let bounds = Bounds::new(point(at.x, at.y + height * 0.1), size(px(1.5), height * 0.8));
+                        window.paint_quad(fill(bounds, theme::accent()));
+                    }
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+        });
+        // The char index under the mouse.
+        let index_at = {
+            let (layout, shown) = (layout.clone(), shown.clone());
+            move |position| {
+                let byte = layout.index_for_position(position).unwrap_or_else(|closest| closest);
+                shown.get(..byte.min(shown.len())).map_or(shown_len, |s| s.chars().count()).min(shown_len)
             }
-            index += len + 1;
-        }
-        out
-    }
-
-    /// One line: the text, with the caret where it is when `focused`.
-    fn line(before: String, after: Option<String>, focused: bool, single: bool) -> Div {
-        let caret = div().flex_none().w(px(1.5)).h(px(16.0)).bg(theme::accent());
-        let row = div().flex().items_center().min_w_0().min_h(px(20.0)).overflow_hidden();
-        match after {
-            Some(after) if focused => row
-                .child(div().flex_none().when(single, |el| el.max_w_full()).child(before))
-                .child(caret)
-                .child(div().min_w_0().when(single, |el| el.truncate()).child(after)),
-            Some(after) => row.child(div().min_w_0().when(single, |el| el.truncate()).child(before + &after)),
-            None => row.child(div().min_w_0().when(single, |el| el.truncate()).child(before)),
-        }
-    }
-
-    fn body(&self, placeholder: &str, focused: bool) -> Vec<Div> {
-        if self.text.is_empty() {
-            let caret = div().flex_none().w(px(1.5)).h(px(16.0)).bg(theme::accent());
-            return vec![div()
-                .flex()
-                .items_center()
-                .min_w_0()
-                .min_h(px(20.0))
-                .when(focused, |el| el.child(caret))
-                .child(div().truncate().text_color(theme::fg_muted()).child(placeholder.to_string()))];
-        }
-        let single = !self.multiline;
-        self.lines_with_caret().into_iter().map(|(before, after)| Self::line(before, after, focused, single)).collect()
+        };
+        let (down_caret, move_caret) = (self.caret.clone(), self.caret.clone());
+        let (down_index, move_index) = (index_at.clone(), index_at);
+        let full: Vec<char> = self.text.chars().collect();
+        div()
+            .relative()
+            .w_full()
+            .min_w_0()
+            .min_h(px(20.0))
+            .when(!self.multiline, |el| el.whitespace_nowrap().overflow_hidden())
+            .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, _| {
+                let at = down_index(e.position);
+                let set = |c: Option<usize>| down_caret.at.set(c.filter(|c| *c < full.len()));
+                match e.click_count {
+                    2 if !full.is_empty() => {
+                        let start = word_before(&full, (at + 1).min(full.len()));
+                        down_caret.anchor.set(Some(start));
+                        set(Some(word_after(&full, start)));
+                    }
+                    n if n >= 3 => {
+                        down_caret.anchor.set(Some(0));
+                        set(None);
+                    }
+                    _ => {
+                        if !e.modifiers.shift {
+                            down_caret.anchor.set(Some(at));
+                        } else if down_caret.anchor.get().is_none() {
+                            down_caret.anchor.set(Some(down_caret.at.get().unwrap_or(full.len())));
+                        }
+                        set(Some(at));
+                        down_caret.dragging.set(true);
+                    }
+                }
+                window.refresh();
+            })
+            .on_mouse_move(move |e: &MouseMoveEvent, window, _| {
+                if !move_caret.dragging.get() {
+                    return;
+                }
+                if e.pressed_button != Some(MouseButton::Left) {
+                    move_caret.dragging.set(false);
+                    return;
+                }
+                let at = move_index(e.position);
+                move_caret.at.set(Some(at).filter(|a| *a < shown_len));
+                window.refresh();
+            })
+            .child(text)
+            .children(caret)
     }
 
     /// The field; `focused` draws the accent border and the caret.
@@ -227,17 +383,17 @@ impl TextField {
             .bg(theme::bar())
             .border_1()
             .border_color(if focused { theme::accent() } else { theme::edge() });
-        let lines = self.body(placeholder, focused);
+        let body = self.body(placeholder, focused);
         if self.multiline {
-            frame.flex_col().min_h(px(64.0)).py_1p5().children(lines)
+            frame.flex_col().min_h(px(64.0)).py_1p5().child(body)
         } else {
-            frame.items_center().h(px(30.0)).child(div().flex_1().min_w_0().children(lines))
+            frame.items_center().h(px(30.0)).child(div().flex().items_center().flex_1().min_w_0().child(body))
         }
     }
 
     /// Only the lines and the caret, without border (for custom frames).
     pub fn render_lines(&self, placeholder: &str, focused: bool) -> Div {
-        div().flex().flex_col().children(self.body(placeholder, focused))
+        div().flex().flex_col().w_full().child(self.body(placeholder, focused))
     }
 
     pub fn render(&self, placeholder: &str) -> Div {
@@ -250,81 +406,10 @@ impl TextField {
             .bg(theme::bar())
             .border_1()
             .border_color(theme::accent())
-            .child(div().flex_1().min_w_0().children(self.body(placeholder, true)))
+            .child(div().flex().items_center().flex_1().min_w_0().child(self.body(placeholder, true)))
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn typed(s: &str) -> Keystroke {
-        let mut k = Keystroke::parse(s).unwrap();
-        if k.key.chars().count() == 1 && !k.modifiers.platform && !k.modifiers.control && !k.modifiers.alt {
-            k.key_char = Some(k.key.clone());
-        }
-        if k.key == "space" {
-            k.key_char = Some(" ".into());
-        }
-        k
-    }
-
-    fn keys(f: &mut TextField, list: &[&str]) {
-        for key in list {
-            f.key(&typed(key), || None);
-        }
-    }
-
-    #[test]
-    fn edits_text() {
-        let mut f = TextField::with_space('-');
-        for key in ["a", "space", "b"] {
-            assert!(f.key(&typed(key), || None));
-        }
-        assert_eq!(f.text, "a-b");
-        f.key(&typed("backspace"), || None);
-        assert_eq!(f.text, "a-");
-        f.key(&typed("cmd-v"), || Some("x\ny".into()));
-        assert_eq!(f.text, "a-x");
-        assert!(!f.key(&typed("cmd-k"), || None));
-    }
-
-    #[test]
-    fn edits_at_the_caret() {
-        let mut f = TextField { text: "helo world".into(), ..TextField::default() };
-        keys(&mut f, &["alt-left", "alt-left", "right", "right", "right", "l"]);
-        assert_eq!(f.text, "hello world");
-        keys(&mut f, &["cmd-right", "backspace"]);
-        assert_eq!(f.text, "hello worl");
-        keys(&mut f, &["home", "delete", "j"]);
-        assert_eq!((f.text.as_str(), f.caret()), ("jello worl", 1));
-        keys(&mut f, &["alt-right", "alt-backspace"]);
-        assert_eq!(f.text, " worl");
-        keys(&mut f, &["end", "cmd-backspace"]);
-        assert_eq!((f.text.as_str(), f.cursor), ("", None));
-    }
-
-    #[test]
-    fn the_caret_counts_chars_and_follows_new_text() {
-        let mut f = TextField { text: "žltý".into(), ..TextField::default() };
-        keys(&mut f, &["left", "left", "x"]);
-        assert_eq!(f.text, "žlxtý");
-        f.text = "ab".into();
-        f.cursor = None;
-        keys(&mut f, &["c"]);
-        assert_eq!(f.text, "abc");
-        f.text.clear();
-        assert_eq!(f.caret(), 0);
-    }
-
-    #[test]
-    fn multiline_lines_keep_their_own_start_and_end() {
-        let mut f = TextField { text: "one\ntwo".into(), ..TextField::multiline() };
-        keys(&mut f, &["cmd-left", "x"]);
-        assert_eq!(f.text, "one\nxtwo");
-        assert_eq!(
-            f.lines_with_caret(),
-            vec![("one".into(), None), ("x".into(), Some("two".into()))]
-        );
-    }
-}
+#[path = "text_field_tests.rs"]
+mod tests;

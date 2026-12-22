@@ -63,9 +63,8 @@ impl Superior {
             "escape" => return self.close_account_form(window, cx),
             "enter" => return self.submit_account_form(window, cx),
             _ => {
-                let pasted = cx.read_from_clipboard().and_then(|c| c.text());
                 let Some(form) = self.account_form.as_mut() else { return };
-                if !form.name.key(k, || pasted) {
+                if !form.name.key(k, cx) {
                     return;
                 }
                 form.name.text = form.name.text.to_lowercase();

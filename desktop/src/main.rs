@@ -84,6 +84,12 @@ fn main() {
     };
     Application::new().with_assets(icons::Assets).run(|cx: &mut App| {
         gpui_component::init(cx);
+        // gpui-component moves the focus on Tab before a view sees the key, so
+        // forms lost the focus. Our forms and terminals handle Tab themselves.
+        cx.bind_keys([
+            gpui::KeyBinding::new("tab", gpui::NoAction, Some("Root")),
+            gpui::KeyBinding::new("shift-tab", gpui::NoAction, Some("Root")),
+        ]);
         // Default keys until the window loads the user's (Superior::new).
         ui::apply_shortcuts(&Default::default(), false, cx);
         cx.on_action(|_: &Quit, cx| cx.quit());

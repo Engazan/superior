@@ -777,9 +777,7 @@ impl Superior {
                             let Some(editor) = tree.editor.as_mut() else {
                                 return;
                             };
-                            if !editor.field.key(&e.keystroke, || {
-                                cx.read_from_clipboard().and_then(|item| item.text())
-                            }) {
+                            if !editor.field.key(&e.keystroke, cx) {
                                 return;
                             }
                             tree.error = None;

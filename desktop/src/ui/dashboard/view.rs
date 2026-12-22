@@ -86,7 +86,7 @@ impl Superior {
         let k = &event.keystroke;
         if k.key == "escape" {
             self.dashboard.query.text.clear();
-        } else if !self.dashboard.query.key(k, || cx.read_from_clipboard().and_then(|c| c.text())) {
+        } else if !self.dashboard.query.key(k, cx) {
             return;
         }
         cx.stop_propagation();

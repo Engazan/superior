@@ -48,7 +48,7 @@ impl Superior {
             self.toggle_import(window, cx);
         } else if k.key == "enter" {
             self.import_issues(cx);
-        } else if form.text.key(k, || cx.read_from_clipboard().and_then(|c| c.text())) {
+        } else if form.text.key(k, cx) {
             form.error = None;
         } else {
             return;

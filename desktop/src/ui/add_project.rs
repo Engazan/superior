@@ -138,7 +138,7 @@ impl Superior {
             return self.close_add_project(window, cx);
         }
         let Some(dialog) = self.add_project.as_mut() else { return };
-        if dialog.query.key(k, || cx.read_from_clipboard().and_then(|c| c.text())) {
+        if dialog.query.key(k, cx) {
             cx.stop_propagation();
             cx.notify();
         }

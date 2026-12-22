@@ -384,7 +384,7 @@ impl Superior {
         } else {
             &mut dialog.branch
         };
-        if !input.key(k, || cx.read_from_clipboard().and_then(|c| c.text())) {
+        if !input.key(k, cx) {
             return;
         }
         if picking_branch {

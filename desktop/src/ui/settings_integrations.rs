@@ -201,7 +201,7 @@ impl Superior {
             FormField::Aliases => &mut form.aliases,
             FormField::Token => &mut form.token,
         };
-        if field.key(k, || cx.read_from_clipboard().and_then(|c| c.text())) {
+        if field.key(k, cx) {
             form.error = None;
             cx.stop_propagation();
             cx.notify();

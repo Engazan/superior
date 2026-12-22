@@ -116,9 +116,8 @@ impl Superior {
                 }
             }
             _ => {
-                let pasted = cx.read_from_clipboard().and_then(|c| c.text());
                 let Some(ProfileMenu::Create { name, error, .. }) = self.profile_menu.as_mut() else { return };
-                if !name.key(k, || pasted) {
+                if !name.key(k, cx) {
                     return;
                 }
                 *error = None;

@@ -121,7 +121,7 @@ impl Superior {
 
     pub(super) fn implement_branch_key(&mut self, event: &gpui::KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
-        if !self.projects.menu_branch.key(k, || cx.read_from_clipboard().and_then(|c| c.text())) {
+        if !self.projects.menu_branch.key(k, cx) {
             return;
         }
         self.projects.menu_branch_error = None;

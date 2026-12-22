@@ -144,7 +144,7 @@ impl Superior {
             }
             _ => {
                 if !form.fields[form.selected]
-                    .key(key, || cx.read_from_clipboard().and_then(|c| c.text()))
+                    .key(key, cx)
                 {
                     return;
                 }

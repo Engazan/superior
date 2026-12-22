@@ -150,7 +150,7 @@ impl Superior {
                 }
             }
             _ => {
-                if !launcher.query.key(k, || cx.read_from_clipboard().and_then(|c| c.text())) {
+                if !launcher.query.key(k, cx) {
                     return;
                 }
                 launcher.selected = 0;

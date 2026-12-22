@@ -111,9 +111,8 @@ impl Superior {
             }
             "enter" => self.commit_workspace_rename(window, cx),
             _ => {
-                let pasted = cx.read_from_clipboard().and_then(|c| c.text());
                 let Some(rename) = self.workspace_rename.as_mut() else { return };
-                if !rename.field.key(k, || pasted) {
+                if !rename.field.key(k, cx) {
                     return;
                 }
             }

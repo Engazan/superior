@@ -63,7 +63,7 @@ impl Superior {
             self.projects.name.text.clear();
             self.projects.renaming = None;
             self.projects.name_error = None;
-        } else if self.projects.name.key(k, || cx.read_from_clipboard().and_then(|c| c.text())) {
+        } else if self.projects.name.key(k, cx) {
             self.projects.name_error = None;
         } else {
             return;

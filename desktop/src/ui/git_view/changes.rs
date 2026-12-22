@@ -91,9 +91,8 @@ impl Superior {
             let next = if in_summary { &self.git_view.description_focus } else { &self.git_view.summary_focus };
             window.focus(next);
         } else {
-            let pasted = cx.read_from_clipboard().and_then(|c| c.text());
             let field = if in_summary { &mut self.git_view.summary } else { &mut self.git_view.description };
-            if !field.key(k, || pasted) {
+            if !field.key(k, cx) {
                 return;
             }
         }

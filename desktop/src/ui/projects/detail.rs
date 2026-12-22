@@ -209,7 +209,7 @@ impl Superior {
         if k.key == "escape" {
             self.projects.search.text.clear();
             window.focus(&self.focus);
-        } else if !self.projects.search.key(k, || cx.read_from_clipboard().and_then(|c| c.text())) {
+        } else if !self.projects.search.key(k, cx) {
             return;
         }
         cx.stop_propagation();

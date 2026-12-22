@@ -234,9 +234,8 @@ impl Superior {
             ("enter", Some(_)) => tour.editing = None,
             ("enter", None) => return self.onboarding_next(window, cx),
             (_, Some((slot, row))) => {
-                let pasted = cx.read_from_clipboard().and_then(|c| c.text());
                 let Some(field) = tour.accounts[slot].new.get_mut(row) else { return };
-                if !field.key(k, || pasted) {
+                if !field.key(k, cx) {
                     return;
                 }
                 field.text = field.text.to_lowercase();

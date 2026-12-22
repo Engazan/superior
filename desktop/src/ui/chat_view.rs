@@ -143,7 +143,7 @@ impl Superior {
             }
         }
         // Shift+Enter adds a line; the field treats Enter as a new line.
-        if chat.composer.key(k, || cx.read_from_clipboard().and_then(|c| c.text())) {
+        if chat.composer.key(k, cx) {
             cx.stop_propagation();
             cx.notify();
         }

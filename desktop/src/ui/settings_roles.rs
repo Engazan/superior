@@ -121,7 +121,7 @@ impl Superior {
             cx.notify();
         } else {
             let field = if form.selected == 0 { &mut form.name } else { &mut form.instructions };
-            if !field.key(key, || cx.read_from_clipboard().and_then(|c| c.text())) {
+            if !field.key(key, cx) {
                 return;
             }
             form.error = None;

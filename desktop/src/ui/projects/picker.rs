@@ -97,7 +97,7 @@ impl Superior {
             self.close_issue_picker(window, cx);
         } else if k.key == "enter" {
             self.add_picked(window, cx);
-        } else if !picker.query.key(k, || cx.read_from_clipboard().and_then(|c| c.text())) {
+        } else if !picker.query.key(k, cx) {
             return;
         }
         cx.stop_propagation();
