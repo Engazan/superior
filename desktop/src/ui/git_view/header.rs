@@ -61,7 +61,6 @@ impl Superior {
         let busy = state.is_some_and(|g| g.busy);
         let branch = status.as_ref().and_then(|s| s.branch.clone()).unwrap_or_else(|| "—".into());
 
-        let repo_name = ws.as_ref().map(|w| w.name.clone()).unwrap_or_default();
         let fetched = self
             .git_view
             .last_fetch
@@ -108,11 +107,6 @@ impl Superior {
             .bg(theme::bar())
             .border_b_1()
             .border_color(theme::edge())
-            .child(
-                header_item("header-repo", "terminal", "Current repository", repo_name)
-                    .child(div().text_color(theme::fg_muted()).child("▾"))
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_header_menu(HeaderMenu::Repository, cx))),
-            )
             .child(
                 header_item("header-worktree", "branch", "Current worktree", worktree)
                     .child(div().text_color(theme::fg_muted()).child("▾"))
@@ -163,19 +157,8 @@ impl Superior {
                 .child(div().text_xs().text_color(theme::fg_muted()).child(detail))
         };
         let mut rows: Vec<AnyElement> = Vec::new();
+        // The repository is the workspace open in the sidebar; only the worktree is picked here.
         let left = match menu {
-            HeaderMenu::Repository => {
-                for (ix, ws) in self.state.visible_workspaces().into_iter().enumerate() {
-                    let target = Target { workspace: ws.id.clone(), worktree: None };
-                    let current = active.as_ref().is_some_and(|t| t.workspace == ws.id);
-                    rows.push(
-                        row(("menu-repo", ix).into(), ws.name.clone(), String::new(), current)
-                            .on_click(cx.listener(move |this, _, window, cx| this.pick_git_target(&target, window, cx)))
-                            .into_any_element(),
-                    );
-                }
-                0.0
-            }
             HeaderMenu::Worktree => {
                 let ws = active.as_ref().and_then(|t| self.state.workspace(&t.workspace)).cloned()?;
                 let mut targets = vec![(Target { workspace: ws.id.clone(), worktree: None }, "default".to_string())];
@@ -207,7 +190,7 @@ impl Superior {
                         .child("+ New worktree…")
                         .into_any_element(),
                 );
-                ITEM_WIDTH
+                0.0
             }
         };
         let panel = div()

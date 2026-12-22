@@ -12,6 +12,8 @@ pub struct FileChange {
     pub status: char,
     pub additions: Option<u32>,
     pub deletions: Option<u32>,
+    /// The old path of a rename or copy.
+    pub from: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -59,10 +61,9 @@ pub fn parse_status(raw: &str) -> Vec<FileChange> {
             ('D', _) | (_, 'D') => 'D',
             _ => 'M',
         };
-        if x == 'R' || x == 'C' {
-            parts.next(); // the original path follows a rename
-        }
-        out.push(FileChange { path, status, additions: None, deletions: None });
+        // The original path follows a rename or copy.
+        let from = if x == 'R' || x == 'C' { parts.next().map(str::to_string) } else { None };
+        out.push(FileChange { path, status, additions: None, deletions: None, from });
     }
     out
 }
@@ -140,7 +141,7 @@ pub fn parse_numstat(raw: &str) -> Vec<FileChange> {
                 },
                 None => path.to_string(),
             };
-            Some(FileChange { path, status: 'M', additions: a.parse().ok(), deletions: d.parse().ok() })
+            Some(FileChange { path, status: 'M', additions: a.parse().ok(), deletions: d.parse().ok(), from: None })
         })
         .collect()
 }
@@ -207,6 +208,37 @@ pub fn worktree_diff(repo: &Path, change: &FileChange, ignore_ws: bool) -> Resul
     }
     args.extend(["--", change.path.as_str()]);
     git(repo, &args).or_else(|_| git(repo, &["diff", "--no-color", "--cached", "--", &change.path]))
+}
+
+/// Put one file back as it is in HEAD: also the index. A file that is not
+/// in HEAD (new or untracked) is deleted; a rename gets its old name back.
+pub fn discard(repo: &Path, change: &FileChange) -> Result<(), String> {
+    let in_head = |path: &str| git(repo, &["cat-file", "-e", &format!("HEAD:{path}")]).is_ok();
+    let mut paths = vec![change.path.as_str()];
+    paths.extend(change.from.as_deref());
+    for path in paths {
+        if in_head(path) {
+            git(repo, &["restore", "--source=HEAD", "--staged", "--worktree", "--", path])?;
+        } else {
+            git(repo, &["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", path])?;
+            let full = repo.join(path);
+            if full.is_file() || full.is_symlink() {
+                std::fs::remove_file(&full).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Every change back to HEAD, untracked files deleted (ignored files stay).
+pub fn discard_all(repo: &Path) -> Result<(), String> {
+    git(repo, &["reset", "-q", "--hard", "HEAD"])?;
+    git(repo, &["clean", "-f", "-d", "-q"]).map(|_| ())
+}
+
+/// Stash every change, untracked files too.
+pub fn stash_all(repo: &Path, message: &str) -> Result<(), String> {
+    git(repo, &["stash", "push", "--include-untracked", "-m", message]).map(|_| ())
 }
 
 /// Stage everything and commit.
@@ -356,7 +388,59 @@ mod tests {
         let s = parse_status(raw);
         assert_eq!(s.iter().map(|f| (f.status, f.path.as_str())).collect::<Vec<_>>(), vec![
             ('M', "a.rs"), ('?', "new.txt"), ('R', "b.rs"), ('D', "gone.rs"), ('U', "c.rs")
-        ]);
+        ]);        assert_eq!(s[2].from.as_deref(), Some("old.rs"));
+    }
+
+    #[test]
+    fn discard_and_stash() {
+        let root = std::env::temp_dir().join(format!("superior-gitdata-discard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let run = |args: &[&str]| git(&root, args).unwrap();
+        run(&["init", "-q", "-b", "main"]);
+        run(&["config", "user.name", "T"]);
+        run(&["config", "user.email", "t@t"]);
+        std::fs::write(root.join("a.txt"), "one\n").unwrap();
+        std::fs::write(root.join("r.txt"), "rename me\n").unwrap();
+        commit_all(&root, "first", "").unwrap();
+        let find = |path: &str| status(&root).unwrap().into_iter().find(|c| c.path == path).unwrap();
+
+        // A changed tracked file, staged and not.
+        std::fs::write(root.join("a.txt"), "two\n").unwrap();
+        run(&["add", "a.txt"]);
+        std::fs::write(root.join("a.txt"), "three\n").unwrap();
+        discard(&root, &find("a.txt")).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "one\n");
+
+        // New files: untracked and staged.
+        std::fs::write(root.join("u.txt"), "x").unwrap();
+        discard(&root, &find("u.txt")).unwrap();
+        assert!(!root.join("u.txt").exists());
+        std::fs::write(root.join("n.txt"), "x").unwrap();
+        run(&["add", "n.txt"]);
+        discard(&root, &find("n.txt")).unwrap();
+        assert!(!root.join("n.txt").exists());
+
+        // A rename gets its old name back.
+        run(&["mv", "r.txt", "s.txt"]);
+        let renamed = find("s.txt");
+        assert_eq!((renamed.status, renamed.from.as_deref()), ('R', Some("r.txt")));
+        discard(&root, &renamed).unwrap();
+        assert!(root.join("r.txt").exists() && !root.join("s.txt").exists());
+        assert!(status(&root).unwrap().is_empty());
+
+        // Stash and discard everything.
+        std::fs::write(root.join("a.txt"), "changed\n").unwrap();
+        std::fs::write(root.join("new.txt"), "new\n").unwrap();
+        stash_all(&root, "test").unwrap();
+        assert!(status(&root).unwrap().is_empty());
+        assert!(run(&["stash", "list"]).contains("test"));
+        std::fs::write(root.join("a.txt"), "changed\n").unwrap();
+        std::fs::create_dir_all(root.join("dir")).unwrap();
+        std::fs::write(root.join("dir/x.txt"), "x").unwrap();
+        discard_all(&root).unwrap();
+        assert!(status(&root).unwrap().is_empty());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

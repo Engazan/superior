@@ -1,6 +1,7 @@
 //! Git view (GitHub Desktop style): header with repository / worktree /
 //! branch pickers and the sync button; left Changes | History; right diff.
 
+mod change_menu;
 mod changes;
 mod diff;
 mod graph;
@@ -26,7 +27,6 @@ pub enum GitTab {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum HeaderMenu {
-    Repository,
     Worktree,
 }
 
@@ -57,6 +57,8 @@ pub struct GitView {
     diff_request: u64,
     pub diff_settings_open: bool,
     pub menu: Option<HeaderMenu>,
+    /// Right-click menu of the Changes list.
+    pub change_menu: Option<change_menu::ChangeMenu>,
     pub last_fetch: Option<SystemTime>,
     pub summary: TextField,
     pub description: TextField,
@@ -86,6 +88,7 @@ impl GitView {
             diff_request: 0,
             diff_settings_open: false,
             menu: None,
+            change_menu: None,
             last_fetch: None,
             summary: TextField::default(),
             description: TextField::multiline(),
@@ -321,6 +324,7 @@ impl Superior {
             .child(self.render_git_header(cx))
             .child(body)
             .children(self.render_header_menu(cx))
+            .children(self.render_change_menu(window, cx))
             .into_any_element()
     }
 

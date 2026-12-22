@@ -117,6 +117,10 @@ impl Superior {
                 .when(selected == Some(ix), |el| el.bg(theme::hover()))
                 .hover(|s| s.bg(theme::hover()))
                 .on_click(cx.listener(move |this, _, _, cx| this.select_change(ix, cx)))
+                .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                    this.select_change(ix, cx);
+                    this.open_change_menu(Some(ix), e.position, cx);
+                }))
                 .child(div().flex_1().min_w_0().child(path_label(&f.path)))
                 .child(status_badge(f.status))
         });
@@ -180,12 +184,17 @@ impl Superior {
             .min_h_0()
             .child(
                 div()
+                    .id("changes-count")
                     .px_3()
                     .py_1p5()
                     .text_xs()
                     .text_color(theme::fg_muted())
                     .border_b_1()
                     .border_color(theme::edge())
+                    // Right-click: stash or discard every change.
+                    .when(count > 0, |el| {
+                        el.on_mouse_down(MouseButton::Right, cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| this.open_change_menu(None, e.position, cx)))
+                    })
                     .child(format!("{count} changed file{}", if count == 1 { "" } else { "s" })),
             )
             .child(div().id("changes-list").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().children(rows).when(
