@@ -1,9 +1,9 @@
 //! Settings → Agent roles: the instructions and the default agent account
 //! of each role (Orchestrator, Backend, Review, …).
 
-use super::settings_kit::{block, group};
+use super::settings_kit::{empty_state, group_with_action, icon_tile, wrap_row};
 use super::text_field::TextField;
-use super::widgets::{button, outlined};
+use super::widgets::{button, outlined, primary};
 use super::Superior;
 use crate::icons::{icon, provider_icon};
 use crate::roles::{self, AgentRole};
@@ -140,16 +140,57 @@ impl Superior {
     }
 
     pub(super) fn render_agent_roles(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut rows = vec![block(
-            div()
-                .flex()
-                .gap_2()
-                .child(outlined("add-role", "+ Add role").on_click(cx.listener(|this, _, window, cx| this.open_role(None, window, cx))))
-                .child(outlined("restore-roles", "Restore defaults").on_click(cx.listener(|this, _, window, cx| this.restore_roles(window, cx)))),
-        )];
-        rows.extend(self.state.agent_roles.iter().enumerate().map(|(index, role)| {
+        let actions = div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .child(button("restore-roles", "Restore defaults").on_click(cx.listener(|this, _, window, cx| this.restore_roles(window, cx))))
+            .child(primary("add-role", "+ Add role").on_click(cx.listener(|this, _, window, cx| this.open_role(None, window, cx))));
+        let mut rows: Vec<AnyElement> = self.state.agent_roles.iter().enumerate().map(|(index, role)| {
             let (edit, open, remove) = (role.clone(), role.clone(), role.clone());
             let (provider, account) = self.role_account(role);
+            let main = div()
+                .flex()
+                .items_start()
+                .gap_3()
+                .min_w_0()
+                .child(icon_tile(
+                    match provider {
+                        Some(p) => provider_icon(p, 16.0),
+                        None => icon("terminal", 16.0, theme::fg_muted()),
+                    },
+                    false,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_x_2()
+                                .items_baseline()
+                                .child(div().font_weight(FontWeight::MEDIUM).child(role.name.clone()))
+                                .child(div().text_xs().font_family(theme::mono()).text_color(theme::fg_muted()).child(role.id.clone())),
+                        )
+                        .child(div().truncate().text_xs().text_color(theme::fg_dim()).child(account))
+                        .child(div().text_xs().text_color(theme::fg_muted()).line_clamp(2).child(role.instructions.clone())),
+                );
+            let trailing = div()
+                .flex()
+                .gap_1()
+                .child(outlined(("edit-role", index), "Edit").on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.open_role(Some(&edit), window, cx)
+                })))
+                .child(button(("remove-role", index), "Remove").on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.remove_role(&remove, window, cx)
+                })));
             div()
                 .id(("role-row", index))
                 .w_full()
@@ -159,49 +200,16 @@ impl Superior {
                 .cursor_pointer()
                 .hover(|s| s.bg(theme::hover()))
                 .on_click(cx.listener(move |this, _, window, cx| this.open_role(Some(&open), window, cx)))
-                .child(
-                div()
-                    .flex()
-                    .w_full()
-                    .min_w_0()
-                    .items_center()
-                    .gap_3()
-                    .child(match provider {
-                        Some(p) => provider_icon(p, 18.0),
-                        None => icon("terminal", 18.0, theme::fg_muted()),
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap_2()
-                                    .items_baseline()
-                                    .child(div().font_weight(FontWeight::MEDIUM).child(role.name.clone()))
-                                    .child(div().text_xs().font_family(theme::mono()).text_color(theme::fg_muted()).child(role.id.clone())),
-                            )
-                            .child(div().truncate().text_xs().text_color(theme::fg_dim()).child(account))
-                            .child(div().text_xs().text_color(theme::fg_muted()).line_clamp(2).child(role.instructions.clone())),
-                    )
-                    .child(div().flex().flex_none().gap_2()
-                        .child(outlined(("edit-role", index), "Edit").on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.open_role(Some(&edit), window, cx)
-                        })))
-                        .child(outlined(("remove-role", index), "Remove").on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.remove_role(&remove, window, cx)
-                        })))),
-                )
+                .child(wrap_row(main, trailing))
                 .into_any_element()
-        }));
-        group(
+        }).collect();
+        if rows.is_empty() {
+            rows.push(empty_state("users", "No roles", "Add a role, or restore the default roles.", None));
+        }
+        group_with_action(
             "Agent roles",
             Some("Projects start an agent in a role. The Orchestrator starts the other roles with `superior agent start --role`."),
+            actions,
             rows,
         )
     }
@@ -286,7 +294,7 @@ impl Superior {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .w(px(560.0))
             .max_w_full()
-            .max_h(px(640.0))
+            .max_h_full()
             .overflow_y_scroll()
             .flex()
             .flex_col()
@@ -316,7 +324,7 @@ impl Superior {
                     .justify_end()
                     .gap_2()
                     .child(outlined("cancel-role", "Cancel").on_click(cx.listener(|this, _, window, cx| this.close_role(window, cx))))
-                    .child(button("save-role", "Save").on_click(cx.listener(|this, _, window, cx| this.save_role(window, cx)))),
+                    .child(primary("save-role", "Save").on_click(cx.listener(|this, _, window, cx| this.save_role(window, cx)))),
             );
         Some(
             div()

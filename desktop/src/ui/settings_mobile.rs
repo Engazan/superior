@@ -1,9 +1,10 @@
 //! Settings → Mobile: phone access through the relay, pairing with a QR
 //! code, paired phones, and importing the Electron app's pairing.
 
-use super::settings_kit::{block, group, setting};
+use super::settings_kit::{self, block, empty_state, group, icon_tile, setting, wrap_row};
 use super::widgets::{button, outlined, toggle};
 use super::Superior;
+use crate::icons::icon;
 use crate::relay::store;
 use crate::theme;
 use crate::usage::now_ms;
@@ -65,7 +66,7 @@ impl Superior {
                     "Keeps a connection to the relay while Superior runs.",
                     toggle("relay-enabled", enabled).on_click(cx.listener(move |this, _, _, cx| this.relay_set_enabled(!enabled, cx))),
                 ),
-                setting("Status", r.config.url(), div().text_xs().text_color(status.1).child(status.0)),
+                setting("Status", r.config.url(), settings_kit::status(status.0, status.1)),
                 {
                     let notify = r.config.notify;
                     setting(
@@ -101,7 +102,9 @@ impl Superior {
             None => setting(
                 "Pair a phone",
                 if r.connected { "Shows a QR code for the Superior Mobile app." } else { "Turn on phone access first." },
-                outlined("relay-invite", "Show QR code").when(r.connected, |el| el.on_click(cx.listener(|this, _, _, cx| this.relay_invite(cx)))),
+                outlined("relay-invite", "Show QR code")
+                    .when(!r.connected, |el| el.opacity(0.5).cursor_default())
+                    .when(r.connected, |el| el.on_click(cx.listener(|this, _, _, cx| this.relay_invite(cx)))),
             ),
         };
 
@@ -113,13 +116,12 @@ impl Superior {
             .map(|(ix, d)| {
                 let id = d.id.clone();
                 let name = d.name.clone().unwrap_or_else(|| format!("Phone {}", ix + 1));
-                div()
+                let main = div()
                     .flex()
                     .items_center()
                     .gap_3()
-                    .px_4()
-                    .py_2p5()
-                    .child(div().text_lg().child("📱"))
+                    .min_w_0()
+                    .child(icon_tile(icon("smartphone", 16.0, if d.paired { theme::accent() } else { theme::fg_muted() }), d.paired))
                     .child(
                         div()
                             .flex()
@@ -128,17 +130,17 @@ impl Superior {
                             .min_w_0()
                             .child(div().font_weight(FontWeight::MEDIUM).child(name))
                             .child(div().text_xs().text_color(theme::fg_muted()).child(if d.paired { "Paired" } else { "Waiting for the phone to scan" })),
-                    )
-                    .child(if r.removing(&d.id) {
+                    );
+                let trailing = if r.removing(&d.id) {
                         div().text_xs().text_color(theme::fg_muted()).child("Removing…").into_any_element()
                     } else {
                         button(("relay-revoke", ix), "Remove").on_click(cx.listener(move |this, _, _, cx| this.relay_revoke(&id, cx))).into_any_element()
-                    })
-                    .into_any_element()
+                    };
+                div().px_4().py_3().child(wrap_row(main, trailing)).into_any_element()
             })
             .collect();
         if phones.is_empty() {
-            phones.push(block(div().text_color(theme::fg_muted()).child("No phones yet.")));
+            phones.push(empty_state("smartphone", "No phones yet", "Pair a phone to follow and answer your agents away from the desk.", None));
         }
         phones.insert(0, pairing);
         if let Some(message) = &r.message {

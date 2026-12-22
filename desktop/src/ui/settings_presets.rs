@@ -1,8 +1,8 @@
 //! Settings → Terminal presets.
 
-use super::settings_kit::{block, group};
+use super::settings_kit::{empty_state, group_with_action, icon_tile, wrap_row};
 use super::text_field::TextField;
-use super::widgets::{button, outlined};
+use super::widgets::{button, outlined, primary};
 use super::Superior;
 use crate::icons::terminal_icon;
 use crate::state::TerminalPreset;
@@ -156,76 +156,55 @@ impl Superior {
     }
 
     pub(super) fn render_terminal_presets(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut rows = vec![block(
-            outlined("add-terminal-preset", "+ Add preset").on_click(
-                cx.listener(|this, _, window, cx| this.open_terminal_preset(None, window, cx)),
-            ),
-        )];
-        rows.extend(
-            self.state
-                .terminal_presets
-                .iter()
-                .enumerate()
-                .map(|(index, preset)| {
-                    let edit = preset.clone();
-                    let remove = preset.clone();
-                    let command = if preset.command.is_empty() {
-                        "Interactive shell".to_string()
-                    } else {
-                        preset.command.clone()
-                    };
-                    block(
+        let add = primary("add-terminal-preset", "+ Add preset")
+            .on_click(cx.listener(|this, _, window, cx| this.open_terminal_preset(None, window, cx)));
+        let mut rows: Vec<AnyElement> = self
+            .state
+            .terminal_presets
+            .iter()
+            .enumerate()
+            .map(|(index, preset)| {
+                let (edit, remove) = (preset.clone(), preset.clone());
+                let command = if preset.command.is_empty() { "Interactive shell".to_string() } else { preset.command.clone() };
+                let main = div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .min_w_0()
+                    .child(icon_tile(terminal_icon(16.0), false))
+                    .child(
                         div()
                             .flex()
-                            .items_center()
-                            .gap_3()
-                            .child(terminal_icon(18.0))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .child(preset.name.clone()),
-                                    )
-                                    .when(!preset.description.is_empty(), |row| {
-                                        row.child(
-                                            div()
-                                                .truncate()
-                                                .text_xs()
-                                                .text_color(theme::fg_dim())
-                                                .child(preset.description.clone()),
-                                        )
-                                    })
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_xs()
-                                            .text_color(theme::fg_muted())
-                                            .font_family(theme::mono())
-                                            .child(command),
-                                    ),
-                            )
-                            .child(outlined(("edit-terminal-preset", index), "Edit").on_click(
-                                cx.listener(move |this, _, window, cx| {
-                                    this.open_terminal_preset(Some(&edit), window, cx)
-                                }),
-                            ))
-                            .child(
-                                outlined(("remove-terminal-preset", index), "Remove").on_click(
-                                    cx.listener(move |this, _, window, cx| {
-                                        this.remove_terminal_preset(&remove, window, cx)
-                                    }),
-                                ),
-                            ),
-                    )
-                }),
-        );
-        group("Saved presets", None, rows)
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().truncate().font_weight(FontWeight::MEDIUM).child(preset.name.clone()))
+                            .when(!preset.description.is_empty(), |row| {
+                                row.child(div().truncate().text_xs().text_color(theme::fg_dim()).child(preset.description.clone()))
+                            })
+                            .child(div().truncate().text_xs().text_color(theme::fg_muted()).font_family(theme::mono()).child(command)),
+                    );
+                let trailing = div()
+                    .flex()
+                    .gap_1()
+                    .child(outlined(("edit-terminal-preset", index), "Edit").on_click(
+                        cx.listener(move |this, _, window, cx| this.open_terminal_preset(Some(&edit), window, cx)),
+                    ))
+                    .child(button(("remove-terminal-preset", index), "Remove").on_click(
+                        cx.listener(move |this, _, window, cx| this.remove_terminal_preset(&remove, window, cx)),
+                    ));
+                div().px_4().py_3().child(wrap_row(main, trailing)).into_any_element()
+            })
+            .collect();
+        if rows.is_empty() {
+            rows.push(empty_state(
+                "square-play",
+                "No presets yet",
+                "A preset starts a terminal with a saved command, such as a development server.",
+                None,
+            ));
+        }
+        group_with_action("Saved presets", Some("The new terminal picker (+ in the top bar) lists them."), add, rows)
     }
 
     pub(super) fn render_terminal_preset_form(
@@ -271,6 +250,8 @@ impl Superior {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .w(px(480.0))
             .max_w_full()
+            .max_h_full()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap_3()
@@ -305,7 +286,7 @@ impl Superior {
                     .child(outlined("cancel-terminal-preset", "Cancel").on_click(
                         cx.listener(|this, _, window, cx| this.close_terminal_preset(window, cx)),
                     ))
-                    .child(button("save-terminal-preset", "Save").on_click(
+                    .child(primary("save-terminal-preset", "Save").on_click(
                         cx.listener(|this, _, window, cx| this.save_terminal_preset(window, cx)),
                     )),
             );

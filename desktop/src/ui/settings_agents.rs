@@ -3,7 +3,7 @@
 
 use super::onboarding::{check_names, suggest_name};
 use super::onboarding_view::primary;
-use super::settings_kit::{group, setting};
+use super::settings_kit::{card, group, group_title, setting, wrap_row};
 use super::sidebar::tilde;
 use super::text_field::TextField;
 use super::widgets::{outlined, toggle, Tooltip};
@@ -134,35 +134,23 @@ impl Superior {
             .collect(),
         );
 
-        let header = div()
-            .flex()
-            .items_end()
-            .justify_between()
-            .gap_4()
-            .px_1()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .min_w_0()
-                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Accounts"))
-                    .child(div().text_xs().text_color(theme::fg_muted()).child(
-                        "Each account has its own folder: its own sign-in, history and settings. Superior points the CLI to it when it starts.",
-                    )),
-            )
-            .child(
-                outlined("discover", "Find existing folders")
-                    .flex_none()
-                    .tooltip(Tooltip::text("Adds ~/.claude-*, ~/.codex-* and ~/.gemini-* folders from your home folder."))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let added = this.state.discover_profiles();
-                        this.notice = (added == 0).then(|| "No new agent folders found in your home folder.".to_string());
-                        this.save();
-                        this.refresh_usage(crate::usage_cache::Refresh::Due, cx);
-                        cx.notify();
-                    })),
-            );
+        let header = wrap_row(
+            group_title(
+                "Accounts",
+                Some("Each account has its own folder: its own sign-in, history and settings. Superior points the CLI to it when it starts."),
+            ),
+            outlined("discover", "Find existing folders")
+                .flex_none()
+                .tooltip(Tooltip::text("Adds ~/.claude-*, ~/.codex-* and ~/.gemini-* folders from your home folder."))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let added = this.state.discover_profiles();
+                    this.notice = (added == 0).then(|| "No new agent folders found in your home folder.".to_string());
+                    this.save();
+                    this.refresh_usage(crate::usage_cache::Refresh::Due, cx);
+                    cx.notify();
+                })),
+        )
+        .items_end();
         let cards: Vec<AnyElement> = Provider::ALL.into_iter().map(|p| self.provider_card(p, cx)).collect();
         let accounts = div().flex().flex_col().gap_3().child(header).children(cards).into_any_element();
 
@@ -197,20 +185,10 @@ impl Superior {
             )
             .child(div().flex_none().text_xs().text_color(theme::fg_muted()).child(format!("{count} account{}", if count == 1 { "" } else { "s" })));
 
-        let rows: Vec<AnyElement> = profiles.iter().map(|p| self.account_row(p, cx)).collect();
-        let footer = self.account_footer(provider, cx);
-        div()
-            .flex()
-            .flex_col()
-            .rounded_lg()
-            .border_1()
-            .border_color(theme::edge())
-            .bg(theme::panel())
-            .overflow_hidden()
-            .child(header)
-            .children(rows.into_iter().map(|row| div().flex().flex_col().w_full().border_t_1().border_color(theme::edge()).child(row)))
-            .child(div().flex().flex_col().w_full().border_t_1().border_color(theme::edge()).child(footer))
-            .into_any_element()
+        let mut rows = vec![header.into_any_element()];
+        rows.extend(profiles.iter().map(|p| self.account_row(p, cx)));
+        rows.push(self.account_footer(provider, cx));
+        card(rows).into_any_element()
     }
 
     fn account_row(&self, p: &AgentProfile, cx: &mut Context<Self>) -> AnyElement {
@@ -253,39 +231,38 @@ impl Superior {
                 .on_click(cx.listener(move |this, _, _, cx| this.remove_account(&remove_id, cx)))
                 .child("Remove")
         });
+        let main = div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .child(div().font_weight(FontWeight::MEDIUM).child(name))
+            .child(div().truncate().font_family(theme::mono()).text_xs().text_color(theme::fg_muted()).child(tilde(&p.dir)));
+        let no_usage = (!p.provider.has_usage()).then(|| {
+            div()
+                .id(gpui::ElementId::Name(format!("no-usage-{}", p.id).into()))
+                .flex_none()
+                .text_xs()
+                .text_color(theme::fg_muted())
+                .tooltip(Tooltip::text("Gemini CLI has no public API for usage limits."))
+                .child("No usage data")
+        });
+        let trailing = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_3()
+            .children(usage.map(|u| u.flex_none()))
+            .children(no_usage)
+            .children(footer_switch)
+            .child(div().w(px(64.0)).flex().flex_none().justify_end().children(remove));
         div()
             .id(gpui::ElementId::Name(format!("account-{}", p.id).into()))
             .group(group_name)
-            .flex()
             .w_full()
-            .items_center()
-            .gap_3()
             .px_4()
             .py_2p5()
             .hover(|s| s.bg(theme::hover()))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().font_weight(FontWeight::MEDIUM).child(name))
-                    .child(div().truncate().font_family(theme::mono()).text_xs().text_color(theme::fg_muted()).child(tilde(&p.dir))),
-            )
-            .children(usage.map(|u| u.flex_none()))
-            .when(!p.provider.has_usage(), |el| {
-                el.child(
-                    div()
-                        .id(gpui::ElementId::Name(format!("no-usage-{}", p.id).into()))
-                        .flex_none()
-                        .text_xs()
-                        .text_color(theme::fg_muted())
-                        .tooltip(Tooltip::text("Gemini CLI has no public API for usage limits."))
-                        .child("No usage data"),
-                )
-            })
-            .children(footer_switch)
-            .child(div().w(px(64.0)).flex().flex_none().justify_end().children(remove))
+            .child(wrap_row(main, trailing))
             .into_any_element()
     }
 

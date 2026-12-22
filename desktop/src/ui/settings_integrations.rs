@@ -3,14 +3,14 @@
 //! aliases let remotes such as `git@github-work:org/app.git` match too.
 
 use super::text_field::TextField;
-use super::settings_kit::{block, group};
+use super::settings_kit::{empty_state, group, group_with_action, icon_tile, wrap_row};
 use super::widgets::{button, outlined, primary};
 use super::Superior;
 use crate::forge::{self, secrets, Forge, Integration};
 use crate::icons::forge_logo;
 use crate::state::new_id;
 use crate::theme;
-use gpui::{div, prelude::*, relative, AnyElement, Context, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Window};
+use gpui::{div, prelude::*, px, AnyElement, Context, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Window};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum FormField {
@@ -241,7 +241,8 @@ impl Superior {
             div()
                 .id(forge.label())
                 .flex()
-                .flex_1()
+                .flex_grow()
+                .flex_basis(px(120.0))
                 .items_center()
                 .justify_center()
                 .gap_2()
@@ -271,7 +272,7 @@ impl Superior {
             .flex_col()
             .gap_4()
             .p_5()
-            .rounded_lg()
+            .rounded_xl()
             .border_1()
             .border_color(theme::edge())
             .bg(theme::panel())
@@ -287,14 +288,15 @@ impl Superior {
                     .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child(if form.editing.is_some() { "Edit integration" } else { "New integration" }))
                     .child(div().text_sm().text_color(theme::fg_muted()).child("Connect a repository host. Projects and Dashboard read its issues and merge requests.")),
             )
-            .child(div().flex().gap_2().children(forges))
+            .child(div().flex().flex_wrap().gap_2().children(forges))
             .child(section("Server"))
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_3()
-                    .child(div().w(relative(0.35)).child(field("int-name", "Name", None, &form.name, FormField::Name, selected.label())))
-                    .child(div().flex_1().min_w_0().child(field("int-url", "Server URL", None, &form.url, FormField::Url, url_placeholder(selected)))),
+                    .child(div().flex_grow().flex_basis(px(160.0)).min_w_0().child(field("int-name", "Name", None, &form.name, FormField::Name, selected.label())))
+                    .child(div().flex_grow().flex_shrink().flex_basis(px(280.0)).min_w_0().child(field("int-url", "Server URL", None, &form.url, FormField::Url, url_placeholder(selected)))),
             )
             .child(field(
                 "int-aliases",
@@ -329,9 +331,10 @@ impl Superior {
                     .items_center()
                     .gap_2()
                     .pt_3()
+                    .flex_wrap()
                     .border_t_1()
                     .border_color(theme::edge())
-                    .child(div().flex_1().text_xs().text_color(theme::fg_muted()).child("Tab moves between fields. Enter saves."))
+                    .child(div().flex_grow().flex_basis(px(200.0)).text_xs().text_color(theme::fg_muted()).child("Tab moves between fields. Enter saves."))
                     .child(button("int-cancel", "Cancel").on_click(cx.listener(|this, _, _, cx| {
                         this.integration_form = None;
                         cx.notify();
@@ -346,54 +349,67 @@ impl Superior {
     }
 
     pub(super) fn render_integration_settings(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let rows = self.state.integrations.clone().into_iter().enumerate().map(|(ix, i)| {
+        let form_open = self.integration_form.is_some();
+        let add = |id: &'static str, cx: &mut Context<Self>| {
+            primary(id, "+ Add integration").on_click(cx.listener(|this, _, window, cx| this.open_integration_form(None, window, cx)))
+        };
+        let mut items: Vec<AnyElement> = self.state.integrations.clone().into_iter().enumerate().map(|(ix, i)| {
             let id = i.id.clone();
             let user = i.username.clone().map(|u| format!("@{u}")).unwrap_or_default();
             let aliases = if i.ssh_aliases.is_empty() { String::new() } else { format!("  ·  SSH: {}", i.ssh_aliases.join(", ")) };
             let edit = i.clone();
-            div()
+            let main = div()
                 .flex()
                 .items_center()
                 .gap_3()
-                .px_4()
-                .py_2p5()
-                .child(forge_logo(i.forge, 24.0))
+                .min_w_0()
+                .child(icon_tile(forge_logo(i.forge, 18.0), false))
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .flex_1()
                         .min_w_0()
-                        .child(div().flex().gap_2().child(i.name.clone()).child(div().text_color(theme::fg_muted()).child(user)))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_x_2()
+                                .child(div().font_weight(FontWeight::MEDIUM).child(i.name.clone()))
+                                .child(div().text_color(theme::fg_muted()).child(user)),
+                        )
                         .child(div().truncate().text_xs().text_color(theme::fg_muted()).child(format!(
                             "{}  ·  {}{aliases}",
                             i.forge.label(),
                             if i.base_url.is_empty() { i.forge.default_url().to_string() } else { i.base_url.clone() }
                         ))),
-                )
-                .child(button(("int-edit", ix), "Edit").on_click(cx.listener(move |this, _, window, cx| {
+                );
+            let trailing = div()
+                .flex()
+                .gap_1()
+                .child(outlined(("int-edit", ix), "Edit").on_click(cx.listener(move |this, _, window, cx| {
                     this.open_integration_form(Some(&edit), window, cx)
                 })))
-                .child(button(("int-remove", ix), "Remove").on_click(cx.listener(move |this, _, _, cx| this.remove_integration(&id, cx))))
-                .into_any_element()
-        });
-        let mut items: Vec<AnyElement> = rows.collect();
+                .child(button(("int-remove", ix), "Remove").on_click(cx.listener(move |this, _, _, cx| this.remove_integration(&id, cx))));
+            div().px_4().py_3().child(wrap_row(main, trailing)).into_any_element()
+        }).collect();
         if items.is_empty() {
-            items.push(block(div().text_color(theme::fg_muted()).child("No integrations yet.")));
-        }
-        if self.integration_form.is_none() {
-            items.push(block(
-                div().flex().child(
-                    outlined("int-add", "+ Add integration…").on_click(cx.listener(|this, _, window, cx| this.open_integration_form(None, window, cx))),
-                ),
+            items.push(empty_state(
+                "plug",
+                "No integrations yet",
+                "Connect GitHub, GitLab or Gitea with an access token.",
+                (!form_open).then(|| add("int-add-empty", cx).into_any_element()),
             ));
         }
-        let list = group(
-            "Connected",
-            Some("Clone repositories when you add a project, and see issues and pull or merge requests in the dashboard."),
-            items,
-        );
-        let mut out = vec![list];
+        let title = "Connected";
+        let note = Some("Clone repositories when you add a project, and see issues and pull or merge requests in the dashboard.");
+        let list = if form_open || self.state.integrations.is_empty() {
+            group(title, note, items)
+        } else {
+            group_with_action(title, note, add("int-add", cx), items)
+        };
+        // With no integrations yet, the open form replaces the empty list.
+        let mut out = if form_open && self.state.integrations.is_empty() { vec![] } else { vec![list] };
         out.extend(self.render_integration_form(window, cx));
         out
     }

@@ -1,13 +1,13 @@
 //! Settings → Keyboard shortcuts: every command with its keys. Click a key
 //! (or "+") and press the new keys; Esc cancels, Backspace removes the key.
 
-use super::settings_kit::group;
+use super::settings_kit::{group, group_title, wrap_row};
 use super::widgets::outlined;
 use super::{CloseTerminal, NewTerminal, OpenSettings, Quit, RunCommand, Superior, ToggleSidebar};
 use crate::shortcuts::{self, Overrides, COMMANDS, GROUPS, TERMINAL_INPUT_COMMANDS};
 use crate::terminal::{Clear, Copy, Paste};
 use crate::theme;
-use gpui::{div, prelude::*, px, AnyElement, App, Context, FontWeight, KeyBinding, KeyDownEvent, Menu, MenuItem, Window};
+use gpui::{div, prelude::*, px, AnyElement, App, Context, KeyBinding, KeyDownEvent, Menu, MenuItem, Window};
 
 /// Replace the app's own key bindings with `overrides` (others stay). While
 /// a shortcut is recorded the app has none, so a key press reaches the page.
@@ -204,26 +204,20 @@ impl Superior {
                     .on_click(cx.listener(move |this, _, _, cx| this.reset_shortcuts(Some(id), cx)))
                     .child("↺")
             });
-        div()
+        let label = div()
             .flex()
             .items_center()
-            .gap_3()
+            .gap_2()
+            .min_w_0()
+            .child(div().child(command.label))
+            .when(changed, |el| el.child(div().flex_none().size(px(6.0)).rounded_full().bg(theme::accent())));
+        let keys = div().flex().items_center().gap_1().child(div().flex().flex_wrap().items_center().gap_1().children(caps).child(add)).child(reset);
+        div()
             .w_full()
             .px_4()
             .py_2()
             .when(recording.is_some(), |el| el.bg(theme::hover()))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().truncate().child(command.label))
-                    .when(changed, |el| el.child(div().size(px(6.0)).rounded_full().bg(theme::accent()))),
-            )
-            .child(div().flex().flex_wrap().justify_end().items_center().gap_1().children(caps).child(add))
-            .child(reset)
+            .child(wrap_row(label, keys))
             .into_any_element()
     }
 
@@ -276,35 +270,12 @@ impl Superior {
                 .collect();
             group(name, None, rows)
         });
-        let header = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_4()
-            .px_4()
-            .py_3()
-            .rounded_lg()
-            .border_1()
-            .border_color(theme::edge())
-            .bg(theme::panel())
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .child(div().font_weight(FontWeight::MEDIUM).child("Change a shortcut"))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme::fg_muted())
-                            .child("Click a key and press the new keys. Esc cancels, Backspace removes the key."),
-                    ),
-            )
-            .child(
-                outlined("reset-all-shortcuts", if changed == 0 { "All default".to_string() } else { format!("Reset {changed} changed") })
-                    .when(changed == 0, |el| el.opacity(0.5))
-                    .when(changed > 0, |el| el.on_click(cx.listener(|this, _, _, cx| this.reset_shortcuts(None, cx)))),
-            );
+        let header = wrap_row(
+            group_title("Change a shortcut", Some("Click a key and press the new keys. Esc cancels, Backspace removes the key.")),
+            outlined("reset-all-shortcuts", if changed == 0 { "All default".to_string() } else { format!("Reset {changed} changed") })
+                .when(changed == 0, |el| el.opacity(0.5).cursor_default())
+                .when(changed > 0, |el| el.on_click(cx.listener(|this, _, _, cx| this.reset_shortcuts(None, cx)))),
+        );
         vec![self.shortcut_recorder("shortcut-settings", cx)
             .gap_6()
             .child(header)

@@ -3,7 +3,7 @@
 //! sharing or resetting the layout.
 
 use super::panes_view::DragPreview;
-use super::settings_kit::{block, group, seg, segs, setting};
+use super::settings_kit::{block, group, seg, segs, setting, wrap_row};
 use super::widgets::{outlined, toggle};
 use super::workspace_panels::LayoutChange;
 use super::{AppMode, Superior};
@@ -47,8 +47,8 @@ fn icon_box(name: &'static str, on: bool) -> AnyElement {
         .flex_none()
         .items_center()
         .justify_center()
-        .size(px(30.0))
-        .rounded_md()
+        .size(px(32.0))
+        .rounded_lg()
         .bg(if on { theme::accent_bg() } else { theme::hover() })
         .child(icon(name, 16.0, if on { theme::accent() } else { theme::fg_muted() }))
         .into_any_element()
@@ -257,12 +257,11 @@ impl Superior {
                     this.edit_layout(|layout| layout.set_module_position(module, position), cx);
                 }))
         }));
-        div()
+        let main = div()
             .flex()
             .items_center()
             .gap_3()
-            .px_4()
-            .py_2p5()
+            .min_w_0()
             .child(icon_box(module.icon(), current != PanelPosition::Disabled))
             .child(div()
                 .flex()
@@ -271,9 +270,8 @@ impl Superior {
                 .min_w_0()
                 .gap_0p5()
                 .child(div().font_weight(FontWeight::MEDIUM).child(module.label()))
-                .child(div().text_xs().text_color(theme::fg_muted()).child(module.hint())))
-            .child(positions)
-            .into_any_element()
+                .child(div().text_xs().text_color(theme::fg_muted()).child(module.hint())));
+        div().px_4().py_3().child(wrap_row(main, positions)).into_any_element()
     }
 
     fn layout_workspace(&self) -> Option<&Workspace> {
@@ -441,23 +439,14 @@ impl Superior {
         }
 
         vec![
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .px_1()
-                        .gap_2()
-                        .child(scope)
-                        .children(use_global),
-                )
-                .child(div().px_1().text_xs().text_color(theme::fg_muted()).child(scope_note))
-                .child(preview(layout))
-                .into_any_element(),
+            group(
+                "Scope",
+                Some(&scope_note),
+                vec![
+                    block(div().flex().flex_wrap().items_center().justify_between().gap_2().child(scope).children(use_global)),
+                    block(preview(layout)),
+                ],
+            ),
             group("Top bar panels", Some("Drag a panel to change its place in the top bar."), panels),
             group(
                 "Sidebar modules",

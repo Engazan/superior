@@ -1,5 +1,6 @@
-//! Settings → Terminal: a live preview, font, cursor and scrolling,
-//! behavior and the shell. Changes apply to open terminals at once.
+//! Settings → Terminal: the font with a live preview, cursor and
+//! scrolling, behavior, the shell and the terminal keys. Changes apply to
+//! open terminals at once.
 
 use super::settings_kit::{block, group, seg, segs, setting};
 use super::widgets::{outlined, toggle};
@@ -61,7 +62,8 @@ fn preview(s: &crate::state::Settings) -> Div {
     div()
         .flex()
         .flex_col()
-        .rounded_md()
+        .overflow_hidden()
+        .rounded_lg()
         .border_1()
         .border_color(theme::edge())
         .bg(theme::c(theme::term_bg()))
@@ -122,6 +124,7 @@ impl Superior {
             "Font",
             Some("Monospaced fonts installed on this machine. Cmd + and Cmd − change the size anywhere."),
             vec![
+                block(preview(&s)),
                 block(div().flex().flex_wrap().gap_2().children(fonts)),
                 setting("Size", "8 to 32 points.", size),
                 setting("Line height", "Space between lines, as a multiple of the size.", line_heights),
@@ -230,13 +233,6 @@ impl Superior {
             vec![block(div().flex().flex_col().gap_0p5().children(shells))],
         );
 
-        vec![
-            self.render_terminal_key_settings(cx),
-            group("Preview", None, vec![block(preview(&s))]),
-            font,
-            display,
-            behavior,
-            shell,
-        ]
+        vec![font, display, behavior, shell, self.render_terminal_key_settings(cx)]
     }
 }
