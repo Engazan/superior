@@ -103,6 +103,8 @@ pub struct Session {
     endpoint: Option<crate::terminal::daemon::Endpoint>,
     offline: bool,
     codex_thread: Option<uuid::Uuid>,
+    /// Start time in ms since the Unix epoch (0 when unknown).
+    pub created_at: i64,
 }
 
 pub use tabs::{SelectTab, TargetPanes};
@@ -353,6 +355,8 @@ impl Superior {
             .then(|| self.state.active_target())
             .flatten();
         let mut now = Vec::new();
+        // Agents that now wait for input or have finished: phones get a push.
+        let mut news: Vec<(String, crate::terminal::Activity)> = Vec::new();
         for (target, panes) in &mut self.panes {
             let visible = (active_target.as_ref() == Some(target))
                 .then(|| panes.tab())
@@ -379,7 +383,12 @@ impl Superior {
                     }
                     self.terminal_layout_dirty |= before != session.agent_activity.state();
                 }
-                now.push((session.id, session.activity(cx)));
+                let activity = session.activity(cx);
+                let before = self.activity.iter().find(|(id, _)| *id == session.id).map(|(_, a)| *a);
+                if session.provider.is_some() && before.is_some_and(|b| b != activity) {
+                    news.push((session.uuid.clone(), activity));
+                }
+                now.push((session.id, activity));
             }
         }
         if self.terminal_layout_dirty {
@@ -387,6 +396,9 @@ impl Superior {
         }
         now.sort_by_key(|(id, _)| *id);
         self.poll_chats(cx);
+        for (uuid, activity) in news {
+            self.relay_notify(&uuid, activity);
+        }
         self.pump_relay(cx);
         if now != self.activity {
             self.activity = now;

@@ -12,10 +12,17 @@ export default function Layout() {
         />
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="(projects)">
-        <NativeTabs.Trigger.Label>{t('projects')}</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Label>{t('workspaces')}</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon
           sf={{ default: 'square.grid.2x2', selected: 'square.grid.2x2.fill' }}
           md="grid_view"
+        />
+      </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="(plans)">
+        <NativeTabs.Trigger.Label>{t('projects')}</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon
+          sf={{ default: 'checklist', selected: 'checklist.checked' }}
+          md="checklist"
         />
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="(usage)">

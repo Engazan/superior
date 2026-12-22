@@ -94,3 +94,58 @@ test('relay authenticates, routes opaque payloads, revokes and persists devices'
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('relay sends a generic push to an offline phone, with limits', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'superior-relay-'))
+  const sent = []
+  let tickets = [{ status: 'ok' }]
+  const relay = createRelay({ dataFile: join(dir, 'relay.json'), port: 0, host: '127.0.0.1', push: async (messages) => { sent.push(...messages); return tickets } })
+  try { await relay.listen() } catch (err) {
+    await relay.close()
+    rmSync(dir, { recursive: true, force: true })
+    if (err.code === 'EPERM' && !process.env.CI) { t.skip('sandbox disallows listening sockets'); return }
+    throw err
+  }
+  const url = `ws://127.0.0.1:${relay.server.address().port}/ws`
+  const hostId = randomUUID(), deviceId = randomUUID(), sessionId = randomUUID(), auth = token()
+  const pushToken = 'ExponentPushToken[abcdefghijklmnop]'
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 50))
+  try {
+    const host = await open(url)
+    const hostNext = inbox(host)
+    send(host, { t: 'host.hello', hostId, token: token() })
+    await hostNext()
+    send(host, { t: 'host.invite', deviceId, authHash: hash(auth), expiresAt: Date.now() + 60_000, requestId: 'i' })
+    await hostNext()
+    let phone = await open(url)
+    let phoneNext = inbox(phone)
+    send(phone, { t: 'phone.hello', hostId, deviceId, auth })
+    await phoneNext()
+    send(phone, { t: 'phone.push', token: 'not a token', requestId: 'bad' })
+    assert.deepEqual(await phoneNext(), { t: 'error', requestId: 'bad', code: 'invalid_request' })
+    send(phone, { t: 'phone.push', token: pushToken, lang: 'sk', requestId: 'p' })
+    assert.deepEqual(await phoneNext(), { t: 'ok', requestId: 'p' })
+    send(host, { t: 'host.notify', deviceId, sessionId, kind: 'waiting' })
+    await flush()
+    assert.equal(sent.length, 0, 'no push while the phone is connected')
+    const closed = new Promise((resolve) => phone.once('close', resolve))
+    phone.close()
+    await closed
+    await flush()
+    send(host, { t: 'host.notify', deviceId, sessionId, kind: 'waiting' })
+    send(host, { t: 'host.notify', deviceId, sessionId, kind: 'done' })
+    await flush()
+    assert.equal(sent.length, 1, 'one push per terminal in 30 s')
+    assert.deepEqual(sent[0], { to: pushToken, title: 'Agent čaká na teba', body: 'Otvor Superior a odpovedz.', sound: 'default', priority: 'high', channelId: 'agents', data: { hostId, sessionId, kind: 'waiting' } })
+    tickets = [{ status: 'error', details: { error: 'DeviceNotRegistered' } }]
+    send(host, { t: 'host.notify', deviceId, sessionId: randomUUID(), kind: 'done' })
+    await flush()
+    send(host, { t: 'host.notify', deviceId, sessionId: randomUUID(), kind: 'done' })
+    await flush()
+    assert.equal(sent.length, 2, 'a token the push service does not know is forgotten')
+    host.close()
+  } finally {
+    await relay.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

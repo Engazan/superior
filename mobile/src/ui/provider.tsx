@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { AppState, Platform, useColorScheme } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
+import { MAX_FONT, MIN_MANUAL_FONT } from '../terminal/fit';
 import * as Crypto from 'expo-crypto';
 import { getLocales } from 'expo-localization';
 import { useFocusEffect } from 'expo-router';
@@ -41,6 +42,10 @@ interface Preferences {
   language: Language | 'auto';
   theme: Theme;
   accent: Accent;
+  /** Terminal font: 'fit' fills the screen width, a number is a fixed size. */
+  terminalFont: 'fit' | number;
+  /** Push when an agent waits or is done, while the app is closed. */
+  notifications: boolean;
 }
 const Context = createContext<null | {
   hosts: SavedHost[];
@@ -51,6 +56,8 @@ const Context = createContext<null | {
   preferences: Preferences;
   configure(p: Partial<Preferences>): Promise<void>;
   t(k: Key): string;
+  /** The language the app shows. */
+  language: Language;
   colors: {
     bg: string;
     card: string;
@@ -71,6 +78,8 @@ export function Provider({ children }: { children: ReactNode }) {
     language: 'auto',
     theme: 'auto',
     accent: 'purple',
+    terminalFont: 'fit',
+    notifications: false,
   });
   const scheme = useColorScheme();
   const reload = async () => setHosts(await storage.list());
@@ -94,6 +103,11 @@ export function Provider({ children }: { children: ReactNode }) {
           ...current,
           ...saved,
           accent: saved.accent && saved.accent in accents ? saved.accent : 'purple',
+          notifications: saved.notifications === true,
+          terminalFont:
+            typeof saved.terminalFont === 'number' && saved.terminalFont >= MIN_MANUAL_FONT && saved.terminalFont <= MAX_FONT
+              ? saved.terminalFont
+              : 'fit',
         }));
       }
       const host = list.find((h) => h.id === id) ?? list[0] ?? null;
@@ -154,6 +168,7 @@ export function Provider({ children }: { children: ReactNode }) {
         configure,
         t: (k) =>
           strings[language]?.[keys.indexOf(k)] ?? strings.en[keys.indexOf(k)],
+        language,
         colors,
         dark,
       }}

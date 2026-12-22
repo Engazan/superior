@@ -10,6 +10,8 @@ services:
       PORT: ${SUPERIOR_RELAY_PORT:-8080}
       SUPERIOR_RELAY_PUBLIC_URL: ${SUPERIOR_RELAY_URL:?Set SUPERIOR_RELAY_URL to a wss:// URL}
       RELAY_DATA_FILE: /data/relay.json
+      # Optional: needed only when "Enhanced push security" is on in the Expo project.
+      EXPO_ACCESS_TOKEN: ${EXPO_ACCESS_TOKEN:-}
     expose:
       - "${SUPERIOR_RELAY_PORT:-8080}"
     networks:

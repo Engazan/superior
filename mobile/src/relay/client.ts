@@ -39,6 +39,9 @@ export interface TerminalPacket {
   part?: number;
   last?: boolean;
   exitCode?: number;
+  /** The desktop terminal's size, sent with each screen. */
+  cols?: number;
+  rows?: number;
 }
 interface Socket {
   readyState: number;
@@ -55,6 +58,11 @@ interface Pending {
   reject(reason: Error): void;
   timer: ReturnType<typeof setTimeout>;
 }
+/** Pause between the text and Enter for an old desktop without `terminal.submit`. */
+export const SUBMIT_ENTER_DELAY_MS = 150;
+/** The desktop's prompt limit (`MAX_PROMPT`). */
+export const MAX_PROMPT_BYTES = 64 * 1024;
+
 export class RelayClient {
   state: RelayState = {
     connection: 'disconnected',
@@ -81,6 +89,8 @@ export class RelayClient {
   private terminalId: string | null = null;
   private legacy = false;
   private desired = false;
+  /** Push token for the relay: undefined sends nothing, null removes it. */
+  private push: { token: string | null; lang: string } | undefined;
   constructor(
     readonly storage: HostStorage,
     private readonly uuid: () => string,
@@ -191,6 +201,7 @@ export class RelayClient {
         const outer = JSON.parse(event.data) as Record<string, unknown>;
         if (outer.t === 'phone.ready') {
           clearTimeout(this.handshake);
+          this.sendPush(ws);
           this.retry = 1000;
           this.update({
             connection: outer.online ? 'online' : 'offline',
@@ -607,6 +618,40 @@ export class RelayClient {
       offset: r.offset as number,
       more: r.more === true,
     };
+  }
+  /** Give the relay this phone's push token (null: no pushes). */
+  setPush(token: string | null, lang: string): void {
+    this.push = { token, lang };
+    // After phone.ready the relay knows this phone; before it, phone.ready sends it.
+    if (this.socket && (this.state.connection === 'online' || this.state.connection === 'offline')) this.sendPush(this.socket);
+  }
+  private sendPush(ws: Socket): void {
+    if (this.push === undefined) return;
+    ws.send(JSON.stringify({ v: 1, t: 'phone.push', token: this.push.token, lang: this.push.lang }));
+  }
+  /** The connected desktop offers this action. */
+  supports(action: string): boolean {
+    return this.state.capabilities?.actions.includes(action) === true;
+  }
+  /**
+   * Send a prompt and press Enter. The desktop pastes the text and sends
+   * Enter separately, so agents submit it and do not take it as a new line.
+   */
+  async submit(id: string, text: string, files: string[] = []): Promise<void> {
+    if (!this.supports('terminal.submit')) {
+      if (files.length) throw new Error('update_desktop');
+      await this.input(id, text);
+      await new Promise((resolve) => setTimeout(resolve, SUBMIT_ENTER_DELAY_MS));
+      await this.input(id, '\r');
+      return;
+    }
+    if (new TextEncoder().encode(text).length > MAX_PROMPT_BYTES)
+      throw new Error('prompt_too_long');
+    try {
+      await this.request('terminal.submit', { sessionId: id, text, ...(files.length ? { files } : {}) });
+    } catch {
+      throw new Error('uncertain_delivery');
+    }
   }
   async input(id: string, data: string): Promise<void> {
     try {

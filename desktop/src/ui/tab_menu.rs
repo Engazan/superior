@@ -47,9 +47,8 @@ impl TabColor {
         }
     }
 
-    /// The full colour, for swatches.
-    pub fn solid(self) -> gpui::Hsla {
-        crate::theme::c(match self {
+    fn rgb(self) -> u32 {
+        match self {
             TabColor::Red => 0xe5534b,
             TabColor::Orange => 0xe8833a,
             TabColor::Yellow => 0xd4a72c,
@@ -58,7 +57,17 @@ impl TabColor {
             TabColor::Blue => 0x4c8df6,
             TabColor::Purple => 0xa371f7,
             TabColor::Pink => 0xdb61a2,
-        })
+        }
+    }
+
+    /// The full colour, for swatches.
+    pub fn solid(self) -> gpui::Hsla {
+        crate::theme::c(self.rgb())
+    }
+
+    /// `#rrggbb`, for a paired phone.
+    pub fn hex(self) -> String {
+        format!("#{:06x}", self.rgb())
     }
 
     /// Tab background: stronger on the active tab, so the text stays readable.

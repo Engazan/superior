@@ -12,6 +12,9 @@ export interface MobileProject {
   name: string
   color?: string
   kind: 'local' | 'remote'
+  /** Superior for macOS: the workspace id and whether a forge is linked. */
+  workspaceId?: string
+  linked?: boolean
 }
 export interface MobileWorkspace {
   id: string
@@ -146,6 +149,18 @@ export type MobileMutation =
       tabId?: string
     }
   | { type: 'terminals.kill'; sessionId: string; confirmed: true }
+  | {
+      type: 'issues.implement'
+      workspaceId: string
+      projectId: string
+      issueId: number
+      roleId: string
+      profileId?: string
+      worktree?: boolean
+    }
+  | { type: 'plans.issues.add'; workspaceId: string; projectId: string; issueId: number; title: string; url: string }
+  | { type: 'plans.issues.remove'; workspaceId: string; projectId: string; issueId: number }
+  | { type: 'plans.issues.move'; workspaceId: string; projectId: string; issueId: number; onto: number }
 
 export const emptyMobileCatalog = (): MobileCatalog => ({
   profiles: [],

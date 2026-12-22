@@ -21,14 +21,16 @@ import {
 import { useApp, useRelay } from '../../../ui/provider';
 const manage = (mode: string, params: Record<string, string> = {}) =>
   router.push({ pathname: '/manage', params: { mode, ...params } });
+/** The connected desktop can do this action now. */
+type Can = (action: string) => boolean;
 function Profiles({
   selected,
   onSelect,
-  editable,
+  can,
 }: {
   selected?: string;
   onSelect(id: string): void;
-  editable: boolean;
+  can: Can;
 }) {
   const { colors, t } = useApp();
   const { catalog } = useRelay();
@@ -48,7 +50,7 @@ function Profiles({
             accessibilityState={{ selected: active }}
             onPress={() => onSelect(p.id)}
             onLongPress={() =>
-              editable &&
+              can('profiles.rename') &&
               manage('profile', { id: p.id, name: p.name, color: p.color ?? '' })
             }
             style={({ pressed }) => ({
@@ -77,10 +79,10 @@ function Profiles({
           </Pressable>
         );
       })}
+      {can('profiles.create') && (
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={t('newProfile')}
-        disabled={!editable}
         onPress={() => manage('profiles.create')}
         style={({ pressed }) => ({
           paddingHorizontal: 16,
@@ -89,11 +91,12 @@ function Profiles({
           borderWidth: 1,
           borderStyle: 'dashed',
           borderColor: colors.border,
-          opacity: !editable ? 0.35 : pressed ? 0.7 : 1,
+          opacity: pressed ? 0.7 : 1,
         })}
       >
         <Text style={{ color: colors.muted, fontSize: 15 }}>+ {t('newProfile')}</Text>
       </Pressable>
+      )}
     </ScrollView>
   );
 }
@@ -148,10 +151,10 @@ function Session({ session }: { session: MobileSession }) {
 }
 function Workspace({
   workspace: w,
-  editable,
+  can,
 }: {
   workspace: MobileWorkspace;
-  editable: boolean;
+  can: Can;
 }) {
   const { colors, t } = useApp();
   const { catalog } = useRelay();
@@ -179,11 +182,12 @@ function Workspace({
             </Label>
           )}
         </View>
-        <MoreButton
-          label={w.name}
-          disabled={!editable}
-          onPress={() => manage('workspace', { id: w.id, name: w.name })}
-        />
+        {(can('workspaces.rename') || (w.worktree && can('workspaces.remove'))) && (
+          <MoreButton
+            label={w.name}
+            onPress={() => manage('workspace', { id: w.id, name: w.name })}
+          />
+        )}
       </View>
       {catalog.sessions
         .filter((s) => s.workspaceId === w.id)
@@ -195,10 +199,12 @@ function Workspace({
           accent
           title={t('newTerminal')}
           symbol={{ ios: 'plus', android: 'add' }}
-          disabled={!editable || preparing}
+          disabled={!can('terminals.create') || preparing}
           onPress={() => manage('terminals.create', { workspaceId: w.id })}
         />
-        <TextLink title={t('chat')} onPress={() => router.push({ pathname: '/chat/[workspaceId]', params: { workspaceId: w.id } })} />
+        {can('chat.get') && (
+          <TextLink title={t('chat')} onPress={() => router.push({ pathname: '/chat/[workspaceId]', params: { workspaceId: w.id } })} />
+        )}
       </View>
     </View>
   );
@@ -206,11 +212,11 @@ function Workspace({
 function Project({
   project,
   workspaces,
-  editable,
+  can,
 }: {
   project: MobileProject;
   workspaces: MobileWorkspace[];
-  editable: boolean;
+  can: Can;
 }) {
   const { colors, t } = useApp();
   return (
@@ -240,7 +246,7 @@ function Project({
         </View>
         <MoreButton
           label={project.name}
-          disabled={!editable}
+          disabled={!can('projects.update')}
           onPress={() =>
             manage('project', {
               path: project.path,
@@ -251,7 +257,7 @@ function Project({
         />
       </View>
       {workspaces.map((w) => (
-        <Workspace key={w.id} workspace={w} editable={editable} />
+        <Workspace key={w.id} workspace={w} can={can} />
       ))}
       <View
         style={{
@@ -262,17 +268,24 @@ function Project({
           paddingTop: workspaces.length ? 4 : 0,
         }}
       >
-        <TextLink
-          title={t('newWorkspace')}
-          symbol={{ ios: 'plus.square.on.square', android: 'library_add' }}
-          disabled={!editable}
-          onPress={() => manage('workspaces.create', { path: project.path })}
-        />
-        {project.kind === 'local' && (
+        {can('workspaces.create') && (
+          <TextLink
+            title={t('newWorkspace')}
+            symbol={{ ios: 'plus.square.on.square', android: 'library_add' }}
+            onPress={() => manage('workspaces.create', { path: project.path })}
+          />
+        )}
+        {project.linked && project.workspaceId && can('forge.items') && (
+          <TextLink
+            title={t('dashboard')}
+            symbol={{ ios: 'list.bullet.rectangle', android: 'dashboard' }}
+            onPress={() => router.push({ pathname: '/dashboard/[workspaceId]', params: { workspaceId: project.workspaceId!, name: project.name } })}
+          />
+        )}
+        {project.kind === 'local' && can('worktrees.create') && (
           <TextLink
             title={t('newWorktree')}
             symbol={{ ios: 'arrow.triangle.branch', android: 'fork_right' }}
-            disabled={!editable}
             onPress={() => manage('worktrees.create', { path: project.path })}
           />
         )}
@@ -286,7 +299,7 @@ export default function Projects() {
   const [query, setQuery] = useState('');
   const [profileId, setProfile] = useState('');
   const profile = c.profiles.find((p) => p.id === profileId) ?? c.profiles[0];
-  const editable = connection === 'online' && !!capabilities;
+  const can: Can = (action) => connection === 'online' && !!capabilities?.actions.includes(action);
   const q = query.trim().toLowerCase();
   const projects = c.projects
     .filter((p) => p.profileId === profile?.id)
@@ -323,7 +336,7 @@ export default function Projects() {
         </Card>
       )}
       {capabilities && (
-        <Profiles selected={profile?.id} onSelect={setProfile} editable={editable} />
+        <Profiles selected={profile?.id} onSelect={setProfile} can={can} />
       )}
       {profile && capabilities && (
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -333,7 +346,7 @@ export default function Projects() {
           <TextLink
             title={t('settings')}
             symbol={{ ios: 'slider.horizontal.3', android: 'tune' }}
-            disabled={!editable}
+            disabled={!can('profiles.rename')}
             onPress={() =>
               manage('profile', {
                 id: profile.id,
@@ -346,7 +359,7 @@ export default function Projects() {
             accent
             title={t('addProject')}
             symbol={{ ios: 'plus', android: 'add' }}
-            disabled={!editable}
+            disabled={!can('projects.add')}
             onPress={() => manage('projects.add', { profileId: profile.id })}
           />
         </View>
@@ -356,7 +369,7 @@ export default function Projects() {
           key={`${project.profileId}:${project.path}`}
           project={project}
           workspaces={workspaces}
-          editable={editable}
+          can={can}
         />
       ))}
       {!projects.length && (

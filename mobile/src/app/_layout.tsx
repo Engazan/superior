@@ -1,8 +1,10 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { Provider, useApp } from '../ui/provider';
+import { usePush } from '../ui/push';
 function Navigation() {
   const { colors, dark } = useApp();
+  usePush();
   return (
     <>
       <StatusBar style={dark ? 'light' : 'dark'} />
@@ -26,6 +28,8 @@ function Navigation() {
         />
         <Stack.Screen name="terminal/[id]" options={{ title: 'Terminal' }} />
         <Stack.Screen name="terminals" />
+        <Stack.Screen name="plan/[id]" options={{ title: '' }} />
+        <Stack.Screen name="dashboard/[workspaceId]" options={{ title: '' }} />
       </Stack>
     </>
   );

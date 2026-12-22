@@ -80,7 +80,21 @@
       "expo-font",
       "expo-image",
       "expo-status-bar",
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Superior attaches the images you pick to a prompt for an agent on your desktop.",
+          "cameraPermission": "Superior attaches the photo you take to a prompt for an agent on your desktop.",
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#6d42cc"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

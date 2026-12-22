@@ -1,23 +1,18 @@
 import { useDraft } from '../../terminal/useDraft';
-import { useRef, useState } from 'react';
+import { useRef, useState, type ComponentRef } from 'react';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Stack, useLocalSearchParams } from 'expo-router';
-import { SymbolView, type SymbolViewProps } from 'expo-symbols';
-import {
-  Alert,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { SymbolView } from 'expo-symbols';
+import { Alert, Pressable, ScrollView, View } from 'react-native';
 import { TerminalView, type TerminalHandle } from '../../terminal/view';
 import { client, useApp, useRelay } from '../../ui/provider';
 import { Label, useError } from '../../ui/components';
 import { amber, Dot, green, Segmented } from '../../ui/kit';
 import { ChatView, useTranscript } from '../../terminal/chat';
+import { KeyCap, Pill, Tool } from '../../terminal/controls';
+import { PromptBox, useKeyboardInset } from '../../terminal/prompt';
+import { useAttachments } from '../../terminal/useAttachments';
+import { MAX_FONT, MIN_MANUAL_FONT, SMALL_FONT } from '../../terminal/fit';
 const keys = [
   ['Esc', '\u001b'],
   ['Tab', '\t'],
@@ -30,91 +25,10 @@ const keys = [
   ['→', '\u001b[C'],
   ['⏎', '\r'],
 ] as const;
-function KeyCap({
-  label,
-  onPress,
-  disabled,
-  active = false,
-}: {
-  label: string;
-  onPress(): void;
-  disabled?: boolean;
-  active?: boolean;
-}) {
-  const { colors } = useApp();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ selected: active, disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        minWidth: 44,
-        height: 36,
-        paddingHorizontal: 10,
-        alignItems: 'center',
-        justifyContent: 'center',
-        borderRadius: 10,
-        borderWidth: 1,
-        borderColor: active ? colors.accent : colors.border,
-        backgroundColor: active ? colors.accent : colors.card,
-        opacity: disabled ? 0.35 : pressed ? 0.6 : 1,
-      })}
-    >
-      <Text
-        style={{
-          color: active ? colors.onAccent : colors.text,
-          fontSize: 14,
-          fontWeight: '600',
-          fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-        }}
-      >
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
-function Tool({
-  label,
-  symbol,
-  onPress,
-  active = false,
-}: {
-  label: string;
-  symbol: SymbolViewProps['name'];
-  onPress(): void;
-  active?: boolean;
-}) {
-  const { colors } = useApp();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={onPress}
-      hitSlop={6}
-      style={({ pressed }) => ({
-        flex: 1,
-        alignItems: 'center',
-        paddingVertical: 8,
-        borderRadius: 10,
-        backgroundColor: active ? colors.card : 'transparent',
-        opacity: pressed ? 0.6 : 1,
-      })}
-    >
-      <SymbolView
-        name={symbol}
-        size={20}
-        tintColor={active ? colors.accent : colors.muted}
-        fallback={<Label muted>{label}</Label>}
-      />
-    </Pressable>
-  );
-}
 export default function Terminal() {
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { t, colors, selected } = useApp();
+  const { t, colors, selected, preferences, configure } = useApp();
   const state = useRelay();
   const session = state.catalog.sessions.find((s) => s.id === id);
   const fail = useError();
@@ -123,26 +37,37 @@ export default function Terminal() {
   const [ended, setEnded] = useState(false);
   const { prompt, setPrompt, draftReady } = useDraft(selected?.id ?? '', id, fail);
   const inputLock = useRef(false);
+  const root = useRef<ComponentRef<typeof View>>(null);
+  const keyboard = useKeyboardInset(root);
   const workspace = state.catalog.workspaces.find(w => w.id === session?.workspaceId);
   const project = state.catalog.projects.find(p => p.path === workspace?.folderPath);
   const [search, setSearch] = useState('');
   const [finding, setFinding] = useState(false);
   const [mode, setMode] = useState<'cli' | 'chat'>('cli');
-  const [size, setSize] = useState(13);
+  const [fitted, setFitted] = useState(13);
   const [ctrl, setCtrl] = useState(false);
   const [busy, setBusy] = useState(false);
   const enabled = ready && !ended && state.connection === 'online';
-  const input = async (data: string) => {
+  const attach = useAttachments(fail);
+  /** Raw keys, or (with `prompt`) a prompt the desktop pastes and submits. */
+  const input = async (data: string, prompt = false) => {
     if (!enabled || inputLock.current) return false;
     inputLock.current = true;
     setBusy(true);
     try {
-      await client.input(
-        id,
-        ctrl && data.length === 1
-          ? String.fromCharCode(data.toUpperCase().charCodeAt(0) & 31)
-          : data,
-      );
+      if (prompt) {
+        // Images first: the prompt names them.
+        const files = attach.items.length ? await attach.upload() : [];
+        await client.submit(id, data, files);
+        attach.clear();
+      }
+      else
+        await client.input(
+          id,
+          ctrl && data.length === 1
+            ? String.fromCharCode(data.toUpperCase().charCodeAt(0) & 31)
+            : data,
+        );
       setCtrl(false);
       return true;
     } catch (error) {
@@ -168,13 +93,17 @@ export default function Terminal() {
       },
     ]);
   const send = () => {
-    if (!enabled || busy || !draftReady) return;
-    void input(ctrl && prompt.length === 1 ? prompt : `${prompt}\r`).then(sent => { if (sent) setPrompt(''); });
+    if (!enabled || busy || !draftReady || (!prompt && !attach.items.length)) return;
+    const raw = ctrl && prompt.length === 1 && !attach.items.length;
+    void input(prompt, !raw).then((sent) => {
+      if (sent) setPrompt('');
+    });
   };
-  const font = (delta: number) => {
-    const value = Math.min(24, Math.max(9, size + delta));
-    setSize(value);
-    terminal.current?.send({ type: 'size', size: value });
+  const font = preferences.terminalFont;
+  /** Font −/+ leave Fit and start from the size on screen. */
+  const resize = (delta: number) => {
+    const from = font === 'fit' ? fitted : font;
+    void configure({ terminalFont: Math.min(MAX_FONT, Math.max(MIN_MANUAL_FONT, Math.round(from) + delta)) });
   };
   const connected = state.connection === 'online';
   const chatSupported =
@@ -191,10 +120,9 @@ export default function Terminal() {
     ['Esc', '\u001b'],
   ];
   return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={100}
-      style={{ flex: 1, backgroundColor: colors.bg }}
+    <View
+      ref={root}
+      style={{ flex: 1, backgroundColor: colors.bg, paddingBottom: keyboard.inset }}
     >
       <Stack.Screen
         options={{
@@ -302,6 +230,8 @@ export default function Terminal() {
           id={id}
           cols={session?.cols ?? 80}
           rows={session?.rows ?? 24}
+          font={font}
+          onFit={setFitted}
           enabled={enabled}
           onError={(error) => {
             setReady(false);
@@ -315,35 +245,42 @@ export default function Terminal() {
       <View
         style={{
           paddingTop: 8,
-          paddingBottom: Math.max(10, insets.bottom),
+          paddingBottom: keyboard.open ? 8 : Math.max(10, insets.bottom),
           gap: 8,
           borderTopWidth: 1,
           borderColor: colors.border,
         }}
       >
-        {chat ? (
-          session?.agentState === 'waiting' && (
-            <ScrollView
-              horizontal
-              keyboardShouldPersistTaps="handled"
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ paddingHorizontal: 12, gap: 6 }}
-            >
-              {quick.map(([label, data]) => (
-                <KeyCap
-                  key={label}
-                  label={label}
-                  disabled={!enabled || busy}
-                  onPress={() => void input(data)}
-                />
-              ))}
-            </ScrollView>
-          )
-        ) : (
+        {!chat && font === 'fit' && fitted < SMALL_FONT && !keyboard.open && (
+          <Label muted style={{ fontSize: 11, paddingHorizontal: 12 }} numberOfLines={2}>
+            {t('wideTerminal')}
+          </Label>
+        )}
+        {session?.agentState === 'waiting' && (
+          <ScrollView
+            horizontal
+            keyboardShouldPersistTaps="always"
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ paddingHorizontal: 12, gap: 6 }}
+          >
+            <Label muted style={{ fontSize: 12, alignSelf: 'center' }}>
+              {t('agentWaiting')}
+            </Label>
+            {quick.map(([label, data]) => (
+              <KeyCap
+                key={label}
+                label={label}
+                disabled={!enabled || busy}
+                onPress={() => void input(data)}
+              />
+            ))}
+          </ScrollView>
+        )}
+        {!chat && (
           <>
             <ScrollView
               horizontal
-              keyboardShouldPersistTaps="handled"
+              keyboardShouldPersistTaps="always"
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={{ paddingHorizontal: 12, gap: 6 }}
             >
@@ -362,6 +299,7 @@ export default function Terminal() {
                 />
               ))}
             </ScrollView>
+            {!keyboard.open && (
             <View style={{ flexDirection: 'row', paddingHorizontal: 12 }}>
               <Tool
                 label={t('find')}
@@ -393,7 +331,7 @@ export default function Terminal() {
                   ios: 'textformat.size.smaller',
                   android: 'text_decrease',
                 }}
-                onPress={() => font(-1)}
+                onPress={() => resize(-1)}
               />
               <Tool
                 label={`${t('font')} +`}
@@ -401,9 +339,19 @@ export default function Terminal() {
                   ios: 'textformat.size.larger',
                   android: 'text_increase',
                 }}
-                onPress={() => font(1)}
+                onPress={() => resize(1)}
+              />
+              <Tool
+                label={t('fitWidth')}
+                symbol={{
+                  ios: 'arrow.left.and.right.square',
+                  android: 'fit_screen',
+                }}
+                active={font === 'fit'}
+                onPress={() => void configure({ terminalFont: font === 'fit' ? Math.max(MIN_MANUAL_FONT, Math.round(fitted)) : 'fit' })}
               />
             </View>
+            )}
           </>
         )}
         {finding && !chat && (
@@ -418,99 +366,26 @@ export default function Terminal() {
             }
           />
         )}
-        <Label muted style={{ fontSize: 11 }} numberOfLines={2}>
-          {[selected?.name, project?.name, workspace?.name, workspace?.branch, session?.nickname ?? session?.label].filter(Boolean).join(' · ')}
-        </Label>
-        <Pill
+        {!keyboard.open && (
+          <Label muted style={{ fontSize: 11, paddingHorizontal: 12 }} numberOfLines={2}>
+            {[selected?.name, project?.name, workspace?.name, workspace?.branch, session?.nickname ?? session?.label].filter(Boolean).join(' · ')}
+          </Label>
+        )}
+        <PromptBox
           value={prompt}
           onChangeText={setPrompt}
           placeholder={chat ? t('messageAgent') : t('prompt')}
-          editable={enabled && !busy && draftReady}
-          symbol={{ ios: 'arrow.up', android: 'arrow_upward' }}
+          editable={draftReady}
+          busy={busy}
+          canSend={enabled && draftReady && (prompt.length > 0 || attach.items.length > 0)}
           label={t('send')}
-          disabled={!enabled || busy || !draftReady || !prompt}
-          onSubmit={send}
+          onSend={send}
+          attachments={attach.items}
+          onAttach={attach.supported ? attach.add : undefined}
+          onRemove={attach.remove}
+          status={attach.status}
         />
       </View>
-    </KeyboardAvoidingView>
-  );
-}
-function Pill({
-  value,
-  onChangeText,
-  placeholder,
-  editable = true,
-  symbol,
-  label,
-  disabled = false,
-  onSubmit,
-}: {
-  value: string;
-  onChangeText(text: string): void;
-  placeholder: string;
-  editable?: boolean;
-  symbol: SymbolViewProps['name'];
-  label: string;
-  disabled?: boolean;
-  onSubmit(): void;
-}) {
-  const { colors } = useApp();
-  return (
-    <View
-      style={{
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        marginHorizontal: 12,
-        paddingLeft: 16,
-        paddingRight: 5,
-        minHeight: 46,
-        borderRadius: 23,
-        borderWidth: 1,
-        borderColor: colors.border,
-        backgroundColor: colors.card,
-      }}
-    >
-      <TextInput
-        value={value}
-        onChangeText={onChangeText}
-        placeholder={placeholder}
-        placeholderTextColor={colors.muted}
-        editable={editable}
-        autoCapitalize="none"
-        autoCorrect={false}
-        returnKeyType="send"
-        onSubmitEditing={onSubmit}
-        submitBehavior="submit"
-        style={{
-          flex: 1,
-          color: colors.text,
-          fontSize: 15,
-          paddingVertical: 10,
-        }}
-      />
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={label}
-        disabled={disabled}
-        onPress={onSubmit}
-        style={({ pressed }) => ({
-          width: 36,
-          height: 36,
-          borderRadius: 18,
-          alignItems: 'center',
-          justifyContent: 'center',
-          backgroundColor: colors.accent,
-          opacity: disabled ? 0.35 : pressed ? 0.7 : 1,
-        })}
-      >
-        <SymbolView
-          name={symbol}
-          size={18}
-          tintColor={colors.onAccent}
-          fallback={null}
-        />
-      </Pressable>
     </View>
   );
 }

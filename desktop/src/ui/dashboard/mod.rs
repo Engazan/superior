@@ -100,7 +100,12 @@ impl Dashboard {
 impl Superior {
     /// The forge repository of the active workspace, with its integration.
     pub fn active_forge(&self) -> Option<(Integration, String)> {
-        let ws = self.state.active().filter(|ws| self.state.layout_for(ws).uses_forge())?;
+        self.forge_for(self.state.active()?.id.as_str())
+    }
+
+    /// The forge repository of a workspace with Dashboard or Projects on.
+    pub fn forge_for(&self, workspace: &str) -> Option<(Integration, String)> {
+        let ws = self.state.workspace(workspace).filter(|ws| self.state.layout_for(ws).uses_forge())?;
         let binding = self.forge_projects.get(&ws.id)?;
         let integration = self.state.integrations.iter().find(|i| i.id == binding.integration)?.clone();
         Some((integration, binding.full_name.clone()))

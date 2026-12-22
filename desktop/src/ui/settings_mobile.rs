@@ -66,6 +66,14 @@ impl Superior {
                     toggle("relay-enabled", enabled).on_click(cx.listener(move |this, _, _, cx| this.relay_set_enabled(!enabled, cx))),
                 ),
                 setting("Status", r.config.url(), div().text_xs().text_color(status.1).child(status.0)),
+                {
+                    let notify = r.config.notify;
+                    setting(
+                        "Notify the phone",
+                        "A push when an agent waits for you or is done, while Superior Mobile is closed. It has no terminal text.",
+                        toggle("relay-notify", notify).on_click(cx.listener(move |this, _, _, cx| this.relay_set_notify(!notify, cx))),
+                    )
+                },
             ],
         );
 

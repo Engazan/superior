@@ -9,6 +9,7 @@ mod rows;
 mod transfer;
 mod view;
 
+pub(in crate::ui) use agent::IssueStart;
 pub use picker::Picker;
 pub use transfer::ImportForm;
 

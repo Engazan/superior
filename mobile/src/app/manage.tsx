@@ -190,7 +190,7 @@ export default function Manage() {
         action = { type: mode, path, name };
         break;
       case 'worktrees.create':
-        action = { type: mode, path, name, branch, createBranch };
+        action = { type: mode, path, name: name.trim() || branch.trim(), branch: branch.trim(), createBranch };
         break;
       case 'terminals.create':
         action = {
@@ -252,13 +252,17 @@ export default function Manage() {
       setBusy(false);
     }
   };
-  const form = mode !== 'terminals.create' && mode !== 'projects.add';
+  // A desktop without workspace rename (Superior for macOS) only removes worktrees here.
+  const renames = mode !== 'workspace' || client.supports('workspaces.rename');
+  const form = mode !== 'terminals.create' && mode !== 'projects.add' && renames;
+  // A worktree without a name takes the branch name.
+  const named = form && mode !== 'worktrees.create';
   const colored = mode === 'profile' || mode === 'project';
   const tabs = c.tabs.filter((tab) => tab.workspaceId === workspaceId);
   const invalid =
     busy ||
     (mode !== 'host' && connection !== 'online') ||
-    (form && !name.trim()) ||
+    (named && !name.trim()) ||
     (mode === 'projects.add' && !projectPath.trim()) ||
     (mode === 'worktrees.create' && !branch.trim()) ||
     (mode === 'terminals.create' && !presetId) ||
@@ -372,13 +376,15 @@ export default function Manage() {
           )}
         </>
       )}
-      <View style={{ marginTop: 8 }}>
-        <SolidButton
-          title={t('save')}
-          disabled={invalid}
-          onPress={() => void save()}
-        />
-      </View>
+      {renames && (
+        <View style={{ marginTop: 8 }}>
+          <SolidButton
+            title={t('save')}
+            disabled={invalid}
+            onPress={() => void save()}
+          />
+        </View>
+      )}
       {['profile', 'project', 'workspace'].includes(mode) && (
         <View style={{ marginTop: 12 }}>
           <Group>

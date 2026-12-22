@@ -34,6 +34,13 @@ pub struct RelayConfig {
     pub host_token: String,
     #[serde(default)]
     pub devices: Vec<Device>,
+    /// Push to phones when an agent waits or is done.
+    #[serde(default = "yes")]
+    pub notify: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl RelayConfig {
@@ -44,6 +51,7 @@ impl RelayConfig {
             host_id: uuid::Uuid::new_v4().to_string(),
             host_token: super::crypto::random_secret(),
             devices: Vec::new(),
+            notify: true,
         }
     }
 

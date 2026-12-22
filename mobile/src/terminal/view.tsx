@@ -4,6 +4,10 @@ import * as Clipboard from 'expo-clipboard';
 import html from '../generated/terminal-document';
 import { client } from '../ui/provider';
 import { TerminalStream } from './stream';
+import { packetSize } from './fit';
+/** The WebView message for a font choice. */
+const fontMessage = (font: 'fit' | number) =>
+  font === 'fit' ? { type: 'fit', fit: true } : { type: 'fit', fit: false, size: font };
 export interface TerminalHandle {
   send(message: object): void;
 }
@@ -14,13 +18,17 @@ export const TerminalView = forwardRef<
     enabled: boolean;
     cols: number;
     rows: number;
+    /** 'fit' fills the width; a number is a fixed font size. */
+    font: 'fit' | number;
+    /** The font size Fit chose. */
+    onFit?(size: number): void;
     onError(error: unknown): void;
     onReady(): void;
     onReset(): void;
     onEnd(): void;
   }
 >(function TerminalView(
-  { id, enabled, cols, rows, onError, onReady, onReset, onEnd },
+  { id, enabled, cols, rows, font, onFit, onError, onReady, onReset, onEnd },
   ref,
 ) {
   // WebView 14 defaults P to undefined; WebViewProps & undefined becomes never.
@@ -29,8 +37,8 @@ export const TerminalView = forwardRef<
   const stream = useRef(new TerminalStream());
   const awaiting = useRef(0);
   const resyncing = useRef(false);
-  const callbacks = useRef({ onError, onReady, onReset, onEnd });
-  callbacks.current = { onError, onReady, onReset, onEnd };
+  const callbacks = useRef({ onError, onReady, onReset, onEnd, onFit });
+  callbacks.current = { onError, onReady, onReset, onEnd, onFit };
   const send = (message: object) =>
     web.current?.injectJavaScript(
       `window.receive(${JSON.stringify(message)
@@ -44,6 +52,9 @@ export const TerminalView = forwardRef<
   useEffect(() => {
     if (ready.current) send({ type: 'resize', cols, rows });
   }, [cols, rows]);
+  useEffect(() => {
+    if (ready.current) send(fontMessage(font));
+  }, [font]);
   useEffect(() => {
     stream.current.reset();
     const off = client.onTerminal((packet) => {
@@ -71,6 +82,9 @@ export const TerminalView = forwardRef<
           awaiting.current = 0;
           send({ type: 'reset' });
         }
+        // The desktop's size at this screen: newer than the catalog.
+        const size = packet.part === 0 ? packetSize(packet) : null;
+        if (size) send({ type: 'resize', ...size });
         awaiting.current += chunk.data.length;
         if (awaiting.current > 2_000_000)
           throw new Error('terminal_render_overflow');
@@ -115,6 +129,7 @@ export const TerminalView = forwardRef<
           const message = JSON.parse(event.nativeEvent.data);
           if (message.type === 'ready') {
             ready.current = true;
+            send(fontMessage(font));
             send({ type: 'resize', cols, rows });
             void client.watchTerminal(id).catch(callbacks.current.onError);
           } else if (
@@ -126,6 +141,8 @@ export const TerminalView = forwardRef<
             void client
               .input(id, message.data)
               .catch(callbacks.current.onError);
+          else if (message.type === 'fit' && typeof message.size === 'number')
+            callbacks.current.onFit?.(message.size);
           else if (message.type === 'copy' && typeof message.data === 'string')
             void Clipboard.setStringAsync(message.data).catch(
               callbacks.current.onError,

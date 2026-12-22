@@ -37,6 +37,9 @@ pub struct Workspace {
     /// Issue plans of this workspace, in the order the user made them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub projects: Vec<crate::projects::Project>,
+    /// `#rrggbb` chosen on a paired phone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -488,26 +491,29 @@ impl AppState {
 
     /// Add a folder as a workspace, or select it when it is already open.
     pub fn add_workspace(&mut self, path: &Path) -> Result<String, String> {
-        if !path.is_dir() {
+        let id = self.workspace_for(path)?;
+        self.attach_to_profile(&id);
+        self.active_workspace = Some(id.clone());
+        self.active_worktree = None;
+        Ok(id)
+    }
+
+    /// The workspace of a folder; a new one when no workspace has it.
+    /// Attaches it to no profile and changes no selection.
+    pub fn workspace_for(&mut self, path: &Path) -> Result<String, String> {
+        if !path.is_absolute() || !path.is_dir() {
             return Err(format!("Not a folder: {}", path.display()));
         }
         let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         if let Some(existing) = self.workspaces.iter().find(|w| w.path == path) {
-            let id = existing.id.clone();
-            self.attach_to_profile(&id);
-            self.active_workspace = Some(id.clone());
-            self.active_worktree = None;
-            return Ok(id);
+            return Ok(existing.id.clone());
         }
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
         let id = new_id();
-        self.workspaces.push(Workspace { id: id.clone(), name, path, worktrees: Vec::new(), collapsed: false, image: None, forge: None, layout_override: None, projects: Vec::new() });
-        self.attach_to_profile(&id);
-        self.active_workspace = Some(id.clone());
-        self.active_worktree = None;
+        self.workspaces.push(Workspace { id: id.clone(), name, path, worktrees: Vec::new(), collapsed: false, image: None, forge: None, layout_override: None, projects: Vec::new(), color: None });
         Ok(id)
     }
 

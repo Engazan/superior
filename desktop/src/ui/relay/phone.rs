@@ -13,7 +13,40 @@ use gpui::Context;
 use serde_json::{json, Value};
 
 /// Actions this desktop supports; the phone hides the others.
-const ACTIONS: &[&str] = &["catalog.get", "usage.get", "operations.get", "transcript.get", "terminals.create", "terminals.kill"];
+const ACTIONS: &[&str] = &[
+    "catalog.get", "usage.get", "operations.get", "transcript.get", "terminals.create", "terminals.kill", "terminal.submit",
+    "profiles.create", "profiles.rename", "profiles.color", "profiles.remove",
+    "projects.add", "projects.update", "projects.remove",
+    "worktrees.create", "workspaces.remove", "branches.list", "removal.preview",
+    "plans.get", "roles.list", "issues.implement", "plans.issues.add", "plans.issues.remove", "plans.issues.move",
+    "forge.items", "upload.put",
+];
+
+/// The result of a phone edit: now, or later through `finish_operation`.
+pub(super) enum Mutated {
+    Done(Result<Value, String>),
+    Running,
+}
+
+fn operation(request: &str, started: i64, result: Option<Result<Value, String>>) -> Value {
+    match result {
+        None => json!({ "requestId": request, "state": "running", "startedAt": started }),
+        Some(Ok(result)) => json!({ "requestId": request, "state": "done", "startedAt": started, "result": result }),
+        Some(Err(code)) => json!({ "requestId": request, "state": "failed", "startedAt": started, "code": code }),
+    }
+}
+
+/// Actions that go through the operation ledger.
+fn is_mutation(kind: &str) -> bool {
+    matches!(kind.split('.').next(), Some("terminals" | "profiles" | "projects" | "worktrees" | "workspaces" | "issues" | "plans"))
+}
+
+/// Check one phone typing request: its id and its text.
+fn input_fields<'a>(msg: &'a Value, max: usize, field: &str) -> Result<(&'a str, &'a str), String> {
+    let request = msg["requestId"].as_str().filter(|r| !r.is_empty() && r.len() <= 80).ok_or("invalid_input")?;
+    let data = msg[field].as_str().filter(|d| d.len() <= max).ok_or("invalid_input")?;
+    Ok((request, data))
+}
 
 pub(super) fn agent_state_name(activity: Activity) -> &'static str {
     match activity {
@@ -61,7 +94,7 @@ impl Superior {
                 let (title, _) = s.titles(&t.title);
                 out.push(json!({
                     "id": s.uuid, "workspaceId": workspace, "label": title.chars().take(128).collect::<String>(),
-                    "cols": cols, "rows": rows, "createdAt": 0,
+                    "cols": cols, "rows": rows, "createdAt": s.created_at,
                     "status": if t.exited.is_some() { "exited" } else { "running" },
                     "agentState": agent_state_name(s.activity(cx)),
                 }));
@@ -76,12 +109,14 @@ impl Superior {
         let s = &self.state;
         let mut rows = Vec::new();
         for p in &s.workspace_profiles {
-            rows.push(json!({ "kind": "profiles", "value": { "id": p.id, "name": p.name } }));
+            rows.push(json!({ "kind": "profiles", "value": { "id": p.id, "name": p.name, "color": p.color } }));
         }
         for ws in &s.workspaces {
             let Some(profile) = s.workspace_profiles.iter().find(|p| p.workspaces.contains(&ws.id)) else { continue };
             let path = ws.path.display().to_string();
-            rows.push(json!({ "kind": "projects", "value": { "path": path, "profileId": profile.id, "name": ws.name, "kind": "local" } }));
+            rows.push(json!({ "kind": "projects", "value": {
+                "path": path, "profileId": profile.id, "name": ws.name, "kind": "local", "color": ws.color,
+                "workspaceId": ws.id, "linked": self.forge_for(&ws.id).is_some() } }));
             let default = Target { workspace: ws.id.clone(), worktree: None };
             rows.push(json!({ "kind": "workspaces", "value": {
                 "id": ws.id, "folderPath": path, "name": "default", "branch": self.branches.get(&default), "worktree": false } }));
@@ -222,14 +257,47 @@ impl Superior {
                 self.remove_session(&target, sid, cx);
                 Ok(json!({}))
             }
-            _ => Err("unsupported_action".into()),
+            _ => match self.manage(device, &request, msg, cx).or_else(|| self.plan_mutation(device, &request, msg, cx)) {
+                Some(Mutated::Done(result)) => result,
+                Some(Mutated::Running) => {
+                    // An edit can also finish at once (an early error): keep its result.
+                    let now = self.relay.operations.entry(key).or_insert_with(|| operation(&request, started, None)).clone();
+                    return Ok(json!({ "type": "operation", "operation": now }));
+                }
+                None => Err("unsupported_action".into()),
+            },
         };
-        let operation = match result {
-            Ok(result) => json!({ "requestId": request, "state": "done", "startedAt": started, "result": result }),
-            Err(code) => json!({ "requestId": request, "state": "failed", "startedAt": started, "code": code }),
-        };
-        self.relay.operations.insert(key, operation.clone());
-        Ok(json!({ "type": "operation", "operation": operation }))
+        let done = operation(&request, started, Some(result));
+        self.relay.operations.insert(key, done.clone());
+        Ok(json!({ "type": "operation", "operation": done }))
+    }
+
+    /// Record the result of an edit that ran in the background.
+    pub(super) fn finish_operation(&mut self, device: &str, request: &str, result: Result<Value, String>) {
+        let key = (device.to_string(), request.to_string());
+        let started = self.relay.operations.get(&key).and_then(|o| o["startedAt"].as_i64()).unwrap_or_else(now_ms);
+        self.relay.operations.insert(key, operation(request, started, Some(result)));
+    }
+
+    /// Answer a request when `task` is done (git, forge and file work).
+    pub(super) fn reply_later(&mut self, device: &str, msg: &Value, task: gpui::Task<Result<Value, String>>, cx: &mut Context<Self>) {
+        let device = device.to_string();
+        let request = msg["requestId"].as_str().map(str::to_string);
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, _| this.send_reply(&device, request, result));
+        })
+        .detach();
+    }
+
+    /// Send a late answer to the phone request `request`.
+    pub(super) fn send_reply(&mut self, device: &str, request: Option<String>, result: Result<Value, String>) {
+        let mut body = result.unwrap_or_else(|code| json!({ "type": "error", "code": code }));
+        body["v"] = json!(1);
+        if let Some(id) = request.filter(|s| s.len() <= 80) {
+            body["requestId"] = json!(id);
+        }
+        self.relay_encrypted(device, body);
     }
 
     /// Answer one phone message; `Ok(None)` sends nothing back.
@@ -250,10 +318,16 @@ impl Superior {
                 let id = msg["operationId"].as_str().unwrap_or("").to_string();
                 json!({ "type": "operation", "operation": self.relay.operations.get(&(device.to_string(), id)) })
             }
-            "terminals.create" | "terminals.kill" => self.mutation(device, msg, cx)?,
+            "branches.list" => return self.phone_branches(device, msg, cx),
+            "plans.get" => return self.phone_plans(device, msg, cx),
+            "forge.items" => return self.phone_forge_items(device, msg, cx),
+            "upload.put" => self.relay.uploads.put(&super::phone_files::upload_dir(), device, msg)?,
+            "roles.list" => self.phone_roles(),
+            "removal.preview" => return self.phone_removal_preview(device, msg, cx),
+            kind if kind.contains('.') && ACTIONS.contains(&kind) && is_mutation(kind) => self.mutation(device, msg, cx)?,
             "workspaces.list" => json!({ "type": "workspaces", "list": self.state.workspaces.iter().map(|w| json!({ "id": w.id, "name": w.name })).collect::<Vec<_>>() }),
             "sessions.list" => json!({ "type": "sessions", "list": self.mobile_sessions(cx) }),
-            "terminal.subscribe" | "terminal.unsubscribe" | "terminal.input" => {
+            "terminal.subscribe" | "terminal.unsubscribe" | "terminal.input" | "terminal.submit" => {
                 let session = msg["sessionId"].as_str().filter(|s| uuid_like(s)).ok_or("invalid_session")?.to_string();
                 let term = self.panes.values().flat_map(|p| p.sessions.iter())
                     .find(|s| s.uuid == session && !s.offline).map(|s| s.term.clone());
@@ -270,8 +344,15 @@ impl Superior {
                     }
                     _ => {
                         let term = term.ok_or("session_not_running")?;
-                        let request = msg["requestId"].as_str().ok_or("invalid_input")?.to_string();
-                        let data = msg["data"].as_str().filter(|d| d.len() <= 8192).ok_or("invalid_input")?.to_string();
+                        let submit = kind == "terminal.submit";
+                        let (request, data) = if submit { input_fields(msg, crate::control::MAX_PROMPT, "text")? } else { input_fields(msg, 8192, "data")? };
+                        let (request, data) = (request.to_string(), data.to_string());
+                        // Images the phone uploaded for this prompt.
+                        let ids: Vec<String> = match msg["files"].as_array() {
+                            Some(list) => list.iter().map(|v| v.as_str().map(str::to_string).ok_or("invalid_upload")).collect::<Result<_, _>>()?,
+                            None => Vec::new(),
+                        };
+                        let files = if submit && !ids.is_empty() { self.relay.uploads.take(device, &ids)? } else { Vec::new() };
                         let d = self.relay.config.device_mut(device).ok_or("device_revoked")?;
                         if d.processed_inputs.contains(&request) {
                             return Err("duplicate_input".into());
@@ -281,7 +362,12 @@ impl Superior {
                         let skip = d.processed_inputs.len().saturating_sub(256);
                         d.processed_inputs.drain(..skip);
                         store::save(&self.relay.config);
-                        term.update(cx, |t, _| t.input(&data));
+                        if submit {
+                            // A paste, then a separate Enter: agents send the prompt.
+                            term.update(cx, |t, cx| t.submit(&files, &data, cx));
+                        } else {
+                            term.update(cx, |t, _| t.input(&data));
+                        }
                     }
                 }
                 json!({ "type": "ok" })
@@ -289,5 +375,20 @@ impl Superior {
             _ => return Err("unsupported_action".into()),
         };
         Ok(Some(body))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_fields_check_id_and_size() {
+        let ok = json!({ "requestId": "r1", "text": "hello" });
+        assert_eq!(input_fields(&ok, 10, "text").unwrap(), ("r1", "hello"));
+        assert!(input_fields(&json!({ "requestId": "r1", "text": "x".repeat(11) }), 10, "text").is_err());
+        assert!(input_fields(&json!({ "text": "hi" }), 10, "text").is_err());
+        assert!(input_fields(&json!({ "requestId": "", "text": "hi" }), 10, "text").is_err());
+        assert!(input_fields(&json!({ "requestId": "r1", "data": "hi" }), 10, "text").is_err());
     }
 }

@@ -3,6 +3,9 @@
 //! app and the relay server work unchanged.
 
 mod phone;
+mod phone_manage;
+mod phone_projects;
+mod phone_files;
 
 use super::Superior;
 use crate::relay::conn::{self, Command, Event};
@@ -49,11 +52,13 @@ pub struct RelayRuntime {
     watches: HashMap<String, HashMap<String, Watch>>,
     operations: HashMap<(String, String), Value>,
     catalogs: HashMap<String, (String, Vec<Value>, i64)>,
+    uploads: phone_files::Uploads,
     _task: Option<gpui::Task<()>>,
 }
 
 impl RelayRuntime {
     pub fn new() -> Self {
+        phone_files::clean_old(&phone_files::upload_dir());
         Self {
             config: store::load(),
             connected: false,
@@ -65,12 +70,22 @@ impl RelayRuntime {
             watches: HashMap::new(),
             operations: HashMap::new(),
             catalogs: HashMap::new(),
+            uploads: phone_files::Uploads::default(),
             _task: None,
         }
     }
 
     pub fn running(&self) -> bool {
         self.commands.is_some()
+    }
+
+    /// Phones that get a push about `session` now: paired, and not watching it.
+    fn push_targets(&self, session: &str) -> Vec<String> {
+        if !self.connected || !self.config.notify {
+            return Vec::new();
+        }
+        let watching = |device: &str| self.watches.get(device).is_some_and(|w| w.contains_key(session));
+        self.config.devices.iter().filter(|d| d.paired && !watching(&d.id)).map(|d| d.id.clone()).collect()
     }
 
     /// A revoke of this phone waits for the relay's answer.
@@ -133,6 +148,25 @@ impl Superior {
         r.invite = None;
         r.watches.clear();
         r.pending.clear();
+    }
+
+    /// Ask the relay to push "waiting" or "done" to the phones. The push has
+    /// no terminal text; the relay does not send it to a connected phone.
+    pub(super) fn relay_notify(&mut self, session: &str, activity: crate::terminal::Activity) {
+        let kind = match activity {
+            crate::terminal::Activity::Waiting => "waiting",
+            crate::terminal::Activity::Done => "done",
+            _ => return,
+        };
+        for device in self.relay.push_targets(session) {
+            self.relay_frame(json!({ "t": "host.notify", "deviceId": device, "sessionId": session, "kind": kind }));
+        }
+    }
+
+    pub fn relay_set_notify(&mut self, notify: bool, cx: &mut Context<Self>) {
+        self.relay.config.notify = notify;
+        store::save(&self.relay.config);
+        cx.notify();
     }
 
     pub fn relay_set_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
@@ -355,12 +389,14 @@ impl Superior {
                     continue;
                 }
                 watch.generation = Some(t.generation);
+                // The size goes with each screen: the phone draws the rows at this width.
+                let (cols, rows) = t.size();
                 let parts = chunks(&t.snapshot(), 20_000);
                 let count = parts.len();
                 for (part, data) in parts.into_iter().enumerate() {
                     out.push((
                         device.clone(),
-                        json!({ "v": 1, "type": "terminal.snapshot", "sessionId": session, "data": data, "seq": part, "part": part, "last": part + 1 == count }),
+                        json!({ "v": 1, "type": "terminal.snapshot", "sessionId": session, "data": data, "seq": part, "part": part, "last": part + 1 == count, "cols": cols, "rows": rows }),
                     ));
                 }
             }

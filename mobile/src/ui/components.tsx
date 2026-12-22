@@ -204,6 +204,10 @@ export function errorMessage(error: unknown, t: (key: Key) => string) {
   if (code === 'uncertain_delivery') return t('uncertain');
   if (code === 'update_desktop') return t('updateDesktop');
   if (code === 'desktop_offline') return t('offline');
+  if (code === 'prompt_too_long') return t('promptTooLong');
+  if (code === 'camera_denied') return t('cameraDenied');
+  if (code === 'notifications_denied') return t('notificationsDenied');
+  if (code === 'image_too_large') return t('imageTooLarge');
   return code.replaceAll('_', ' ');
 }
 export function useError() {

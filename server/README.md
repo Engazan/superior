@@ -40,6 +40,10 @@ To exercise pairing and terminal streaming **before the React Native app exists*
 
 The server stores randomly generated host IDs, hashes of host tokens, device authentication hashes, and short-lived invitation metadata in `/data/relay.json` with owner-only permissions. It never stores device encryption keys or terminal content. Host registration is capped at 100 new hosts per hour and 10,000 total per server; each host is limited to 20 devices and 20 outstanding invitations. Messages are capped at 256 KiB, slow clients are closed, and dead connections are removed by heartbeat.
 
+### Push notifications
+
+A phone with notifications on sends the relay its Expo push token (`phone.push`). The relay stores it with the device record and deletes it on revoke or when Expo reports `DeviceNotRegistered`. When the desktop sends `host.notify` (an agent waits for input or is done), the relay sends a push through `https://exp.host/--/api/v2/push/send`, only while that phone is not connected. The push has only a fixed text in the phone's language and the opaque host and terminal IDs, never terminal content. Limits: one push per terminal in 30 seconds and 30 pushes per phone per hour. Set `EXPO_ACCESS_TOKEN` only when the Expo project uses enhanced push security.
+
 The server is a single-instance service. Do not start two replicas against the same JSON volume: they would have independent connection maps and conflicting writes. Multi-instance operation requires a shared durable database and routing layer.
 
 ## References

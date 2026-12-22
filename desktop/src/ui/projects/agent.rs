@@ -52,6 +52,18 @@ fn issue_worktree(repo: &Path, branch: &str) -> Result<PathBuf, String> {
     git::add_worktree(repo, &branch)
 }
 
+/// What to start for an issue, from the Implement panel or a phone.
+pub(in crate::ui) struct IssueStart {
+    pub workspace: String,
+    pub issue: ProjectIssue,
+    pub role: AgentRole,
+    /// Account id in place of the role's default.
+    pub profile: Option<String>,
+    pub place: Place,
+    /// Branch for `Place::NewWorktree`.
+    pub branch: String,
+}
+
 /// The name of an issue's tab, such as `#12 Fix the login`.
 fn tab_name(id: u64, title: &str) -> String {
     const MAX: usize = 24;
@@ -138,27 +150,56 @@ impl Superior {
         }
         self.projects.menu = None;
         let place = std::mem::replace(&mut self.projects.menu_place, Place::Current);
+        let Some(active) = self.state.active_target() else { return };
+        let start = IssueStart { workspace: active.workspace.clone(), issue, role, profile: self.projects.menu_profile.take(), place, branch };
+        let window = window.window_handle();
+        self.start_issue_agent(start, Some(active), cx, move |this, result, cx| {
+            match result {
+                Ok(uuid) => {
+                    // Focus needs the window: after this update ends.
+                    let entity = cx.weak_entity();
+                    cx.defer(move |cx| {
+                        let _ = window.update(cx, |_, window, cx| {
+                            let _ = entity.update(cx, |this, cx| this.focus_agent(&uuid, window, cx));
+                        });
+                    });
+                }
+                Err(err) => this.notice = Some(err),
+            }
+        });
+    }
+
+    /// Start `start.role` on an issue and send it the task. `current` is
+    /// the target for `Place::Current`. `done` gets the pane's uuid.
+    pub(in crate::ui) fn start_issue_agent(
+        &mut self,
+        start: IssueStart,
+        current: Option<Target>,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(&mut Self, Result<String, String>, &mut Context<Self>) + 'static,
+    ) {
+        let IssueStart { workspace, issue, role, profile: chosen, place, branch } = start;
         let profiles = self.state.profiles.clone();
-        let chosen = self.projects.menu_profile.take();
         let profile = chosen
             .and_then(|id| profiles.iter().find(|p| p.id == id).cloned())
             .or_else(|| roles::profile_for(&role, &profiles).cloned());
-        let (Some(profile), Some((integration, repo)), Some(active)) =
-            (profile, self.active_forge(), self.state.active_target())
+        let (Some(profile), Some((integration, repo)), Some(ws)) =
+            (profile, self.forge_for(&workspace), self.state.workspace(&workspace))
         else {
-            self.notice = Some("Add an agent account in Settings → Agents, and open a linked workspace.".into());
-            cx.notify();
-            return;
+            return done(self, Err("Add an agent account in Settings → Agents, and open a linked workspace.".into()), cx);
         };
-        let workspace = active.workspace.clone();
-        let Some(ws) = self.state.workspace(&workspace) else { return };
+        let default = Target { workspace: workspace.clone(), worktree: None };
+        let current = current.filter(|t| t.workspace == workspace).unwrap_or(default);
         let worktree = |id: &str| Target { workspace: workspace.clone(), worktree: Some(id.to_string()) };
         // Some(target) runs there; None makes the issue's worktree first.
         let (target, create) = match place {
-            Place::Current => (Some(active), None),
+            Place::Current => (Some(current), None),
             Place::Worktree(id) if ws.worktrees.iter().any(|w| w.id == id) => (Some(worktree(&id)), None),
-            Place::Worktree(_) => (Some(active), None),
+            Place::Worktree(_) => (Some(current), None),
             Place::NewWorktree => {
+                if !git::valid_branch(&branch) {
+                    return done(self, Err("Enter a valid branch name, for example issue-12-login.".into()), cx);
+                }
                 match ws.worktrees.iter().find(|w| w.branch == branch) {
                     Some(w) => (Some(worktree(&w.id)), None),
                     None => (None, Some((ws.path.clone(), branch))),
@@ -174,39 +215,32 @@ impl Superior {
             let item = token.and_then(|token| dashboard::issues_by_id(&integration, &token, &repo, &[id]).ok()?.pop());
             (repo, item, made)
         });
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let (repo, item, made) = fetch.await;
             // The cached title still makes a task when the forge cannot be read.
             let item = item.unwrap_or_else(|| cached_item(&issue));
             let text = prompt(&role, &all, &profiles, Some(&own), &repo, &item);
             let item_title = item.title.clone();
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update(cx, |this, cx| {
                 let target = match (target, made) {
-                    (Some(target), _) => target,
+                    (Some(target), _) => Ok(target),
                     (None, Some(Ok((branch, dir)))) => {
-                        let Some(target) = this.state.add_worktree(&workspace, branch, dir) else { return };
-                        this.select_target(&target, window, cx);
+                        let target = this.state.add_worktree(&workspace, branch, dir);
                         this.refresh_branches();
-                        target
+                        target.ok_or_else(|| "The workspace is gone.".to_string())
                     }
-                    (None, Some(Err(err))) => {
-                        this.notice = Some(format!("Cannot create the worktree: {err}"));
-                        cx.notify();
-                        return;
-                    }
-                    (None, None) => return,
+                    (None, Some(Err(err))) => Err(format!("Cannot create the worktree: {err}")),
+                    (None, None) => Err("The workspace is gone.".to_string()),
                 };
-                this.notice = None;
                 // The issue's agents get their own tab, so open terminals stay as they are.
-                let tab = TabPlace::New(tab_name(id, &item_title));
-                match this.launch_in(target, Launch::Agent(profile), tab, cx) {
-                    Ok((uuid, _)) => {
-                        this.projects.agents.insert((workspace, id), uuid.clone());
-                        this.focus_agent(&uuid, window, cx);
-                        this.submit_when_ready(uuid, text, cx);
-                    }
-                    Err(err) => this.notice = Some(err),
-                }
+                let started = target.and_then(|target| this.launch_in(target, Launch::Agent(profile), TabPlace::New(tab_name(id, &item_title)), cx));
+                let result = started.map(|(uuid, _)| {
+                    this.notice = None;
+                    this.projects.agents.insert((workspace, id), uuid.clone());
+                    this.submit_when_ready(uuid.clone(), text, cx);
+                    uuid
+                });
+                done(this, result, cx);
                 cx.notify();
             });
         })

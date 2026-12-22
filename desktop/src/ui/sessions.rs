@@ -73,7 +73,7 @@ impl Superior {
         };
         let record = store::Session {
             id, uuid: uuid.clone(), launch, title, endpoint: spawned.endpoint(), codex_thread: None,
-            show_chat: false, otel_status, agent_activity: Default::default(),
+            show_chat: false, otel_status, agent_activity: Default::default(), created_at: crate::usage::now_ms(),
         };
         let session = self.bind_session(record, spawned, &target, cwd, cx);
         let term = session.term.clone();
@@ -97,7 +97,7 @@ impl Superior {
         cwd: std::path::PathBuf,
         cx: &mut Context<Self>,
     ) -> Session {
-        let store::Session { id, uuid, launch, title, endpoint, codex_thread, show_chat, otel_status, agent_activity } = record;
+        let store::Session { id, uuid, launch, title, endpoint, codex_thread, show_chat, otel_status, agent_activity, created_at } = record;
         let offline = spawned.endpoint().is_none();
         let (provider, account, profile, chat) = match &launch {
             Launch::Agent(p) => {
@@ -126,7 +126,7 @@ impl Superior {
                 });
             });
         }).detach();
-        let session = Session { id, uuid, term, provider, account, profile, otel_status, chat, show_chat, agent_activity, launch, title, endpoint, offline, codex_thread };
+        let session = Session { id, uuid, term, provider, account, profile, otel_status, chat, show_chat, agent_activity, launch, title, endpoint, offline, codex_thread, created_at };
         let target = target.clone();
         if let (false, otel::Status::Checking, Launch::Agent(profile)) = (offline, otel_status, &session.launch) {
             let profile = profile.clone();
@@ -442,6 +442,7 @@ impl Session {
             show_chat: self.show_chat,
             otel_status: self.otel_status,
             agent_activity: self.agent_activity.clone(),
+            created_at: self.created_at,
         }
     }
 

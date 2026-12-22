@@ -9,6 +9,28 @@ const MAX_BUFFERED = 2 * 1024 * 1024
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const TOKEN = /^[A-Za-z0-9_-]{40,128}$/
 const HASH = /^[a-f0-9]{64}$/
+const PUSH_TOKEN = /^Expo(nent)?PushToken\[[A-Za-z0-9_-]{10,200}\]$/
+const LANGUAGES = ['en', 'sk', 'cs', 'pl', 'hu']
+// Push text: generic, so Expo, Apple and Google never see terminal content.
+const PUSH_TEXT = {
+  en: { waiting: ['An agent waits for you', 'Open Superior to answer.'], done: ['An agent finished', 'Open Superior to see the result.'] },
+  sk: { waiting: ['Agent čaká na teba', 'Otvor Superior a odpovedz.'], done: ['Agent dokončil prácu', 'Otvor Superior a pozri výsledok.'] },
+  cs: { waiting: ['Agent na tebe čeká', 'Otevři Superior a odpověz.'], done: ['Agent dokončil práci', 'Otevři Superior a podívej se na výsledek.'] },
+  pl: { waiting: ['Agent czeka na ciebie', 'Otwórz Superior, aby odpowiedzieć.'], done: ['Agent skończył pracę', 'Otwórz Superior, aby zobaczyć wynik.'] },
+  hu: { waiting: ['Egy ügynök rád vár', 'Nyisd meg a Superiort a válaszhoz.'], done: ['Egy ügynök végzett', 'Nyisd meg a Superiort az eredményhez.'] }
+}
+// At most one push per terminal in this time, and this many per phone an hour.
+const PUSH_SESSION_GAP = 30_000
+const PUSH_PER_HOUR = 30
+
+/** Send pushes with the Expo push service. Returns one ticket per message. */
+async function expoPush(messages) {
+  const headers = { 'content-type': 'application/json', accept: 'application/json' }
+  if (process.env.EXPO_ACCESS_TOKEN) headers.authorization = `Bearer ${process.env.EXPO_ACCESS_TOKEN}`
+  const res = await fetch('https://exp.host/--/api/v2/push/send', { method: 'POST', headers, body: JSON.stringify(messages) })
+  if (!res.ok) throw new Error(`push failed: ${res.status}`)
+  return (await res.json()).data ?? []
+}
 
 function hash(value) { return createHash('sha256').update(value).digest('hex') }
 function equal(a, b) {
@@ -16,7 +38,7 @@ function equal(a, b) {
   return timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'))
 }
 
-export function createRelay({ dataFile, port = 8080, host = '127.0.0.1' }) {
+export function createRelay({ dataFile, port = 8080, host = '127.0.0.1', push = expoPush }) {
   if (!dataFile) throw new Error('RELAY_DATA_FILE is required')
   let db = { hosts: {} }
   if (existsSync(dataFile)) {
@@ -36,6 +58,29 @@ export function createRelay({ dataFile, port = 8080, host = '127.0.0.1' }) {
 
   const hosts = new Map()
   const phones = new Map()
+  // deviceId → { sessions: Map(sessionId → last push time), recent: [times] }
+  const pushed = new Map()
+  function notify(hostId, deviceId, sessionId, kind) {
+    const device = db.hosts[hostId]?.devices[deviceId]
+    if (!device?.push || phones.get(hostId)?.has(deviceId)) return
+    const now = Date.now()
+    const state = pushed.get(deviceId) ?? { sessions: new Map(), recent: [] }
+    pushed.set(deviceId, state)
+    state.recent = state.recent.filter((time) => now - time < 3_600_000)
+    if (now - (state.sessions.get(sessionId) ?? 0) < PUSH_SESSION_GAP || state.recent.length >= PUSH_PER_HOUR) return
+    state.sessions.set(sessionId, now)
+    state.recent.push(now)
+    const [title, body] = PUSH_TEXT[device.push.lang]?.[kind] ?? PUSH_TEXT.en[kind]
+    const token = device.push.token
+    const message = { to: token, title, body, sound: 'default', priority: 'high', channelId: 'agents', data: { hostId, sessionId, kind } }
+    push([message]).then((tickets) => {
+      // A phone that removed the app or turned notifications off: forget its token.
+      if (tickets[0]?.details?.error === 'DeviceNotRegistered' && db.hosts[hostId]?.devices[deviceId]?.push?.token === token) {
+        delete db.hosts[hostId].devices[deviceId].push
+        save()
+      }
+    }).catch(() => {})
+  }
   let registerAttempts = []
   const server = createServer((req, res) => {
     if (req.url === '/health' && req.method === 'GET') {
@@ -156,11 +201,20 @@ export function createRelay({ dataFile, port = 8080, host = '127.0.0.1' }) {
           phones.get(hostId)?.get(msg.deviceId)?.close(1008, 'revoked')
           save(); send(ws, { t: 'ok', requestId }); return
         }
+        if (msg.t === 'host.notify' && ID.test(msg.deviceId) && ID.test(msg.sessionId) && ['waiting', 'done'].includes(msg.kind)) {
+          notify(hostId, msg.deviceId, msg.sessionId, msg.kind); return
+        }
         if (msg.t === 'relay.data' && ID.test(msg.deviceId) && record.devices[msg.deviceId] &&
             typeof msg.payload === 'string' && msg.payload.length <= 180_000 && /^[A-Za-z0-9_-]+$/.test(msg.payload)) {
           if (!send(phones.get(hostId)?.get(msg.deviceId), { t: 'relay.data', payload: msg.payload })) fail(ws, requestId, 'device_offline')
           return
         }
+      } else if (msg.t === 'phone.push' && db.hosts[hostId]?.devices[deviceId] &&
+          (msg.token === null || (typeof msg.token === 'string' && PUSH_TOKEN.test(msg.token)))) {
+        const device = db.hosts[hostId].devices[deviceId]
+        if (msg.token === null) delete device.push
+        else device.push = { token: msg.token, lang: LANGUAGES.includes(msg.lang) ? msg.lang : 'en' }
+        save(); send(ws, { t: 'ok', requestId }); return
       } else if (msg.t === 'relay.data' && db.hosts[hostId]?.devices[deviceId] &&
           typeof msg.payload === 'string' && msg.payload.length <= 180_000 && /^[A-Za-z0-9_-]+$/.test(msg.payload)) {
         if (!send(hosts.get(hostId), { t: 'relay.data', deviceId, payload: msg.payload })) fail(ws, requestId, 'host_offline')

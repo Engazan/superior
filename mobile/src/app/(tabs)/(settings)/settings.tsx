@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import * as Linking from 'expo-linking';
 import Constants from 'expo-constants';
-import { Alert, Platform, Pressable, ScrollView, View } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, Switch, View } from 'react-native';
 import { Label, SectionTitle, useError } from '../../../ui/components';
 import { Group, ListRow, MoreButton, Segmented } from '../../../ui/kit';
 import {
@@ -16,6 +16,7 @@ import {
   type Theme,
 } from '../../../ui/provider';
 import type { SavedHost } from '../../../relay/storage';
+import { pushToken } from '../../../ui/push';
 const languages: { value: Language | 'auto'; label?: string }[] = [
   { value: 'auto' },
   { value: 'en', label: 'English' },
@@ -148,6 +149,25 @@ export default function Settings() {
         )}
         {Platform.OS === 'web' && <ListRow title={t('nativeOnly')} />}
       </Group>
+      {Platform.OS !== 'web' && (
+        <>
+          <SectionTitle>{t('notifications')}</SectionTitle>
+          <Group>
+            <ListRow
+              title={t('notifyAgents')}
+              subtitle={t('notifyHint')}
+              trailing={
+                <Switch
+                  value={preferences.notifications}
+                  onValueChange={(on) =>
+                    void (on ? pushToken(true).then(() => configure({ notifications: true })) : configure({ notifications: false })).catch(fail)
+                  }
+                />
+              }
+            />
+          </Group>
+        </>
+      )}
       <SectionTitle>{t('theme')}</SectionTitle>
       <Group>
         <View style={{ padding: 12 }}>

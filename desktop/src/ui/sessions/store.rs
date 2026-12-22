@@ -23,6 +23,9 @@ pub struct Session {
     pub otel_status: otel::Status,
     #[serde(default)]
     pub agent_activity: AgentActivity,
+    /// Start time in ms since the Unix epoch; 0 for terminals saved before it.
+    #[serde(default)]
+    pub created_at: i64,
 }
 
 #[derive(Serialize, Deserialize)]

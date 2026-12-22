@@ -16,6 +16,9 @@ pub struct WorkspaceProfile {
     pub active_workspace: Option<String>,
     #[serde(default)]
     pub active_worktree: Option<String>,
+    /// `#rrggbb` chosen on a paired phone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 impl AppState {
@@ -28,6 +31,7 @@ impl AppState {
                 workspaces: self.workspaces.iter().map(|w| w.id.clone()).collect(),
                 active_workspace: None,
                 active_worktree: None,
+                color: None,
             });
         }
         let known: Vec<String> = self.workspaces.iter().map(|w| w.id.clone()).collect();
@@ -89,23 +93,76 @@ impl AppState {
 
     /// Create an empty profile and switch to it.
     pub fn create_profile(&mut self, name: &str) -> Result<(), String> {
+        let id = self.new_profile(name)?;
+        self.switch_profile(&id);
+        Ok(())
+    }
+
+    /// A valid, unused profile name (`except` is the profile being renamed).
+    fn profile_name(&self, name: &str, except: Option<&str>) -> Result<String, String> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > 40 {
             return Err("Enter a name of 1–40 characters.".into());
         }
-        if self.workspace_profiles.iter().any(|p| p.name.eq_ignore_ascii_case(name)) {
+        if self.workspace_profiles.iter().any(|p| Some(p.id.as_str()) != except && p.name.eq_ignore_ascii_case(name)) {
             return Err(format!("A profile named {name} already exists."));
         }
+        Ok(name.to_string())
+    }
+
+    /// Create an empty profile without switching to it. Returns its id.
+    pub fn new_profile(&mut self, name: &str) -> Result<String, String> {
+        let name = self.profile_name(name, None)?;
         let id = new_id();
         self.workspace_profiles.push(WorkspaceProfile {
             id: id.clone(),
-            name: name.to_string(),
+            name,
             workspaces: Vec::new(),
             active_workspace: None,
             active_worktree: None,
+            color: None,
         });
-        self.switch_profile(&id);
+        Ok(id)
+    }
+
+    pub fn rename_profile(&mut self, id: &str, name: &str) -> Result<(), String> {
+        let name = self.profile_name(name, Some(id))?;
+        let profile = self.workspace_profiles.iter_mut().find(|p| p.id == id).ok_or("No such profile.")?;
+        profile.name = name;
         Ok(())
+    }
+
+    /// Set or clear the color of a profile or of a workspace (by id).
+    pub fn set_color(&mut self, id: &str, color: Option<&str>) -> Result<(), String> {
+        let color = match color {
+            Some(c) if valid_color(c) => Some(c.to_ascii_lowercase()),
+            Some(_) => return Err("A color is #rrggbb.".into()),
+            None => None,
+        };
+        if let Some(p) = self.workspace_profiles.iter_mut().find(|p| p.id == id) {
+            p.color = color;
+        } else {
+            self.workspace_mut(id).ok_or("No such profile or workspace.")?.color = color;
+        }
+        Ok(())
+    }
+
+    /// Add a workspace to `profile`, without changing the selection.
+    pub fn attach_to(&mut self, profile: &str, workspace: &str) -> Result<(), String> {
+        let p = self.workspace_profiles.iter_mut().find(|p| p.id == profile).ok_or("No such profile.")?;
+        if !p.workspaces.iter().any(|w| w == workspace) {
+            p.workspaces.push(workspace.to_string());
+        }
+        Ok(())
+    }
+
+    /// Remove a workspace from every profile and forget it.
+    pub fn forget_workspace(&mut self, id: &str) {
+        for p in &mut self.workspace_profiles {
+            p.workspaces.retain(|w| w != id);
+        }
+        self.workspaces.retain(|w| w.id != id);
+        self.normalize();
     }
 
     /// Remember the current selection in the old profile, restore the new one's.
@@ -147,6 +204,11 @@ impl AppState {
     }
 }
 
+/// `#rrggbb`.
+pub fn valid_color(value: &str) -> bool {
+    value.len() == 7 && value.starts_with('#') && value[1..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
 impl AppState {
     /// Give a workspace a new name. An empty name goes back to its folder name.
     /// Returns `true` when the name changed.
@@ -182,10 +244,39 @@ mod tests {
                 forge: None,
                 layout_override: None,
                 projects: Vec::new(),
+                color: None,
             });
         }
         s.normalize();
         s
+    }
+
+    #[test]
+    fn phone_edits_of_profiles() {
+        let mut s = state_with(&["acme", "blog"]);
+        let active = s.active_profile.clone();
+        let id = s.new_profile("Work").unwrap();
+        assert_eq!(s.active_profile, active, "a new profile from the phone keeps the selection");
+        assert!(s.new_profile(" work ").is_err());
+        assert!(s.rename_profile(&id, "Work").is_ok(), "the same name is fine for the same profile");
+        assert!(s.rename_profile(&id, "Default").is_err());
+        assert!(s.set_color(&id, Some("#AA00ff")).is_ok());
+        assert_eq!(s.workspace_profiles.iter().find(|p| p.id == id).unwrap().color.as_deref(), Some("#aa00ff"));
+        assert!(s.set_color("acme", Some("red")).is_err());
+        assert!(s.set_color("acme", Some("#123456")).is_ok());
+        assert_eq!(s.workspace("acme").unwrap().color.as_deref(), Some("#123456"));
+        s.attach_to(&id, "acme").unwrap();
+        s.attach_to(&id, "acme").unwrap();
+        assert_eq!(s.workspace_profiles.iter().find(|p| p.id == id).unwrap().workspaces, vec!["acme"]);
+        s.forget_workspace("acme");
+        assert!(s.workspace("acme").is_none());
+        assert!(s.workspace_profiles.iter().all(|p| !p.workspaces.iter().any(|w| w == "acme")));
+    }
+
+    #[test]
+    fn colors_are_hex() {
+        assert!(valid_color("#a1B2c3"));
+        assert!(!valid_color("a1b2c3") && !valid_color("#a1b2c") && !valid_color("#a1b2cz"));
     }
 
     #[test]
@@ -253,7 +344,7 @@ mod tests {
         let mut s = state_with(&["a"]);
         s.create_profile("Work").unwrap();
         let work = s.active_profile.clone().unwrap();
-        s.workspaces.push(Workspace { id: "b".into(), name: "b".into(), path: "/b".into(), worktrees: vec![], collapsed: false, image: None, forge: None, layout_override: None, projects: Vec::new() });
+        s.workspaces.push(Workspace { id: "b".into(), name: "b".into(), path: "/b".into(), worktrees: vec![], collapsed: false, image: None, forge: None, layout_override: None, projects: Vec::new(), color: None });
         s.attach_to_profile("b");
         assert_eq!(s.delete_profile(&work), vec!["b".to_string()]);
         assert_eq!(s.visible_ids(), vec!["a"]);
