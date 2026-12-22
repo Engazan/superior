@@ -52,6 +52,7 @@ pub const COMMANDS: &[Command] = &[
     cmd("decrease-font", "Smaller font", "Window"),
     cmd("open-settings", "Open settings", "Window"),
     cmd("open-shortcuts", "Keyboard shortcuts", "Window"),
+    cmd("command-palette", "Command palette", "Window"),
     cmd("quit", "Quit Superior", "Window"),
     cmd("save-file", "Save file", "Files"),
     cmd("maximize-pane", "Maximize or restore the terminal", "Terminals"),
@@ -96,7 +97,9 @@ pub fn default_keys(id: &str) -> Vec<String> {
         "paste" => vec![format!("{m}-v")],
         "interrupt-process" if cfg!(windows) => vec!["ctrl-c".into(), "ctrl-shift-x".into()],
         "interrupt-process" => vec!["ctrl-c".into()],
-        "clear" => vec![format!("{m}-k")],
+        // Cmd+K opens the command palette; clearing the terminal adds Shift.
+        "command-palette" => vec![format!("{m}-k")],
+        "clear" => vec![if MAC { "cmd-shift-k".into() } else { "ctrl-alt-shift-k".into() }],
         "new-tab" => vec![format!("{t}-t")],
         "close-tab" => vec![format!("{t}-w")],
         "next-tab" => vec![format!("{t}-]"), "ctrl-tab".into()],
@@ -173,6 +176,11 @@ fn binding(id: &'static str, key: &str) -> Option<KeyBinding> {
         // Menu actions, modes and git: one action with the command's id.
         id => KeyBinding::new(key, RunCommand(id), None),
     })
+}
+
+/// The action a command's keys run, to run it from the command palette.
+pub fn action(id: &'static str) -> Option<Box<dyn gpui::Action>> {
+    binding(id, "f20").map(|b| b.action().boxed_clone())
 }
 
 /// All key bindings of the app with the user's keys.

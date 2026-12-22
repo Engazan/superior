@@ -24,6 +24,7 @@ mod main_area;
 mod onboarding;
 mod onboarding_steps;
 mod onboarding_view;
+mod palette;
 mod panes_view;
 mod relay;
 mod profile_menu;
@@ -133,6 +134,7 @@ pub struct Superior {
     pub usage_meta: HashMap<String, crate::usage_cache::UsageMeta>,
     pub notice: Option<String>,
     pub launcher: Option<launcher::Launcher>,
+    pub palette: Option<palette::Palette>,
     pub worktree_dialog: Option<worktree_dialog::WorktreeDialog>,
     pub branch_picker: Option<branch_picker::BranchPicker>,
     pub profile_menu: Option<profile_menu::ProfileMenu>,
@@ -284,6 +286,7 @@ impl Superior {
             usage_meta: HashMap::new(),
             notice: None,
             launcher: None,
+            palette: None,
             worktree_dialog: None,
             branch_picker: None,
             profile_menu: None,
@@ -634,6 +637,7 @@ impl Render for Superior {
             })
             .when(self.view != MainView::Settings, |el| el.child(self.render_footer(window, cx)))
             .children(self.render_launcher(cx))
+            .children(self.render_palette(cx))
             .children(self.render_worktree_dialog(cx))
             .children(self.render_branch_picker(cx))
             .children(self.render_profile_menu(cx))

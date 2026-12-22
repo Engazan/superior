@@ -54,6 +54,7 @@ impl Superior {
                     self.layout_workspace_id = Some(t.workspace);
                 }
             }
+            "command-palette" => self.toggle_palette(window, cx),
             "open-shortcuts" => self.show_settings(super::settings::SettingsSection::Shortcuts, window, cx),
             "rename-tab" | "move-tab-left" | "move-tab-right" => self.tab_command(id, window, cx),
             "maximize-pane" | "toggle-chat" => self.pane_command(id, window, cx),
