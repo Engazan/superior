@@ -5,6 +5,32 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.53.0] - 2026-12-22
+
+### Added
+
+- Open a command palette with Cmd+K: run any command, go to a terminal, workspace or worktree, start a new terminal, or open a settings page.
+- Find a file by name with Shift Shift or Cmd+P, with fuzzy matching, highlighted matches, recent files first and `file:line` to go to a line.
+- Discard or reveal one changed file, and stash or discard all changes, from a right-click menu in Git.
+- Give keys to the actions of the right-click menus, the modes and Fetch, Pull and Push. Menus and tooltips show the keys. Open Keyboard Shortcuts from the app menu.
+- Select and copy text in the chat of an agent pane.
+- Show Markdown in the chat with headings, lists, quotes, tables, code blocks with a Copy button and Insight boxes.
+- Phone: send a prompt with one tap (paste, then Enter), with a multi-line field that keeps the keyboard open.
+- Phone: fit the terminal to the screen width.
+- Phone: edit profiles, projects and worktrees, see Projects with progress and start Implement with a role, see pull requests and issues, and attach images to a prompt.
+- Phone: get a push notification when an agent waits for you or is done. The push has no terminal text.
+
+### Changed
+
+- Clear the terminal with Shift+Cmd+K; Cmd+K opens the command palette.
+- Remove the repository picker from the Git header; Git shows the workspace that is open.
+- Rename the phone's Projects tab to Workspaces; the new Projects tab shows the issue plans.
+
+### Fixed
+
+- Keep Tab in forms, select text in text fields and place the caret with a click.
+- Reconnect to the relay when the connection is dead, so removing a phone works without turning phone access off and on.
+
 ## [0.52.0] - 2026-12-21
 
 ### Added
