@@ -8,6 +8,7 @@ mod chat_items;
 mod chat_markdown;
 mod chat_select;
 mod chat_view;
+mod commands;
 mod control;
 mod control_team;
 mod dashboard;
@@ -107,6 +108,7 @@ pub struct Session {
     pub created_at: i64,
 }
 
+pub use commands::RunCommand;
 pub use tabs::{SelectTab, TargetPanes};
 pub use file_editor::SaveFile;
 pub use settings_shortcuts::apply_shortcuts;
@@ -617,6 +619,7 @@ impl Render for Superior {
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| this.close_active_tab(window, cx)))
             .on_action(cx.listener(|this, _: &NextTab, window, cx| this.cycle_tab(1, window, cx)))
             .on_action(cx.listener(|this, _: &PrevTab, window, cx| this.cycle_tab(-1, window, cx)))
+            .on_action(cx.listener(|this, a: &RunCommand, window, cx| this.run_command(a.0, window, cx)))
             .on_action(cx.listener(|this, a: &SelectTab, window, cx| {
                 if let Some(target) = this.state.active_target() {
                     this.select_tab(&target, a.0, window, cx);

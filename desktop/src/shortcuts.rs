@@ -3,7 +3,7 @@
 
 use crate::terminal::{Clear, Copy, InterruptProcess, Paste};
 use crate::ui::{
-    CloseTab, CloseTerminal, DecreaseFont, IncreaseFont, NewTab, NewTerminal, NextPane, NextTab, OpenSettings, PrevPane,
+    RunCommand, CloseTab, CloseTerminal, DecreaseFont, IncreaseFont, NewTab, NewTerminal, NextPane, NextTab, OpenSettings, PrevPane,
     PrevTab, Quit, SaveFile, SelectTab, ToggleSidebar,
 };
 use gpui::{KeyBinding, Keystroke};
@@ -51,11 +51,32 @@ pub const COMMANDS: &[Command] = &[
     cmd("increase-font", "Bigger font", "Window"),
     cmd("decrease-font", "Smaller font", "Window"),
     cmd("open-settings", "Open settings", "Window"),
+    cmd("open-shortcuts", "Keyboard shortcuts", "Window"),
     cmd("quit", "Quit Superior", "Window"),
     cmd("save-file", "Save file", "Files"),
+    cmd("maximize-pane", "Maximize or restore the terminal", "Terminals"),
+    cmd("toggle-chat", "Show the chat or the terminal of an agent", "Terminals"),
+    cmd("rename-tab", "Rename tab", "Tabs"),
+    cmd("move-tab-left", "Move tab left", "Tabs"),
+    cmd("move-tab-right", "Move tab right", "Tabs"),
+    cmd("open-folder", "Open a folder as a workspace", "Workspace"),
+    cmd("new-worktree", "New worktree", "Workspace"),
+    cmd("rename-workspace", "Rename workspace", "Workspace"),
+    cmd("reveal-workspace", "Show the folder in the file manager", "Workspace"),
+    cmd("copy-workspace-path", "Copy the folder path", "Workspace"),
+    cmd("workspace-layout", "Workspace layout", "Workspace"),
+    cmd("remove-worktree", "Remove worktree", "Workspace"),
+    cmd("mode-agents", "Agents", "Modes"),
+    cmd("mode-git", "Git", "Modes"),
+    cmd("mode-dashboard", "Dashboard", "Modes"),
+    cmd("mode-files", "Files", "Modes"),
+    cmd("mode-projects", "Projects", "Modes"),
+    cmd("git-fetch", "Fetch", "Git"),
+    cmd("git-pull", "Pull", "Git"),
+    cmd("git-push", "Push", "Git"),
 ];
 
-pub const GROUPS: [&str; 4] = ["Terminals", "Tabs", "Window", "Files"];
+pub const GROUPS: [&str; 7] = ["Terminals", "Tabs", "Workspace", "Modes", "Git", "Window", "Files"];
 pub const TERMINAL_INPUT_COMMANDS: [&str; 3] = ["copy", "paste", "interrupt-process"];
 
 /// Default keys of a command on this platform.
@@ -86,6 +107,13 @@ pub fn default_keys(id: &str) -> Vec<String> {
         "open-settings" => vec![format!("{m}-,")],
         "quit" => vec![format!("{m}-q")],
         "save-file" => vec![if MAC { "cmd-s" } else { "ctrl-s" }.into()],
+        "maximize-pane" => vec![format!("{m}-shift-enter")],
+        "new-worktree" => vec![format!("{m}-alt-n")],
+        "open-folder" => vec![format!("{m}-o")],
+        mode if mode.starts_with("mode-") => {
+            let n = ["mode-agents", "mode-git", "mode-dashboard", "mode-files", "mode-projects"].iter().position(|m| *m == mode).map_or(0, |i| i + 1);
+            vec![if MAC { format!("cmd-alt-{n}") } else { format!("ctrl-alt-shift-{n}") }]
+        }
         tab => match tab.strip_prefix("tab-") {
             Some(n) => vec![format!("{digit}-{n}")],
             None => Vec::new(),
@@ -117,7 +145,7 @@ pub fn valid(key: &str) -> bool {
     !key.is_empty() && !key.contains(' ') && Keystroke::parse(key).is_ok()
 }
 
-fn binding(id: &str, key: &str) -> Option<KeyBinding> {
+fn binding(id: &'static str, key: &str) -> Option<KeyBinding> {
     let term = Some("Terminal");
     Some(match id {
         "new-terminal" => KeyBinding::new(key, NewTerminal, None),
@@ -138,10 +166,12 @@ fn binding(id: &str, key: &str) -> Option<KeyBinding> {
         "open-settings" => KeyBinding::new(key, OpenSettings, None),
         "quit" => KeyBinding::new(key, Quit, None),
         "save-file" => KeyBinding::new(key, SaveFile, Some("FileEditor")),
-        tab => {
+        tab if tab.starts_with("tab-") => {
             let n: usize = tab.strip_prefix("tab-")?.parse().ok()?;
             KeyBinding::new(key, SelectTab(n.checked_sub(1)?), None)
         }
+        // Menu actions, modes and git: one action with the command's id.
+        id => KeyBinding::new(key, RunCommand(id), None),
     })
 }
 
@@ -154,12 +184,9 @@ pub fn key_bindings(overrides: &Overrides) -> Vec<KeyBinding> {
 }
 
 /// Names of the actions this module binds, to replace only them in the keymap.
+/// Every command counts, also one without default keys.
 pub fn action_names() -> Vec<&'static str> {
-    let mut names: Vec<&'static str> = COMMANDS
-        .iter()
-        .flat_map(|c| default_keys(c.id).into_iter().filter_map(move |key| binding(c.id, &key)))
-        .map(|b| b.action().name())
-        .collect();
+    let mut names: Vec<&'static str> = COMMANDS.iter().filter_map(|c| binding(c.id, "f20")).map(|b| b.action().name()).collect();
     names.sort_unstable();
     names.dedup();
     names
@@ -272,16 +299,34 @@ mod tests {
     }
 
     #[test]
-    fn every_command_has_valid_default_keys() {
+    fn every_command_binds_and_its_default_keys_are_valid() {
         for c in COMMANDS {
-            let keys = default_keys(c.id);
-            assert!(!keys.is_empty(), "{}", c.id);
-            for k in keys {
+            // Menu commands may have no default keys; the user can add them.
+            assert!(binding(c.id, "f20").is_some(), "{}", c.id);
+            for k in default_keys(c.id) {
                 assert!(valid(&k), "{}: {k}", c.id);
-                assert!(binding(c.id, &k).is_some(), "{}", c.id);
             }
             assert!(GROUPS.contains(&c.group));
         }
+        assert!(COMMANDS.iter().all(|c| COMMANDS.iter().filter(|o| o.id == c.id).count() == 1), "ids are unique");
+    }
+
+    #[test]
+    fn default_keys_do_not_overlap() {
+        let all: Vec<(&str, String)> = COMMANDS.iter().flat_map(|c| default_keys(c.id).into_iter().map(move |k| (c.id, k))).collect();
+        for (i, (a, ka)) in all.iter().enumerate() {
+            for (b, kb) in &all[i + 1..] {
+                assert!(!same(ka, kb), "{a} and {b} share {ka}");
+            }
+        }
+    }
+
+    #[test]
+    fn menu_commands_without_keys_still_replace_their_bindings() {
+        let o = Overrides::from([("rename-tab".into(), vec!["cmd-alt-r".into()])]);
+        assert!(key_bindings(&o).iter().any(|b| b.action().name() == binding("rename-tab", "f20").unwrap().action().name()));
+        assert!(action_names().contains(&binding("rename-tab", "f20").unwrap().action().name()));
+        assert!(default_keys("rename-tab").is_empty());
     }
 
     #[test]

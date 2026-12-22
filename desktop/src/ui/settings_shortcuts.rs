@@ -3,7 +3,7 @@
 
 use super::settings_kit::group;
 use super::widgets::outlined;
-use super::{CloseTerminal, NewTerminal, OpenSettings, Quit, Superior, ToggleSidebar};
+use super::{CloseTerminal, NewTerminal, OpenSettings, Quit, RunCommand, Superior, ToggleSidebar};
 use crate::shortcuts::{self, Overrides, COMMANDS, GROUPS, TERMINAL_INPUT_COMMANDS};
 use crate::terminal::{Clear, Copy, Paste};
 use crate::theme;
@@ -24,7 +24,12 @@ pub fn apply_shortcuts(overrides: &Overrides, recording: bool, cx: &mut App) {
     cx.set_menus(vec![
         Menu {
             name: "Superior".into(),
-            items: vec![MenuItem::action("Settings…", OpenSettings), MenuItem::separator(), MenuItem::action("Quit Superior", Quit)],
+            items: vec![
+                MenuItem::action("Settings…", OpenSettings),
+                MenuItem::action("Keyboard Shortcuts…", RunCommand("open-shortcuts")),
+                MenuItem::separator(),
+                MenuItem::action("Quit Superior", Quit),
+            ],
         },
         Menu {
             name: "Terminal".into(),
@@ -192,10 +197,10 @@ impl Superior {
             .when(changed, |el| {
                 el.cursor_pointer()
                     .hover(|s| s.bg(theme::hover()).text_color(theme::fg()))
-                    .tooltip(super::widgets::Tooltip::text(format!(
-                        "Reset to {}",
-                        shortcuts::default_keys(id).iter().map(|k| shortcuts::label(k)).collect::<Vec<_>>().join(", ")
-                    )))
+                    .tooltip(super::widgets::Tooltip::text({
+                        let keys = shortcuts::default_keys(id).iter().map(|k| shortcuts::label(k)).collect::<Vec<_>>().join(", ");
+                        if keys.is_empty() { "Reset to no shortcut".to_string() } else { format!("Reset to {keys}") }
+                    }))
                     .on_click(cx.listener(move |this, _, _, cx| this.reset_shortcuts(Some(id), cx)))
                     .child("↺")
             });

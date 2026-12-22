@@ -24,6 +24,11 @@ pub(super) struct PaneMenu {
     focus: gpui::FocusHandle,
 }
 
+/// A tooltip with the command's keys, when it has some: "Maximize  ⇧⌘↩".
+fn with_key(label: &str, key: &str) -> String {
+    if key.is_empty() { label.to_string() } else { format!("{label}  {key}") }
+}
+
 fn split_widths(width: f32, axis: Axis, ratio: f32) -> (f32, f32) {
     match axis {
         Axis::Horizontal => (width * ratio, (width * (1.0 - ratio) - DIVIDER_SIZE).max(0.0)),
@@ -182,6 +187,7 @@ impl Superior {
         let close_target = target.clone();
         let max_target = target.clone();
         let chat_target = target.clone();
+        let (max_key, chat_key) = (self.key_hint("maximize-pane"), self.key_hint("toggle-chat"));
         let has_chat = !offline && session.chat.is_some();
         let show_chat = has_chat && session.show_chat;
         let drop_terminal = term.clone();
@@ -294,7 +300,7 @@ impl Superior {
                         .rounded_sm()
                         .cursor_pointer()
                         .hover(|s| s.bg(theme::hover()))
-                        .tooltip(super::widgets::Tooltip::text(if maximized { "Restore layout" } else { "Maximize" }))
+                        .tooltip(super::widgets::Tooltip::text(with_key(if maximized { "Restore layout" } else { "Maximize" }, &max_key)))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
@@ -312,7 +318,7 @@ impl Superior {
                         .cursor_pointer()
                         .when(show_chat, |el| el.bg(theme::accent_bg()))
                         .hover(|s| s.bg(theme::hover()))
-                        .tooltip(super::widgets::Tooltip::text(if show_chat { "Show terminal" } else { "Show chat" }))
+                        .tooltip(super::widgets::Tooltip::text(with_key(if show_chat { "Show terminal" } else { "Show chat" }, &chat_key)))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();

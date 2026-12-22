@@ -76,8 +76,7 @@ impl Superior {
                 if self.state.active_workspace.as_deref() != Some(&target.workspace) {
                     self.select_target(&target, window, cx);
                 }
-                self.settings_section = super::settings::SettingsSection::Layout;
-                self.toggle_settings(window, cx);
+                self.show_settings(super::settings::SettingsSection::Layout, window, cx);
                 self.layout_workspace_id = Some(target.workspace);
             }
         }
@@ -162,17 +161,20 @@ impl Superior {
         let menu = self.sidebar_menu.as_ref()?;
         let ws = self.state.workspace(&menu.target.workspace)?;
         let worktree = menu.target.worktree.is_some();
+        // Keys act on the selected workspace; the hint shows them here too.
+        let hint = |id: &str| self.key_hint(id);
+        let rename = Some(hint("rename-workspace")).filter(|h| !h.is_empty()).unwrap_or_else(|| "Double-click".into());
         let mut items: Vec<(&'static str, String, Action, bool)> = vec![
-            ("New terminal here…", self.key_hint("new-terminal"), Action::NewTerminal, false),
-            (super::reveal::LABEL, String::new(), Action::Reveal, false),
-            ("Copy path", String::new(), Action::CopyPath, false),
+            ("New terminal here…", hint("new-terminal"), Action::NewTerminal, false),
+            (super::reveal::LABEL, hint("reveal-workspace"), Action::Reveal, false),
+            ("Copy path", hint("copy-workspace-path"), Action::CopyPath, false),
         ];
         if worktree {
-            items.push(("Remove worktree", "".into(), Action::RemoveWorktree, true));
+            items.push(("Remove worktree", hint("remove-worktree"), Action::RemoveWorktree, true));
         } else {
-            items.insert(1, ("New worktree…", "".into(), Action::NewWorktree, false));
-            items.insert(2, ("Rename…", "Double-click".into(), Action::Rename, false));
-            items.push(("Layout…", "".into(), Action::Layout, false));
+            items.insert(1, ("New worktree…", hint("new-worktree"), Action::NewWorktree, false));
+            items.insert(2, ("Rename…", rename, Action::Rename, false));
+            items.push(("Layout…", hint("workspace-layout"), Action::Layout, false));
             items.push(("Set image…", "".into(), Action::SetImage, false));
             if ws.image.is_some() {
                 items.push(("Remove image", "".into(), Action::RemoveImage, false));

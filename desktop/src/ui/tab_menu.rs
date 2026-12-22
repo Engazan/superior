@@ -128,9 +128,9 @@ impl Superior {
         let current = panes.tabs[ix].color;
         let last = panes.tabs.len() - 1;
         let items: Vec<(&'static str, String, Action, bool, bool)> = vec![
-            ("Rename…", "Double-click".into(), Action::Rename, false, true),
-            ("Move left", String::new(), Action::MoveLeft, false, ix > 0),
-            ("Move right", String::new(), Action::MoveRight, false, ix < last),
+            ("Rename…", Some(self.key_hint("rename-tab")).filter(|h| !h.is_empty()).unwrap_or_else(|| "Double-click".into()), Action::Rename, false, true),
+            ("Move left", self.key_hint("move-tab-left"), Action::MoveLeft, false, ix > 0),
+            ("Move right", self.key_hint("move-tab-right"), Action::MoveRight, false, ix < last),
             ("Close tab", self.key_hint("close-tab"), Action::Close, true, true),
         ];
         let row = |n: usize, (label, hint, action, danger, enabled): (&'static str, String, Action, bool, bool), cx: &mut Context<Self>| {
