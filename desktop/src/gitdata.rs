@@ -400,6 +400,8 @@ mod tests {
         run(&["init", "-q", "-b", "main"]);
         run(&["config", "user.name", "T"]);
         run(&["config", "user.email", "t@t"]);
+        // Windows runners turn LF into CRLF on checkout; the test compares bytes.
+        run(&["config", "core.autocrlf", "false"]);
         std::fs::write(root.join("a.txt"), "one\n").unwrap();
         std::fs::write(root.join("r.txt"), "rename me\n").unwrap();
         commit_all(&root, "first", "").unwrap();
