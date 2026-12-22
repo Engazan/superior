@@ -27,6 +27,9 @@ enum Pending {
     Revoke(String),
 }
 
+/// How long the relay has to answer an invite or a revoke.
+const ANSWER_MS: i64 = 10_000;
+
 /// What a phone watches: the last screen sent per session.
 #[derive(Default)]
 struct Watch {
@@ -39,8 +42,10 @@ pub struct RelayRuntime {
     pub connected: bool,
     pub error: Option<String>,
     pub invite: Option<Invite>,
+    /// The result of the last invite or revoke, shown in Settings → Mobile.
+    pub message: Option<String>,
     commands: Option<Sender<Command>>,
-    pending: HashMap<String, Pending>,
+    pending: HashMap<String, (Pending, i64)>,
     watches: HashMap<String, HashMap<String, Watch>>,
     operations: HashMap<(String, String), Value>,
     catalogs: HashMap<String, (String, Vec<Value>, i64)>,
@@ -54,6 +59,7 @@ impl RelayRuntime {
             connected: false,
             error: None,
             invite: None,
+            message: None,
             commands: None,
             pending: HashMap::new(),
             watches: HashMap::new(),
@@ -65,6 +71,11 @@ impl RelayRuntime {
 
     pub fn running(&self) -> bool {
         self.commands.is_some()
+    }
+
+    /// A revoke of this phone waits for the relay's answer.
+    pub fn removing(&self, device: &str) -> bool {
+        self.pending.values().any(|(p, _)| matches!(p, Pending::Revoke(id) if id == device))
     }
 
     pub(super) fn is_watched(&self, session: &str) -> bool {
@@ -126,6 +137,7 @@ impl Superior {
 
     pub fn relay_set_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.relay.config.enabled = enabled;
+        self.relay.message = None;
         store::save(&self.relay.config);
         if enabled {
             self.relay_start(cx);
@@ -186,19 +198,38 @@ impl Superior {
             last_phone_seq: 0,
         };
         let request = uuid::Uuid::new_v4().to_string();
-        self.relay.pending.insert(request.clone(), Pending::Invite(device, expires_at, pairing));
+        self.relay.message = None;
+        self.relay.pending.insert(request.clone(), (Pending::Invite(device, expires_at, pairing), now_ms()));
         self.relay_frame(json!({ "t": "host.invite", "deviceId": device_id, "authHash": crypto::auth_hash(&auth), "expiresAt": expires_at, "requestId": request }));
         cx.notify();
     }
 
     pub fn relay_revoke(&mut self, device: &str, cx: &mut Context<Self>) {
         if !self.relay.connected {
-            self.notice = Some("Connect to the relay to remove a phone.".into());
+            self.relay.message = Some("Connect to the relay to remove a phone.".into());
             return cx.notify();
         }
+        if self.relay.removing(device) {
+            return;
+        }
         let request = uuid::Uuid::new_v4().to_string();
-        self.relay.pending.insert(request.clone(), Pending::Revoke(device.to_string()));
+        self.relay.message = None;
+        self.relay.pending.insert(request.clone(), (Pending::Revoke(device.to_string()), now_ms()));
         self.relay_frame(json!({ "t": "host.revoke", "deviceId": device, "requestId": request }));
+        cx.notify();
+    }
+
+    /// A request the relay did not answer means a dead connection that the
+    /// socket did not report yet: connect again so the next try works.
+    fn relay_check_answers(&mut self, cx: &mut Context<Self>) {
+        let late = self.relay.pending.values().any(|(_, sent)| now_ms() - sent > ANSWER_MS);
+        if !late {
+            return;
+        }
+        self.relay_stop();
+        self.relay.message = Some("The relay did not answer. Superior connects again; try again when it shows Connected.".into());
+        self.relay_start(cx);
+        cx.notify();
     }
 
     fn on_relay_event(&mut self, event: Event, cx: &mut Context<Self>) {
@@ -208,6 +239,10 @@ impl Superior {
                 self.relay.connected = false;
                 self.relay.error = Some(reason);
                 self.relay.watches.clear();
+                if !self.relay.pending.is_empty() {
+                    self.relay.pending.clear();
+                    self.relay.message = Some("The connection to the relay was lost. Try again when it shows Connected.".into());
+                }
             }
             Event::Frame(text) => {
                 let Ok(msg) = serde_json::from_str::<Value>(&text) else { return };
@@ -231,7 +266,7 @@ impl Superior {
                 store::save(&r.config);
             }
             Some(kind @ ("ok" | "error")) => {
-                let Some(pending) = msg["requestId"].as_str().and_then(|id| r.pending.remove(id)) else { return };
+                let Some((pending, _)) = msg["requestId"].as_str().and_then(|id| r.pending.remove(id)) else { return };
                 let ok = kind == "ok";
                 match pending {
                     Pending::Invite(device, expires_at, pairing) if ok => {
@@ -244,7 +279,7 @@ impl Superior {
                         r.watches.remove(&id);
                         store::save(&r.config);
                     }
-                    _ => r.error = Some(format!("The relay refused: {}", msg["code"].as_str().unwrap_or("error"))),
+                    _ => r.message = Some(format!("The relay refused the request: {}", msg["code"].as_str().unwrap_or("error"))),
                 }
             }
             Some("peer.paired") => {
@@ -289,6 +324,7 @@ impl Superior {
 
     /// Send a fresh screen to phones whose watched terminal changed.
     pub(super) fn pump_relay(&mut self, cx: &mut Context<Self>) {
+        self.relay_check_answers(cx);
         // The pairing code counts down on screen, then disappears.
         if let Some(invite) = &self.relay.invite {
             if invite.expires_at < now_ms() {

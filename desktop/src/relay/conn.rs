@@ -23,6 +23,12 @@ pub enum Event {
 
 type Socket = WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>;
 
+/// How often the app pings the relay. The relay also pings every 30 s.
+const PING_EVERY: Duration = Duration::from_secs(20);
+/// With no frame for this long, the connection is dead (for example after
+/// the Mac slept or the network changed): drop it and connect again.
+const SILENCE_LIMIT: Duration = Duration::from_secs(50);
+
 fn connect(url: &str, hello: &str) -> Result<Socket, String> {
     let parsed = url::Url::parse(url).map_err(|e| e.to_string())?;
     let host = parsed.host_str().ok_or("no host")?.to_string();
@@ -60,15 +66,29 @@ pub fn run(url: String, hello: String, commands: Receiver<Command>, events: Unbo
                 continue;
             }
         };
+        let mut last_seen = Instant::now();
+        let mut last_ping = Instant::now();
         let reason = loop {
             match ws.read() {
                 Ok(Message::Text(text)) => {
+                    last_seen = Instant::now();
                     let _ = events.unbounded_send(Event::Frame(text.to_string()));
                 }
                 Ok(Message::Close(_)) => break "The relay closed the connection.".to_string(),
-                Ok(_) => {}
+                Ok(_) => last_seen = Instant::now(),
                 Err(e) if would_block(&e) => {}
                 Err(e) => break format!("Relay connection lost: {e}"),
+            }
+            if last_seen.elapsed() > SILENCE_LIMIT {
+                break "The relay stopped answering.".to_string();
+            }
+            if last_ping.elapsed() > PING_EVERY {
+                last_ping = Instant::now();
+                if let Err(e) = ws.write(Message::Ping(Vec::new().into())) {
+                    if !would_block(&e) {
+                        break format!("Relay connection lost: {e}");
+                    }
+                }
             }
             let mut stop = false;
             loop {

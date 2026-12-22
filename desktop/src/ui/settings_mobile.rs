@@ -121,7 +121,11 @@ impl Superior {
                             .child(div().font_weight(FontWeight::MEDIUM).child(name))
                             .child(div().text_xs().text_color(theme::fg_muted()).child(if d.paired { "Paired" } else { "Waiting for the phone to scan" })),
                     )
-                    .child(button(("relay-revoke", ix), "Remove").on_click(cx.listener(move |this, _, _, cx| this.relay_revoke(&id, cx))))
+                    .child(if r.removing(&d.id) {
+                        div().text_xs().text_color(theme::fg_muted()).child("Removing…").into_any_element()
+                    } else {
+                        button(("relay-revoke", ix), "Remove").on_click(cx.listener(move |this, _, _, cx| this.relay_revoke(&id, cx))).into_any_element()
+                    })
                     .into_any_element()
             })
             .collect();
@@ -129,6 +133,9 @@ impl Superior {
             phones.push(block(div().text_color(theme::fg_muted()).child("No phones yet.")));
         }
         phones.insert(0, pairing);
+        if let Some(message) = &r.message {
+            phones.push(block(div().text_xs().text_color(theme::danger()).child(message.clone())));
+        }
         let devices = group("Phones", None, phones);
 
         let mut out = vec![access, devices];
