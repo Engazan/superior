@@ -36,18 +36,31 @@ pub(super) fn arrow(mode: TermMode, up: bool) -> &'static [u8] {
     }
 }
 
+/// Button codes of the xterm mouse protocol.
+pub(super) const LEFT_BUTTON: u8 = 0;
+pub(super) const MOTION: u8 = 32;
+
+pub(super) fn wheel_button(up: bool) -> u8 {
+    64 + u8::from(!up)
+}
+
+/// Encodes one mouse event for an app that turned on mouse reporting.
+/// `col` and `row` count from 1.
 pub(super) fn mouse_report(
     mode: TermMode,
     modifiers: Modifiers,
-    up: bool,
+    button: u8,
+    pressed: bool,
     col: usize,
     row: usize,
 ) -> Option<Vec<u8>> {
-    let button =
-        64 + u8::from(!up) + 8 * u8::from(modifiers.alt) + 16 * u8::from(modifiers.control);
+    let mods = 8 * u8::from(modifiers.alt) + 16 * u8::from(modifiers.control);
     if mode.contains(TermMode::SGR_MOUSE) {
-        return Some(format!("\x1b[<{button};{col};{row}M").into_bytes());
+        let end = if pressed { 'M' } else { 'm' };
+        return Some(format!("\x1b[<{};{col};{row}{end}", button + mods).into_bytes());
     }
+    // The legacy encodings have no button for a release: code 3 means "released".
+    let button = if pressed { button } else { 3 } + mods;
 
     let utf8 = mode.contains(TermMode::UTF8_MOUSE);
     let max_coord = if utf8 { 2015 } else { 223 };
@@ -92,16 +105,41 @@ mod tests {
             ..Modifiers::default()
         };
         assert_eq!(
-            mouse_report(TermMode::SGR_MOUSE, modifiers, false, 3, 5).as_deref(),
+            mouse_report(TermMode::SGR_MOUSE, modifiers, wheel_button(false), true, 3, 5).as_deref(),
             Some(&b"\x1b[<81;3;5M"[..])
         );
         assert_eq!(
-            mouse_report(TermMode::empty(), Modifiers::default(), true, 3, 5).as_deref(),
+            mouse_report(TermMode::empty(), Modifiers::default(), wheel_button(true), true, 3, 5).as_deref(),
             Some(&b"\x1b[M`#%"[..])
         );
         assert_eq!(
-            mouse_report(TermMode::UTF8_MOUSE, Modifiers::default(), true, 100, 5).as_deref(),
+            mouse_report(TermMode::UTF8_MOUSE, Modifiers::default(), wheel_button(true), true, 100, 5).as_deref(),
             Some(&b"\x1b[M`\xc2\x84%"[..])
+        );
+    }
+
+    #[test]
+    fn clicks_report_a_press_and_a_release() {
+        let none = Modifiers::default();
+        assert_eq!(
+            mouse_report(TermMode::SGR_MOUSE, none, LEFT_BUTTON, true, 3, 5).as_deref(),
+            Some(&b"\x1b[<0;3;5M"[..])
+        );
+        assert_eq!(
+            mouse_report(TermMode::SGR_MOUSE, none, LEFT_BUTTON, false, 3, 5).as_deref(),
+            Some(&b"\x1b[<0;3;5m"[..])
+        );
+        assert_eq!(
+            mouse_report(TermMode::empty(), none, LEFT_BUTTON, true, 3, 5).as_deref(),
+            Some(&b"\x1b[M #%"[..])
+        );
+        assert_eq!(
+            mouse_report(TermMode::empty(), none, LEFT_BUTTON, false, 3, 5).as_deref(),
+            Some(&b"\x1b[M##%"[..])
+        );
+        assert_eq!(
+            mouse_report(TermMode::SGR_MOUSE, none, LEFT_BUTTON + MOTION, true, 4, 5).as_deref(),
+            Some(&b"\x1b[<32;4;5M"[..])
         );
     }
 }

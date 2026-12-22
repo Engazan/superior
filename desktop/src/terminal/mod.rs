@@ -131,6 +131,8 @@ pub struct Terminal {
     focus: FocusHandle,
     selecting: bool,
     pressed_link: Option<OutputLink>,
+    /// The cell of the last click sent to an app with mouse reporting on.
+    reported_press: Option<(usize, usize)>,
     scroll: scroll::ScrollAccumulator,
     title_activity: Option<Activity>,
     last_output: Option<Instant>,
@@ -224,6 +226,7 @@ impl Terminal {
             focus: cx.focus_handle(),
             selecting: false,
             pressed_link: None,
+            reported_press: None,
             scroll: scroll::ScrollAccumulator::default(),
             title_activity: None,
             last_output: None,
@@ -474,7 +477,7 @@ impl Terminal {
         let up = lines > 0;
         let sequence = if !event.modifiers.shift && mode.intersects(TermMode::MOUSE_MODE) {
             let (col, row, _) = layout.hit_cell(event.position, &*term);
-            scroll::mouse_report(mode, event.modifiers, up, col + 1, row + 1)
+            scroll::mouse_report(mode, event.modifiers, scroll::wheel_button(up), true, col + 1, row + 1)
         } else if !event.modifiers.shift
             && mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL)
         {
@@ -511,6 +514,17 @@ impl Terminal {
             self.selecting = false;
             return;
         }
+        // An app with mouse reporting on (a TUI such as Codex) gets the click.
+        // Shift keeps the local text selection, as in other terminals.
+        if !event.modifiers.shift && event.click_count == 1 {
+            if let Some(cell) = self.report_mouse(event.position, event.modifiers, scroll::LEFT_BUTTON, true) {
+                self.reported_press = Some(cell);
+                self.selecting = false;
+                self.term.lock().selection = None;
+                cx.notify();
+                return;
+            }
+        }
         let (point, side) = self.grid_point(event.position);
         let kind = match event.click_count {
             2 => SelectionType::Semantic,
@@ -530,7 +544,51 @@ impl Terminal {
         grid_link_at(grid, point)
     }
 
+    /// Sends a mouse event to the app if it turned on mouse reporting.
+    /// Returns the reported cell, or `None` if the app does not want it.
+    fn report_mouse(
+        &mut self,
+        position: Point<Pixels>,
+        modifiers: gpui::Modifiers,
+        button: u8,
+        pressed: bool,
+    ) -> Option<(usize, usize)> {
+        let term = self.term.lock();
+        let mode = *term.mode();
+        let wanted = if button & scroll::MOTION != 0 {
+            TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION
+        } else {
+            TermMode::MOUSE_MODE
+        };
+        if !mode.intersects(wanted) {
+            return None;
+        }
+        let (col, row, _) = self.layout.borrow().hit_cell(position, &*term);
+        drop(term);
+        let report = scroll::mouse_report(mode, modifiers, button, pressed, col + 1, row + 1)?;
+        self.write(report);
+        Some((col, row))
+    }
+
     fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(last) = self.reported_press {
+            if event.pressed_button != Some(MouseButton::Left) {
+                self.reported_press = None;
+                return;
+            }
+            let cell = {
+                let term = self.term.lock();
+                let (col, row, _) = self.layout.borrow().hit_cell(event.position, &*term);
+                (col, row)
+            };
+            if cell != last {
+                let button = scroll::LEFT_BUTTON + scroll::MOTION;
+                if self.report_mouse(event.position, event.modifiers, button, true).is_some() {
+                    self.reported_press = Some(cell);
+                }
+            }
+            return;
+        }
         if !self.selecting || event.pressed_button != Some(MouseButton::Left) {
             self.selecting = false;
             return;
@@ -547,6 +605,10 @@ impl Terminal {
             if self.link_at(event.position).as_ref() == Some(&link) {
                 cx.emit(OpenLink { link, window: window.window_handle() });
             }
+            return;
+        }
+        if self.reported_press.take().is_some() {
+            self.report_mouse(event.position, event.modifiers, scroll::LEFT_BUTTON, false);
             return;
         }
         self.selecting = false;
