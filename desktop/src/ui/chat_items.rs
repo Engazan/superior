@@ -1,204 +1,171 @@
-//! Messages of the chat layer: user bubbles, assistant text with light
-//! Markdown, and runs of tool calls in one card that can expand.
+//! Messages of the chat layer: user bubbles, assistant replies as Markdown
+//! blocks, and runs of tool calls in one card that can expand. All text
+//! lines take part in the chat selection.
 
+use super::chat_markdown::{blocks, inline_markdown, Block};
+use super::chat_select::{marked_runs, Fonts, Selection, Tone};
 use super::Superior;
 use crate::chat::{ChatItem, ChatKind};
-use crate::output_links::{markdown_link, plain_links, OutputLink};
+use crate::output_links::OutputLink;
 use crate::state::Target;
 use crate::theme;
-use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, InteractiveText, StyledText, WeakEntity};
+use gpui::{div, prelude::*, px, AnyElement, ClipboardItem, Context, Div, FontWeight, InteractiveText, WeakEntity};
+use gpui_component::ActiveTheme;
 use std::ops::Range;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Inline {
-    Bold,
-    Code,
+/// What the Markdown of one frame renders with.
+struct Md<'a> {
+    sel: &'a mut Selection,
+    fonts: &'a Fonts,
+    target: &'a Target,
+    view: &'a WeakEntity<Superior>,
 }
 
-/// One line of Markdown as plain text plus `**bold**` and `` `code` `` ranges.
-/// Headings become bold lines; `- ` and `* ` list items get a bullet.
-fn inline_markdown(
-    line: &str,
-) -> (
-    String,
-    Vec<(Range<usize>, Inline)>,
-    Vec<(Range<usize>, OutputLink)>,
-) {
-    let trimmed = line.trim_start();
-    let heading = trimmed.starts_with('#') && trimmed.trim_start_matches('#').starts_with(' ');
-    let body = if heading {
-        trimmed.trim_start_matches('#').trim_start().to_string()
-    } else if let Some(item) = trimmed
-        .strip_prefix("- ")
-        .or_else(|| trimmed.strip_prefix("* "))
-    {
-        format!("{}• {item}", &line[..line.len() - trimmed.len()])
-    } else {
-        line.to_string()
-    };
-    let mut text = String::new();
-    let mut ranges = Vec::new();
-    let mut links = Vec::new();
-    let mut rest = body.as_str();
-    while !rest.is_empty() {
-        let bold = rest.find("**");
-        let code = rest.find('`');
-        if let Some(at) = rest
-            .find('[')
-            .filter(|at| bold.into_iter().chain(code).all(|marker| *at < marker))
-        {
-            text.push_str(&rest[..at]);
-            rest = &rest[at..];
-            if let Some((label, end, link)) = markdown_link(rest) {
-                let start = text.len();
-                let label = &rest[label];
-                text.push_str(
-                    label
-                        .strip_prefix('`')
-                        .and_then(|label| label.strip_suffix('`'))
-                        .unwrap_or(label),
-                );
-                links.push((start..text.len(), link));
-                rest = &rest[end..];
-            } else {
-                text.push('[');
-                rest = &rest[1..];
-            }
-            continue;
+impl Md<'_> {
+    /// One line of inline Markdown; links open on click.
+    fn inline(&mut self, line: &str, tone: Tone) -> AnyElement {
+        let (text, marks, links) = inline_markdown(line);
+        let ranges: Vec<Range<usize>> = links.iter().map(|(r, _)| r.clone()).collect();
+        let runs = marked_runs(&text, &marks, &ranges, tone, self.fonts);
+        let (index, styled) = self.sel.line(text, runs);
+        if links.is_empty() {
+            return styled.into_any_element();
         }
-        let (at, marker, kind) = match (bold, code) {
-            (Some(b), Some(c)) if c < b => (c, "`", Inline::Code),
-            (Some(b), _) => (b, "**", Inline::Bold),
-            (None, Some(c)) => (c, "`", Inline::Code),
-            (None, None) => break,
-        };
-        let after = &rest[at + marker.len()..];
-        let Some(end) = after.find(marker).filter(|e| *e > 0) else {
-            break;
-        };
-        text.push_str(&rest[..at]);
-        let start = text.len();
-        text.push_str(&after[..end]);
-        ranges.push((start..text.len(), kind));
-        if kind == Inline::Code {
-            if let Some(link) = OutputLink::parse(&after[..end], false) {
-                links.push((start..text.len(), link));
-            }
+        let destinations: Vec<OutputLink> = links.into_iter().map(|(_, link)| link).collect();
+        let (target, view) = (self.target.clone(), self.view.clone());
+        InteractiveText::new(("chat-line", index), styled)
+            .on_click(ranges, move |ix, window, cx| {
+                let _ = view.update(cx, |this, cx| this.open_output_link(&target, &destinations[ix], window, cx));
+            })
+            .into_any_element()
+    }
+
+    /// One line as it is, without Markdown.
+    fn plain(&mut self, text: &str, tone: Tone) -> AnyElement {
+        let runs = marked_runs(text, &[], &[], tone, self.fonts);
+        self.sel.line(text.to_string(), runs).1.into_any_element()
+    }
+
+    fn blocks(&mut self, list: &[Block]) -> Vec<AnyElement> {
+        list.iter().map(|b| self.block(b)).collect()
+    }
+
+    fn block(&mut self, block: &Block) -> AnyElement {
+        let plain = Tone::plain();
+        match block {
+            Block::Heading(level, text) => div()
+                .pt(px(if *level <= 2 { 8.0 } else { 4.0 }))
+                .when(*level == 1, |el| el.text_lg())
+                .when(*level == 2, |el| el.text_base())
+                .child(self.inline(text, Tone { bold: true, ..plain }))
+                .into_any_element(),
+            Block::Para(text) => div().child(self.inline(text, plain)).into_any_element(),
+            Block::Item(level, marker, text) => div()
+                .flex()
+                .gap_2()
+                .pl(px(*level as f32 * 18.0))
+                .child(div().flex_none().min_w(px(14.0)).text_color(theme::fg_muted()).child(marker.clone()))
+                .child(div().flex_1().min_w_0().child(self.inline(text, plain)))
+                .into_any_element(),
+            Block::Quote(text) => div()
+                .border_l_2()
+                .border_color(theme::edge())
+                .pl_3()
+                .child(self.inline(text, Tone { color: theme::fg_dim(), ..plain }))
+                .into_any_element(),
+            Block::Rule => div().my_1().h(px(1.0)).bg(theme::edge()).into_any_element(),
+            Block::Gap => div().h(px(2.0)).into_any_element(),
+            Block::Code(lang, lines) => self.code(lang, lines),
+            Block::Table(rows) => self.table(rows),
+            Block::Insight(inner) => div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .px_3p5()
+                .py_2p5()
+                .rounded_lg()
+                .bg(theme::accent_bg())
+                .border_l_2()
+                .border_color(theme::accent())
+                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(theme::accent()).child("★ Insight"))
+                .children(self.blocks(inner))
+                .into_any_element(),
         }
-        rest = &after[end + marker.len()..];
     }
-    text.push_str(rest);
-    if heading && !text.is_empty() {
-        ranges.retain(|(_, k)| *k == Inline::Code);
-        ranges.insert(0, (0..text.len(), Inline::Bold));
-    }
-    let plain = plain_links(&text)
-        .filter(|(range, _)| {
-            !links
-                .iter()
-                .any(|(other, _)| range.start < other.end && range.end > other.start)
-        })
-        .collect::<Vec<_>>();
-    links.extend(plain);
-    (text, ranges, links)
-}
 
-fn markdown_line(
-    line: &str,
-    index: usize,
-    target: &Target,
-    view: &WeakEntity<Superior>,
-) -> AnyElement {
-    let (text, ranges, links) = inline_markdown(line);
-    // StyledText needs disjoint ranges. Keep both styles where a link is also code or bold.
-    let mut boundaries: Vec<_> = ranges
-        .iter()
-        .map(|(range, _)| range)
-        .chain(links.iter().map(|(range, _)| range))
-        .flat_map(|range| [range.start, range.end])
-        .collect();
-    boundaries.sort_unstable();
-    boundaries.dedup();
-    let styles = boundaries.windows(2).map(|bounds| {
-        let start = bounds[0];
-        let bold = ranges
+    /// A code block in a card with its language and a Copy button.
+    fn code(&mut self, lang: &str, lines: &[String]) -> AnyElement {
+        let key = self.sel.next_line();
+        let all = lines.join("\n");
+        let tone = Tone { mono: true, ..Tone::plain() };
+        let body: Vec<AnyElement> = lines
             .iter()
-            .any(|(range, kind)| *kind == Inline::Bold && range.contains(&start));
-        let code = ranges
-            .iter()
-            .any(|(range, kind)| *kind == Inline::Code && range.contains(&start));
-        let link = links.iter().any(|(range, _)| range.contains(&start));
-        (
-            start..bounds[1],
-            gpui::HighlightStyle {
-                font_weight: bold.then_some(FontWeight::SEMIBOLD),
-                background_color: code.then(theme::hover),
-                color: (code || link).then(theme::accent),
-                underline: link.then(|| gpui::UnderlineStyle {
-                    thickness: px(1.0),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-        )
-    });
-    let styled = StyledText::new(text).with_highlights(styles);
-    if links.is_empty() {
-        return styled.into_any_element();
-    }
-    let (ranges, destinations): (Vec<_>, Vec<_>) = links.into_iter().unzip();
-    let target = target.clone();
-    let view = view.clone();
-    InteractiveText::new(("assistant-line", index), styled)
-        .on_click(ranges, move |index, window, cx| {
-            let _ = view.update(cx, |this, cx| {
-                this.open_output_link(&target, &destinations[index], window, cx)
-            });
-        })
-        .into_any_element()
-}
-
-/// Assistant text: fenced code blocks in the monospace font, the rest as lines.
-fn assistant_body(text: &str, target: &Target, view: &WeakEntity<Superior>) -> Div {
-    let mut out = div().flex().flex_col().gap_0p5();
-    let mut code: Option<Vec<String>> = None;
-    for (index, line) in text.lines().enumerate() {
-        if line.trim_start().starts_with("```") {
-            match code.take() {
-                Some(lines) => {
-                    out = out.child(
+            .map(|l| div().whitespace_nowrap().child(self.plain(if l.is_empty() { " " } else { l }, tone)).into_any_element())
+            .collect();
+        div()
+            .flex()
+            .flex_col()
+            .rounded_lg()
+            .border_1()
+            .border_color(theme::edge())
+            .bg(theme::bar())
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px_3()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(theme::edge())
+                    .text_xs()
+                    .text_color(theme::fg_muted())
+                    .child(if lang.is_empty() { "code".to_string() } else { lang.to_string() })
+                    .child(
                         div()
-                            .my_1()
-                            .px_3()
-                            .py_2()
-                            .rounded_md()
-                            .bg(theme::bar())
-                            .font_family(theme::mono())
-                            .text_xs()
-                            .children(lines.into_iter().map(|l| {
-                                div().child(if l.is_empty() { " ".to_string() } else { l })
-                            })),
-                    );
-                }
-                None => code = Some(Vec::new()),
-            }
-            continue;
-        }
-        match code.as_mut() {
-            Some(lines) => lines.push(line.to_string()),
-            None if line.trim().is_empty() => out = out.child(div().h(px(6.0))),
-            None => out = out.child(div().child(markdown_line(line, index, target, view))),
-        }
+                            .id(("chat-code-copy", key))
+                            .px_1p5()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(theme::hover()).text_color(theme::fg()))
+                            .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(all.clone())))
+                            .child("Copy"),
+                    ),
+            )
+            .child(div().id(("chat-code", key)).px_3().py_2().text_xs().overflow_x_scroll().children(body))
+            .into_any_element()
     }
-    if let Some(lines) = code {
-        out = out.child(
-            div()
-                .font_family(theme::mono())
-                .text_xs()
-                .children(lines.into_iter().map(|l| div().child(l))),
-        );
+
+    /// A table with a header row and a border around each cell.
+    fn table(&mut self, rows: &[Vec<String>]) -> AnyElement {
+        let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+        let mut out = div().flex().flex_col().rounded_lg().border_1().border_color(theme::edge()).overflow_hidden();
+        for (i, row) in rows.iter().enumerate() {
+            let tone = Tone { bold: i == 0, ..Tone::plain() };
+            let cells: Vec<AnyElement> = (0..columns)
+                .map(|c| {
+                    let text = row.get(c).map_or("", String::as_str);
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .px_2p5()
+                        .py_1p5()
+                        .when(c > 0, |el| el.border_l_1().border_color(theme::edge()))
+                        .child(self.inline(text, tone))
+                        .into_any_element()
+                })
+                .collect();
+            out = out.child(
+                div()
+                    .flex()
+                    .when(i > 0, |el| el.border_t_1().border_color(theme::edge()))
+                    .when(i == 0, |el| el.bg(theme::bar()))
+                    .children(cells),
+            );
+        }
+        out.into_any_element()
     }
-    out
 }
 
 /// Tool rows a collapsed group shows: the latest ones.
@@ -231,35 +198,25 @@ fn group_summary(tools: &[&ChatItem]) -> String {
         .join(" · ")
 }
 
-fn user_bubble(item: &ChatItem) -> AnyElement {
+fn user_bubble(item: &ChatItem, md: &mut Md) -> AnyElement {
+    let lines: Vec<AnyElement> =
+        item.text.lines().map(|l| md.plain(if l.is_empty() { " " } else { l }, Tone::plain())).collect();
     div()
         .flex()
         .justify_end()
-        .child(
-            div()
-                .max_w(relative_width())
-                .px_4()
-                .py_2p5()
-                .rounded_xl()
-                .bg(theme::accent_bg())
-                .text_color(theme::fg())
-                .children(item.text.lines().map(|l| div().child(if l.is_empty() { " ".to_string() } else { l.to_string() }))),
-        )
+        .child(div().max_w(gpui::relative(0.8)).px_4().py_2p5().rounded_2xl().bg(theme::accent_bg()).children(lines))
         .into_any_element()
 }
 
-fn assistant_text(
-    item: &ChatItem,
-    index: usize,
-    target: &Target,
-    view: &WeakEntity<Superior>,
-) -> AnyElement {
+fn assistant_text(item: &ChatItem, md: &mut Md) -> AnyElement {
     div()
-        .id(("assistant-message", index))
-        .max_w(gpui::relative(0.95))
-        .px_1()
+        .flex()
+        .flex_col()
+        .gap_1p5()
+        .w_full()
+        .line_height(gpui::relative(1.55))
         .text_color(theme::fg())
-        .child(assistant_body(&item.text, target, view))
+        .children(md.blocks(&blocks(&item.text)))
         .into_any_element()
 }
 
@@ -270,26 +227,27 @@ fn tool_row(item: &ChatItem) -> Div {
         .gap_2()
         .min_w_0()
         .text_xs()
-        .child(div().flex_none().w(px(58.0)).text_color(theme::fg_muted()).font_weight(FontWeight::MEDIUM).child(item.title.clone()))
+        .child(div().flex_none().w(px(54.0)).text_color(theme::fg_muted()).child(item.title.clone()))
         .child(div().flex_1().min_w_0().truncate().font_family(theme::mono()).text_color(theme::fg_dim()).child(item.text.clone()))
-}
-
-fn relative_width() -> gpui::DefiniteLength {
-    gpui::relative(0.8)
 }
 
 impl Superior {
     /// Messages, with each run of tool calls in one card that can expand.
     pub(super) fn render_chat_items(&self, target: &Target, id: u64, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(chat) = self.panes.get(target).and_then(|p| p.session(id)).and_then(|s| s.chat.as_ref()) else { return Vec::new() };
+        let fonts = Fonts { base: gpui::font(cx.theme().font_family.clone()), mono: gpui::font(theme::mono()) };
+        let view = cx.weak_entity();
+        let mut sel = chat.selection.borrow_mut();
+        sel.begin();
+        let mut md = Md { sel: &mut sel, fonts: &fonts, target, view: &view };
         let items = &chat.log.items;
         let mut out = Vec::new();
         let mut ix = 0;
         while ix < items.len() {
             let item = &items[ix];
             match item.kind {
-                ChatKind::User => out.push(user_bubble(item)),
-                ChatKind::Assistant => out.push(assistant_text(item, ix, target, &cx.weak_entity())),
+                ChatKind::User => out.push(user_bubble(item, &mut md)),
+                ChatKind::Assistant => out.push(assistant_text(item, &mut md)),
                 ChatKind::Tool => {
                     let start = ix;
                     while ix + 1 < items.len() && items[ix + 1].kind == ChatKind::Tool {
@@ -334,46 +292,25 @@ impl Superior {
         div()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap_1p5()
             .px_3()
             .py_2()
             .rounded_lg()
             .border_1()
             .border_color(theme::edge())
-            .bg(theme::bar())
+            .bg(theme::panel())
             .child(header)
-            .child(div().flex().flex_col().gap_0p5().pl_5().children(shown.iter().map(|t| tool_row(t))))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .ml(px(5.0))
+                    .pl_3()
+                    .border_l_1()
+                    .border_color(theme::edge())
+                    .children(shown.iter().map(|t| tool_row(t))),
+            )
             .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn assistant_links_use_the_displayed_label_and_preserve_file_locations() {
-        let (text, _, links) = inline_markdown(
-            "See [`main.rs`](<src/source file.rs:17>) or **https://example.test/docs**.",
-        );
-        assert_eq!(text, "See main.rs or https://example.test/docs.");
-        assert_eq!(&text[links[0].0.clone()], "main.rs");
-        assert_eq!(
-            links[0].1,
-            OutputLink::File { path: "src/source file.rs".into(), position: Some((16, 0)) },
-        );
-        assert_eq!(&text[links[1].0.clone()], "https://example.test/docs");
-    }
-
-    #[test]
-    fn inline_markdown_keeps_text_and_marks_ranges() {
-        let (text, ranges, _) = inline_markdown("The app gets a **Restart now** button and `cargo check` runs.");
-        assert_eq!(text, "The app gets a Restart now button and cargo check runs.");
-        assert_eq!(ranges, vec![(15..26, Inline::Bold), (38..49, Inline::Code)]);
-        assert_eq!(inline_markdown("## Plan").0, "Plan");
-        assert_eq!(inline_markdown("## Plan").1, vec![(0..4, Inline::Bold)]);
-        assert_eq!(inline_markdown("  - item").0, "  • item");
-        assert_eq!(inline_markdown("a ** b").0, "a ** b");
-        assert_eq!(inline_markdown("2 * 3 = 6").0, "2 * 3 = 6");
     }
 }

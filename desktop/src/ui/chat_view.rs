@@ -2,13 +2,14 @@
 //! the composer types into the same terminal, so both layers stay in step
 //! and switching between them is instant.
 
+use super::chat_select::{self, SharedSelection};
 use super::text_field::TextField;
 use super::Superior;
 use crate::chat::ChatLog;
 use crate::state::Target;
 use crate::terminal::Activity;
 use crate::theme;
-use gpui::{div, prelude::*, px, AnyElement, Context, FocusHandle, FontWeight, KeyDownEvent, ScrollHandle, Window};
+use gpui::{div, prelude::*, px, AnyElement, Context, FocusHandle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, ScrollHandle, Window};
 use std::path::PathBuf;
 
 pub struct ChatPane {
@@ -20,11 +21,13 @@ pub struct ChatPane {
     pub scroll: ScrollHandle,
     /// Tool groups shown in full, by the index of their first item.
     pub expanded: std::collections::HashSet<usize>,
+    /// Text selected in the messages.
+    pub selection: SharedSelection,
 }
 
 impl ChatPane {
     pub fn new(log: ChatLog, cx: &mut Context<Superior>) -> Self {
-        Self { log, attachments: Vec::new(), composer: TextField::multiline(), focus: cx.focus_handle(), scroll: ScrollHandle::new(), expanded: Default::default() }
+        Self { log, attachments: Vec::new(), composer: TextField::multiline(), focus: cx.focus_handle(), scroll: ScrollHandle::new(), expanded: Default::default(), selection: Default::default() }
     }
 
     fn near_bottom(&self) -> bool {
@@ -142,6 +145,12 @@ impl Superior {
                 }
             }
         }
+        // Cmd+C copies the text selected in the messages, unless the composer has a selection.
+        let command = k.modifiers.platform || (k.modifiers.control && !cfg!(target_os = "macos"));
+        if command && k.key == "c" && chat.composer.selection().is_none() && chat.selection.borrow().copy(cx) {
+            cx.stop_propagation();
+            return;
+        }
         // Shift+Enter adds a line; the field treats Enter as a new line.
         if chat.composer.key(k, cx) {
             cx.stop_propagation();
@@ -157,6 +166,8 @@ impl Superior {
         let empty = chat.log.items.is_empty();
         let waiting = chat.log.path.is_none();
         let (key_target, send_target, focus_handle) = (target.clone(), target.clone(), chat.focus.clone());
+        let (selection, select_focus) = (chat.selection.clone(), chat.focus.clone());
+        let tracked = chat.selection.clone();
         let messages = div()
             .id(("chat-messages", id))
             .flex()
@@ -167,11 +178,26 @@ impl Superior {
             .track_scroll(&chat.scroll)
             .child(
                 div()
+                    .relative()
                     .flex()
                     .flex_col()
-                    .gap_4()
+                    .items_center()
                     .px_5()
-                    .py_4()
+                    .py_5()
+                    .cursor_text()
+                    .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, _| {
+                        if selection.borrow_mut().mouse_down(e) {
+                            window.focus(&select_focus);
+                            window.refresh();
+                        }
+                    })
+                    .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_5()
+                    .w_full()
+                    .max_w(px(880.0))
                     .when(empty, |el| {
                         el.child(div().py_8().flex().justify_center().text_color(theme::fg_muted()).child(if waiting {
                             "Waiting for the agent's session. Send the first message."
@@ -199,6 +225,8 @@ impl Superior {
                         )
                     })
                     .when(activity == Activity::Waiting, |el| el.child(div().text_xs().text_color(theme::warn()).child("Switch to the terminal to answer the agent."))),
+                    )
+                    .child(chat_select::tracker(tracked)),
             );
         let can_send = activity != Activity::Waiting
             && (!chat.composer.text.trim().is_empty() || !chat.attachments.is_empty());

@@ -5,6 +5,8 @@ mod add_project;
 mod appearance;
 mod branch_picker;
 mod chat_items;
+mod chat_markdown;
+mod chat_select;
 mod chat_view;
 mod control;
 mod control_team;
