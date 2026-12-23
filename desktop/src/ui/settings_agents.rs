@@ -25,7 +25,7 @@ pub struct AccountForm {
 impl Superior {
     fn open_account_form(&mut self, provider: Provider, window: &mut Window, cx: &mut Context<Self>) {
         let focus = cx.focus_handle();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         let name = TextField { text: suggest_name(&self.account_names(provider)), ..TextField::with_space('-') };
         self.account_form = Some(AccountForm { provider, name, focus, error: None });
         cx.notify();
@@ -294,7 +294,7 @@ impl Superior {
                 .on_key_down(cx.listener(Self::account_form_key))
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
                     if let Some(form) = this.account_form.as_ref() {
-                        window.focus(&form.focus);
+                        window.focus(&form.focus, cx);
                     }
                     cx.notify();
                 }))

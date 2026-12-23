@@ -67,7 +67,7 @@ impl Superior {
     /// Open the form for a new integration, or to change `existing`.
     fn open_integration_form(&mut self, existing: Option<&Integration>, window: &mut Window, cx: &mut Context<Self>) {
         let focus = cx.focus_handle();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         let text = |text: &str| TextField { text: text.to_string(), ..TextField::default() };
         self.integration_form = Some(IntegrationForm {
             forge: existing.map_or(Forge::Github, |i| i.forge),
@@ -228,7 +228,7 @@ impl Superior {
                         .on_click(cx.listener(move |this, _, window, cx| {
                             if let Some(form) = this.integration_form.as_mut() {
                                 form.field = which;
-                                window.focus(&form.focus);
+                                window.focus(&form.focus, cx);
                             }
                             cx.notify();
                         }))
@@ -241,7 +241,7 @@ impl Superior {
             div()
                 .id(forge.label())
                 .flex()
-                .flex_grow()
+                .flex_grow_1()
                 .flex_basis(px(120.0))
                 .items_center()
                 .justify_center()
@@ -295,8 +295,8 @@ impl Superior {
                     .flex()
                     .flex_wrap()
                     .gap_3()
-                    .child(div().flex_grow().flex_basis(px(160.0)).min_w_0().child(field("int-name", "Name", None, &form.name, FormField::Name, selected.label())))
-                    .child(div().flex_grow().flex_shrink().flex_basis(px(280.0)).min_w_0().child(field("int-url", "Server URL", None, &form.url, FormField::Url, url_placeholder(selected)))),
+                    .child(div().flex_grow_1().flex_basis(px(160.0)).min_w_0().child(field("int-name", "Name", None, &form.name, FormField::Name, selected.label())))
+                    .child(div().flex_grow_1().flex_shrink_1().flex_basis(px(280.0)).min_w_0().child(field("int-url", "Server URL", None, &form.url, FormField::Url, url_placeholder(selected)))),
             )
             .child(field(
                 "int-aliases",
@@ -334,7 +334,7 @@ impl Superior {
                     .flex_wrap()
                     .border_t_1()
                     .border_color(theme::edge())
-                    .child(div().flex_grow().flex_basis(px(200.0)).text_xs().text_color(theme::fg_muted()).child("Tab moves between fields. Enter saves."))
+                    .child(div().flex_grow_1().flex_basis(px(200.0)).text_xs().text_color(theme::fg_muted()).child("Tab moves between fields. Enter saves."))
                     .child(button("int-cancel", "Cancel").on_click(cx.listener(|this, _, _, cx| {
                         this.integration_form = None;
                         cx.notify();

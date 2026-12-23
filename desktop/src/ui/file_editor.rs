@@ -8,7 +8,7 @@ use crate::{
 use gpui::{
     prelude::*, Context, Entity, Image, PromptLevel, SharedString, Subscription, Task, Window,
 };
-use gpui_component::input::{InputState, Position};
+use gpui_component::input::{EditorState, Position};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -34,7 +34,7 @@ pub(super) struct Document {
 
 pub(super) enum Content {
     Text {
-        input: Entity<InputState>,
+        input: Entity<EditorState>,
         saved: SharedString,
         snapshot: Snapshot,
         file_type: FileType,
@@ -271,8 +271,8 @@ impl Superior {
                     Ok(FileContent::Text { content, snapshot }) => {
                         let saved: SharedString = content.into();
                         let input = cx.new(|cx| {
-                            InputState::new(window, cx)
-                                .code_editor(file_type.syntax)
+                            EditorState::new(window, cx)
+                                .language(file_type.syntax)
                                 .line_number(true)
                                 .soft_wrap(false)
                                 .default_value(saved.clone())

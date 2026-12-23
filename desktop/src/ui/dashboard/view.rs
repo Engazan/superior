@@ -378,7 +378,7 @@ impl Superior {
                     .track_focus(&d.query_focus)
                     .on_key_down(cx.listener(Self::dashboard_key))
                     .on_click(cx.listener(|this, _, window, cx| {
-                        window.focus(&this.dashboard.query_focus);
+                        window.focus(&this.dashboard.query_focus, cx);
                         cx.notify();
                     }))
                     .child(d.query.render_field("Search title, author, label, branch…", search_focused)),

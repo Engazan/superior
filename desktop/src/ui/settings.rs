@@ -246,7 +246,7 @@ fn theme_card(mode: Appearance, active: bool) -> gpui::Stateful<Div> {
         .id(mode.label())
         .flex()
         .flex_col()
-        .flex_grow()
+        .flex_grow_1()
         .flex_basis(px(118.0))
         .max_w(px(180.0))
         .gap_2()

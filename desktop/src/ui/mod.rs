@@ -263,7 +263,7 @@ impl Superior {
         });
         let (updater, update_loop) = update::Updater::start(cx);
         let focus = cx.focus_handle();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         let appearance = cx.observe_window_appearance(window, |this, window, cx| this.apply_appearance(window, cx));
         let window_activation = cx.observe_window_activation(window, |this, window, cx| {
             this.window_active = window.is_window_active();
@@ -450,15 +450,15 @@ impl Superior {
         if mode == AppMode::Git {
             self.refresh_active_git(cx);
             self.reload_git_view(cx);
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         } else if mode == AppMode::Dashboard {
             self.load_dashboard(false, cx);
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         } else if mode == AppMode::Projects {
             self.load_projects(false, cx);
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         } else if mode == AppMode::Files {
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         } else {
             self.focus_active(window, cx);
         }

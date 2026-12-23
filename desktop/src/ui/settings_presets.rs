@@ -34,7 +34,7 @@ impl Superior {
         cx: &mut Context<Self>,
     ) {
         let focus = cx.focus_handle();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         let fields = preset
             .map(|p| {
                 [&p.name, &p.description, &p.command].map(|text| TextField {
@@ -233,7 +233,7 @@ impl Superior {
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 if let Some(form) = this.terminal_preset_form.as_mut() {
                                     form.selected = index;
-                                    window.focus(&form.focus);
+                                    window.focus(&form.focus, cx);
                                 }
                                 cx.notify();
                             }))

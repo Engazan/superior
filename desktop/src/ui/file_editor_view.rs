@@ -14,7 +14,7 @@ use crate::{
 use gpui::{
     div, img, prelude::*, px, AnyElement, Context, FontWeight, ImageSource, ObjectFit, Stateful,
 };
-use gpui_component::input::{Input, RopeExt};
+use gpui_component::input::{Editor, RopeExt};
 use std::path::Path;
 
 const EXPLORER_WIDTH: f32 = 272.0;
@@ -67,7 +67,7 @@ fn breadcrumb(path: &Path) -> impl IntoElement {
         .children(folders.into_iter().map(|folder| {
             div()
                 .flex()
-                .flex_shrink()
+                .flex_shrink_1()
                 .min_w_0()
                 .gap_1()
                 .text_color(theme::fg_muted())
@@ -227,7 +227,7 @@ impl Superior {
                 .pt_1()
                 .font_family(self.state.settings.font_family.clone())
                 .text_size(px(self.state.settings.font_size))
-                .child(Input::new(input).appearance(false).h_full().disabled(busy))
+                .child(Editor::new(input).appearance(false).h_full().disabled(busy))
                 .into_any_element(),
             Some(Content::Image(image)) => div()
                 .size_full()

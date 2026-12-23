@@ -420,7 +420,7 @@ impl Superior {
         position.x = (position.x - px(MENU_WIDTH - 16.0)).clamp(px(4.0), (size.width - px(MENU_WIDTH + 4.0)).max(px(4.0)));
         position.y = (position.y + px(12.0)).clamp(px(4.0), (size.height - px(238.0)).max(px(4.0)));
         let focus = cx.focus_handle();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.pane_menu = Some(PaneMenu { target: target.clone(), pane, position, focus });
         cx.notify();
     }

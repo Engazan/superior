@@ -101,7 +101,7 @@ impl Superior {
             .child(item("project-rename", "Rename", "").on_click(cx.listener(move |this, _, window, cx| {
                 close(this);
                 this.start_rename(&rename, cx);
-                window.focus(&this.projects.name_focus);
+                window.focus(&this.projects.name_focus, cx);
             })))
             .child(item("project-colour", "Colour", "").on_click(cx.listener(move |this, _, _, cx| {
                 close(this);
@@ -208,7 +208,7 @@ impl Superior {
         let k = &event.keystroke;
         if k.key == "escape" {
             self.projects.search.text.clear();
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         } else if !self.projects.search.key(k, cx) {
             return;
         }
@@ -239,7 +239,7 @@ impl Superior {
                     .track_focus(&self.projects.search_focus)
                     .on_key_down(cx.listener(Self::search_key))
                     .on_click(cx.listener(|this, _, window, cx| {
-                        window.focus(&this.projects.search_focus);
+                        window.focus(&this.projects.search_focus, cx);
                         cx.notify();
                     }))
                     .child(self.projects.search.render_field("Search by title or #number", self.projects.search_focus.is_focused(window))),

@@ -48,7 +48,7 @@ impl Superior {
         let Some((integration, full_name)) = self.active_forge() else { return };
         let request = self.projects.picker.as_ref().map_or(0, |p| p.request) + 1;
         let focus = cx.focus_handle();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.projects.picker = Some(Picker {
             query: TextField::default(),
             focus,
@@ -86,7 +86,7 @@ impl Superior {
 
     pub fn close_issue_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.projects.picker = None;
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 
@@ -271,7 +271,7 @@ impl Superior {
                                 .on_key_down(cx.listener(Self::picker_key))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     if let Some(p) = &this.projects.picker {
-                                        window.focus(&p.focus);
+                                        window.focus(&p.focus, cx);
                                     }
                                     cx.notify();
                                 }))

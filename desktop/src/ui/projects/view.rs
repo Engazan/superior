@@ -144,7 +144,7 @@ impl Superior {
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.projects.renaming = None;
                                 this.projects.name.text.clear();
-                                window.focus(&this.projects.name_focus);
+                                window.focus(&this.projects.name_focus, cx);
                                 cx.notify();
                             }))
                             .child("+"),
@@ -166,7 +166,7 @@ impl Superior {
                             .track_focus(&self.projects.name_focus)
                             .on_key_down(cx.listener(Self::project_name_key))
                             .on_click(cx.listener(|this, _, window, cx| {
-                                window.focus(&this.projects.name_focus);
+                                window.focus(&this.projects.name_focus, cx);
                                 cx.notify();
                             }))
                             .child(self.projects.name.render_field(placeholder, focused)),

@@ -28,7 +28,7 @@ pub(super) struct RoleForm {
 impl Superior {
     fn open_role(&mut self, role: Option<&AgentRole>, window: &mut Window, cx: &mut Context<Self>) {
         let focus = cx.focus_handle();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.role_form = Some(RoleForm {
             id: role.map(|r| r.id.clone()),
             name: TextField { text: role.map(|r| r.name.clone()).unwrap_or_default(), ..TextField::default() },
@@ -43,7 +43,7 @@ impl Superior {
 
     fn close_role(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.role_form = None;
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 
@@ -269,7 +269,7 @@ impl Superior {
                         .on_click(cx.listener(move |this, _, window, cx| {
                             if let Some(form) = this.role_form.as_mut() {
                                 form.selected = index;
-                                window.focus(&form.focus);
+                                window.focus(&form.focus, cx);
                             }
                             cx.notify();
                         }))

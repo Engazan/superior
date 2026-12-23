@@ -108,7 +108,7 @@ pub fn to_esc(k: &Keystroke, mode: TermMode, option_as_meta: bool) -> Option<Vec
 mod tests {
     use super::*;
 
-    fn key(s: &str) -> Keystroke {
+    fn key(s: &'static str) -> Keystroke {
         let mut k = Keystroke::parse(s).unwrap();
         if k.key_char.is_none() && k.key.chars().count() == 1 && !k.modifiers.control && !k.modifiers.platform {
             k.key_char = Some(if k.modifiers.shift { k.key.to_uppercase() } else { k.key.clone() });
@@ -116,7 +116,7 @@ mod tests {
         k
     }
 
-    fn esc(s: &str) -> Option<Vec<u8>> {
+    fn esc(s: &'static str) -> Option<Vec<u8>> {
         to_esc(&key(s), TermMode::empty(), true)
     }
 

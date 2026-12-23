@@ -72,7 +72,7 @@ impl Superior {
         self.palette = None;
         self.launcher = None;
         let focus = cx.focus_handle();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         let stale = self.file_index.get(&root).is_none_or(|i| i.built.elapsed() > FRESH);
         self.file_finder = Some(FileFinder {
             root: root.clone(),

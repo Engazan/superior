@@ -109,7 +109,7 @@ impl Superior {
             return;
         }
         let focus = cx.focus_handle();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.launcher = Some(Launcher { selected: 0, focus, query: TextField::default() });
         cx.notify();
     }

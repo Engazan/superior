@@ -377,7 +377,7 @@ impl Superior {
 
     pub fn start_tab_rename(&mut self, target: &Target, tab: u64, current: String, window: &mut Window, cx: &mut Context<Self>) {
         let focus = cx.focus_handle();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         let field = TextField { text: current, ..TextField::default() };
         self.tab_rename = Some(TabRename { target: target.clone(), tab, field, focus });
         cx.notify();

@@ -29,7 +29,7 @@ impl Superior {
             return self.open_folder_dialog(cx);
         }
         let focus = cx.focus_handle();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.add_project = Some(AddProject {
             integration: 0,
             repos: Vec::new(),

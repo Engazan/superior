@@ -94,7 +94,7 @@ impl Superior {
 
     fn open_create_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focus = cx.focus_handle();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.profile_menu = Some(ProfileMenu::Create { name: TextField::default(), error: None, focus });
         cx.notify();
     }

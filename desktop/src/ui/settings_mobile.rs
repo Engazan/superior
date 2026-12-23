@@ -76,7 +76,7 @@ impl Superior {
             focus: cx.focus_handle(),
         });
         form.selected = index;
-        window.focus(&form.focus);
+        window.focus(&form.focus, cx);
         cx.notify();
     }
 
@@ -179,7 +179,7 @@ impl Superior {
                 div()
                     .flex()
                     .flex_col()
-                    .flex_grow()
+                    .flex_grow_1()
                     .min_w_0()
                     .gap_0p5()
                     .child(div().flex().justify_between().gap_2().text_xs().text_color(theme::fg_muted()).child("SUPERIOR").child("now"))
@@ -226,8 +226,7 @@ impl Superior {
                         "Empty fields keep the default text in the phone's language. {workspace} and {terminal} add the names of the workspace and the terminal.",
                     )),
             )
-            // One kind at a time: two text columns side by side measure a wrong
-            // height in GPUI and leave a gap below the card.
+            // One kind of push at a time, so the fields fit a narrow window.
             .child(div().flex().child(segs([("When an agent waits", 0usize), ("When an agent is done", 2)].map(|(label, first)| {
                 seg(("push-kind", first), label, self.push_text_kind == first).on_click(cx.listener(move |this, _, _, cx| {
                     this.push_text_kind = first;
@@ -314,7 +313,7 @@ impl Superior {
                 let info = div()
                     .flex()
                     .flex_col()
-                    .flex_grow()
+                    .flex_grow_1()
                     .flex_basis(px(240.0))
                     .min_w_0()
                     .gap_3()

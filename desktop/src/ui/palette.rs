@@ -127,7 +127,7 @@ impl Superior {
         }
         self.launcher = None;
         let focus = cx.focus_handle();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.palette = Some(Palette { selected: 0, focus, query: TextField::default(), scroll: ScrollHandle::new() });
         cx.notify();
     }

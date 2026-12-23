@@ -86,7 +86,7 @@ impl Superior {
     pub(super) fn start_workspace_rename(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(name) = self.state.workspace(id).map(|w| w.name.clone()) else { return };
         let focus = cx.focus_handle();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.sidebar_menu = None;
         self.workspace_rename = Some(WorkspaceRename { id: id.to_string(), field: TextField { text: name, ..TextField::default() }, focus });
         cx.notify();

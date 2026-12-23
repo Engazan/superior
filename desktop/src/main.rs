@@ -33,7 +33,7 @@ mod ui;
 mod workspace_image;
 mod workspace_layout;
 
-use gpui::{point, px, size, App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions};
+use gpui::{point, px, size, App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions};
 use ui::{Quit, Superior};
 
 /// Variables that tie a process to the agent session that started this app
@@ -83,7 +83,7 @@ fn main() {
             return;
         }
     };
-    Application::new().with_assets(icons::Assets).run(|cx: &mut App| {
+    gpui_platform::application().with_assets(icons::Assets).run(|cx: &mut App| {
         gpui_component::init(cx);
         // gpui-component moves the focus on Tab before a view sees the key, so
         // forms lost the focus. Our forms and terminals handle Tab themselves.
@@ -113,11 +113,14 @@ fn main() {
                 cx.new(|cx| gpui_component::Root::new(superior, window, cx))
             },
         );
-        if let Err(err) = window {
-            eprintln!("superior: cannot open window: {err}");
-            cx.quit();
-        }
-        cx.on_window_closed(|cx| {
+        cx.spawn(async move |cx| {
+            if let Err(err) = window.await {
+                eprintln!("superior: cannot open window: {err}");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
+        cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
             }

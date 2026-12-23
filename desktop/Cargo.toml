@@ -2,6 +2,8 @@
 name = "superior"
 version = "0.54.0"
 edition = "2021"
+# GPUI 0.3 uses `str::trim_prefix`, stable since Rust 1.100.
+rust-version = "1.100"
 description = "Superior: workspaces, terminals and coding agents in one desktop app."
 license = "MIT"
 publish = false
@@ -13,9 +15,10 @@ path = "src/main.rs"
 [dependencies]
 # GPUI's xattr 0.2.3 needs libc's old Linux ENOATTR alias.
 # Cargo.lock keeps libc at 0.2.189 and mio at 1.2.4 for compatibility.
-gpui = { version = "0.2.2", features = ["runtime_shaders"] }
-gpui-component = { version = "=0.5.1", features = ["tree-sitter-languages"] }
-gpui-component-assets = "=0.5.1"
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["runtime_shaders", "font-kit"] }
+gpui-component = { version = "=1.1.0", features = ["tree-sitter-languages"] }
+gpui-kit-assets = "=1.1.0"
 alacritty_terminal = "0.26.0"
 polling = "3"
 serde = { version = "1", features = ["derive"] }

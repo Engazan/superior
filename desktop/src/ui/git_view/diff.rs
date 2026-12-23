@@ -195,7 +195,7 @@ impl Superior {
                     .collect::<Vec<_>>()
             }),
         )
-        .track_scroll(self.git_view.diff_scroll.clone())
+        .track_scroll(&self.git_view.diff_scroll)
         .flex_1()
         .font_family(theme::mono())
         .text_xs()

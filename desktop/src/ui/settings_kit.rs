@@ -97,7 +97,7 @@ pub fn wrap_row(main: impl IntoElement, trailing: impl IntoElement) -> Div {
         .gap_y_2()
         .w_full()
         .min_w_0()
-        .child(div().flex_grow().flex_basis(LABEL_BASIS).min_w_0().child(main))
+        .child(div().flex_grow_1().flex_basis(LABEL_BASIS).min_w_0().child(main))
         .child(div().flex().flex_none().flex_wrap().max_w_full().items_center().gap_1p5().child(trailing))
 }
 
@@ -215,7 +215,7 @@ pub fn dialog_footer(hint: &str, buttons: impl IntoElement) -> Div {
         .pt_4()
         .border_t_1()
         .border_color(theme::edge())
-        .child(div().flex_grow().flex_basis(px(180.0)).text_xs().text_color(theme::fg_muted()).child(hint.to_string()))
+        .child(div().flex_grow_1().flex_basis(px(180.0)).text_xs().text_color(theme::fg_muted()).child(hint.to_string()))
         .child(div().flex().gap_2().child(buttons))
 }
 

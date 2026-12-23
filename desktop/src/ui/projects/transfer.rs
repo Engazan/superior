@@ -32,10 +32,10 @@ impl Superior {
 
     pub fn toggle_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.projects.import.take().is_some() {
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         } else {
             let focus = cx.focus_handle();
-            window.focus(&focus);
+            window.focus(&focus, cx);
             self.projects.import = Some(ImportForm { text: TextField::default(), focus, busy: false, error: None, done: None });
         }
         cx.notify();
@@ -172,7 +172,7 @@ impl Superior {
                                 .on_key_down(cx.listener(Self::import_key))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     if let Some(f) = &this.projects.import {
-                                        window.focus(&f.focus);
+                                        window.focus(&f.focus, cx);
                                     }
                                     cx.notify();
                                 }))

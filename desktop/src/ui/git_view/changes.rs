@@ -26,7 +26,7 @@ pub fn path_label(path: &str) -> gpui::Div {
         .min_w_0()
         .overflow_hidden()
         .whitespace_nowrap()
-        .child(div().flex_shrink().min_w_0().truncate().text_color(theme::fg_muted()).child(dir.to_string()))
+        .child(div().flex_shrink_1().min_w_0().truncate().text_color(theme::fg_muted()).child(dir.to_string()))
         .child(div().flex_none().child(name.to_string()))
 }
 
@@ -89,7 +89,7 @@ impl Superior {
             self.commit(cx);
         } else if k.key == "tab" {
             let next = if in_summary { &self.git_view.description_focus } else { &self.git_view.summary_focus };
-            window.focus(next);
+            window.focus(next, cx);
         } else {
             let field = if in_summary { &mut self.git_view.summary } else { &mut self.git_view.description };
             if !field.key(k, cx) {
@@ -149,14 +149,14 @@ impl Superior {
                 div()
                     .id("commit-summary")
                     .track_focus(&self.git_view.summary_focus)
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, _| window.focus(&this.git_view.summary_focus)))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| window.focus(&this.git_view.summary_focus, cx)))
                     .child(self.git_view.summary.render_field("Summary (required)", summary_focused)),
             )
             .child(
                 div()
                     .id("commit-description")
                     .track_focus(&self.git_view.description_focus)
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, _| window.focus(&this.git_view.description_focus)))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| window.focus(&this.git_view.description_focus, cx)))
                     .child(self.git_view.description.render_field("Description", description_focused)),
             )
             .child(

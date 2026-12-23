@@ -19,7 +19,7 @@ impl Superior {
         let Some(target) = self.state.active_target() else { return };
         let Some(path) = self.state.target_path(&target) else { return };
         let focus = cx.focus_handle();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.branch_picker = Some(BranchPicker { target, branches: None, selected: 0, focus });
         let task = cx.background_executor().spawn(async move { git::list_branches(&path) });
         cx.spawn(async move |this, cx| {

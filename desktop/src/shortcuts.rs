@@ -6,10 +6,39 @@ use crate::ui::{
     RunCommand, CloseTab, CloseTerminal, DecreaseFont, IncreaseFont, NewTab, NewTerminal, NextPane, NextTab, OpenSettings, PrevPane,
     PrevTab, Quit, SaveFile, SelectTab, ToggleSidebar,
 };
-use gpui::{KeyBinding, Keystroke};
-use std::collections::BTreeMap;
+use gpui::{KeyBinding, Keystroke, OperatingSystem};
+use std::collections::{BTreeMap, HashSet};
+use std::sync::Mutex;
 
 const MAC: bool = cfg!(target_os = "macos");
+
+/// The OS that `secondary-` and key names resolve for.
+const OS: OperatingSystem = if MAC {
+    OperatingSystem::Mac
+} else if cfg!(windows) {
+    OperatingSystem::Windows
+} else {
+    OperatingSystem::Linux
+};
+
+/// Parse one keystroke that the user typed or saved.
+fn parse(key: &str) -> Result<Keystroke, gpui::InvalidKeystrokeError> {
+    Keystroke::parse_with_os(key, OS)
+}
+
+/// A `'static` copy of `key`, for gpui key bindings. Each distinct key is
+/// kept once, so binding the keys again does not use more memory.
+fn intern(key: &str) -> &'static str {
+    static KEYS: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
+    let mut keys = KEYS.lock().unwrap_or_else(|e| e.into_inner());
+    let keys = keys.get_or_insert_with(HashSet::new);
+    if let Some(found) = keys.get(key) {
+        return found;
+    }
+    let leaked: &'static str = Box::leak(key.to_string().into_boxed_str());
+    keys.insert(leaked);
+    leaked
+}
 
 /// Keys the user changed: command id → keystrokes ("cmd-t"). An empty list
 /// removes the shortcut. Commands that are not here use their default keys.
@@ -147,10 +176,12 @@ pub fn keys(id: &str, overrides: &Overrides) -> Vec<String> {
 
 /// One keystroke that gpui can parse ("cmd-shift-t").
 pub fn valid(key: &str) -> bool {
-    !key.is_empty() && !key.contains(' ') && Keystroke::parse(key).is_ok()
+    !key.is_empty() && !key.contains(' ') && parse(key).is_ok()
 }
 
 fn binding(id: &'static str, key: &str) -> Option<KeyBinding> {
+    parse(key).ok()?;
+    let key = intern(key);
     let term = Some("Terminal");
     Some(match id {
         "new-terminal" => KeyBinding::new(key, NewTerminal, None),
@@ -204,7 +235,7 @@ pub fn action_names() -> Vec<&'static str> {
 
 /// Both keystrokes are the same keys, whatever the order of the modifiers.
 pub fn same(a: &str, b: &str) -> bool {
-    match (Keystroke::parse(a), Keystroke::parse(b)) {
+    match (parse(a), parse(b)) {
         (Ok(a), Ok(b)) => a.modifiers == b.modifiers && a.key == b.key,
         _ => a == b,
     }
@@ -239,7 +270,7 @@ pub fn from_keystroke(k: &Keystroke) -> Option<String> {
 
 /// A keystroke for people: "⌃⌥⇧⌘T" on macOS, "Ctrl+Alt+T" elsewhere.
 pub fn label(key: &str) -> String {
-    let Ok(k) = Keystroke::parse(key) else { return key.to_string() };
+    let Ok(k) = parse(key) else { return key.to_string() };
     let m = k.modifiers;
     let name = match k.key.as_str() {
         "tab" => if MAC { "⇥" } else { "Tab" }.to_string(),
@@ -353,7 +384,7 @@ mod tests {
 
     #[test]
     fn key_presses_need_a_modifier() {
-        let k = |s: &str| from_keystroke(&Keystroke::parse(s).unwrap());
+        let k = |s: &str| from_keystroke(&parse(s).unwrap());
         assert_eq!(k("shift-cmd-t").as_deref(), Some("cmd-shift-t"));
         assert_eq!(k("t"), None);
         assert_eq!(k("shift-t"), None);

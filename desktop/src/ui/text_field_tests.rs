@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn typed(s: &str) -> Keystroke {
+fn typed(s: &'static str) -> Keystroke {
     let mut k = Keystroke::parse(s).unwrap();
     if k.key.chars().count() == 1 && !k.modifiers.platform && !k.modifiers.control && !k.modifiers.alt {
         k.key_char = Some(k.key.clone());
@@ -14,7 +14,7 @@ fn typed(s: &str) -> Keystroke {
 }
 
 /// A clipboard for tests: reads and writes one string.
-fn press(f: &mut TextField, key: &str, clip: &mut Option<String>) -> bool {
+fn press(f: &mut TextField, key: &'static str, clip: &mut Option<String>) -> bool {
     f.edit(&typed(key), &mut |write| match write {
         Some(text) => {
             *clip = Some(text);
@@ -24,7 +24,7 @@ fn press(f: &mut TextField, key: &str, clip: &mut Option<String>) -> bool {
     })
 }
 
-fn keys(f: &mut TextField, list: &[&str]) {
+fn keys(f: &mut TextField, list: &[&'static str]) {
     let mut clip = None;
     for key in list {
         press(f, key, &mut clip);

@@ -89,7 +89,7 @@ impl Superior {
             return;
         }
         let focus = cx.focus_handle();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.worktree_dialog = Some(WorktreeDialog {
             workspace: workspace.to_string(),
             mode: BranchMode::New,
@@ -137,7 +137,7 @@ impl Superior {
         dialog.choosing_base = false;
         dialog.reset_branch_picker();
         dialog.error = None;
-        window.focus(&dialog.focus);
+        window.focus(&dialog.focus, cx);
         cx.notify();
         if mode == BranchMode::Existing {
             self.load_worktree_branches(cx);
@@ -191,7 +191,7 @@ impl Superior {
         };
         dialog.choosing_base = !dialog.choosing_base;
         dialog.reset_branch_picker();
-        window.focus(&dialog.focus);
+        window.focus(&dialog.focus, cx);
         cx.notify();
         if dialog.choosing_base {
             self.load_worktree_branches(cx);
@@ -214,7 +214,7 @@ impl Superior {
         dialog.base = base;
         dialog.choosing_base = false;
         dialog.error = None;
-        window.focus(&dialog.focus);
+        window.focus(&dialog.focus, cx);
         cx.notify();
     }
 
@@ -629,7 +629,7 @@ impl Superior {
                                             {
                                                 dialog.selected = Some(ix);
                                                 dialog.error = None;
-                                                window.focus(&dialog.focus);
+                                                window.focus(&dialog.focus, cx);
                                                 cx.notify();
                                             }
                                         }))

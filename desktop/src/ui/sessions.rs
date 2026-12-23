@@ -21,16 +21,16 @@ impl Superior {
         if self.view == MainView::Terminals && self.mode == super::AppMode::Agents {
             if let Some(session) = self.active_panes().and_then(|panes| panes.session(panes.focused()?)) {
                 if session.offline {
-                    window.focus(&self.focus);
+                    window.focus(&self.focus, cx);
                 } else if let Some(chat) = session.chat.as_ref().filter(|_| session.show_chat) {
-                    window.focus(&chat.focus);
+                    window.focus(&chat.focus, cx);
                 } else {
                     terminal::focus(&session.term, window, cx);
                 }
                 return;
             }
         }
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
     }
 
 

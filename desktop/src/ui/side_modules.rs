@@ -132,7 +132,7 @@ impl Superior {
             .map(|&module| {
                 self.render_module(module, cx)
                     .relative()
-                    .flex_shrink()
+                    .flex_shrink_1()
                     .h(px(self.module_height(module)))
                     .border_t_1()
                     .border_color(theme::edge())

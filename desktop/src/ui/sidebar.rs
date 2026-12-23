@@ -59,6 +59,7 @@ pub(super) fn activity_dot(activity: Activity) -> impl IntoElement {
             offset: gpui::point(px(0.0), px(0.0)),
             blur_radius: px(4.0),
             spread_radius: px(0.5),
+            inset: false,
         }]))
         .tooltip(Tooltip::text(tip))
 }

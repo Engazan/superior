@@ -25,6 +25,7 @@ pub fn apply_shortcuts(overrides: &Overrides, recording: bool, cx: &mut App) {
     cx.set_menus(vec![
         Menu {
             name: "Superior".into(),
+            disabled: false,
             items: vec![
                 MenuItem::action("Settings…", OpenSettings),
                 MenuItem::action("Keyboard Shortcuts…", RunCommand("open-shortcuts")),
@@ -34,6 +35,7 @@ pub fn apply_shortcuts(overrides: &Overrides, recording: bool, cx: &mut App) {
         },
         Menu {
             name: "Terminal".into(),
+            disabled: false,
             items: vec![
                 MenuItem::action("New Terminal", NewTerminal),
                 MenuItem::action("Close Terminal", CloseTerminal),
@@ -73,7 +75,7 @@ impl Superior {
     fn start_recording(&mut self, id: &'static str, index: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         self.shortcut_recording = Some((id, index));
         self.shortcut_note = None;
-        window.focus(&self.shortcut_focus);
+        window.focus(&self.shortcut_focus, cx);
         apply_shortcuts(&self.state.settings.shortcuts, true, cx);
         cx.notify();
     }
@@ -276,7 +278,7 @@ impl Superior {
         let focused = self.shortcut_query_focus.is_focused(window);
         div()
             .id("shortcut-search")
-            .flex_grow()
+            .flex_grow_1()
             .flex_basis(px(220.0))
             .max_w(px(360.0))
             .cursor_text()
@@ -284,7 +286,7 @@ impl Superior {
             .on_key_down(cx.listener(Self::shortcut_query_key))
             .on_click(cx.listener(|this, _, window, cx| {
                 this.stop_recording(cx);
-                window.focus(&this.shortcut_query_focus);
+                window.focus(&this.shortcut_query_focus, cx);
                 cx.notify();
             }))
             .child(

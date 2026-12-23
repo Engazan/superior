@@ -315,7 +315,7 @@ impl Superior {
                 match result {
                     Ok(path) => {
                         if tree.editor.take().is_some() && this.mode == super::AppMode::Files {
-                            window.focus(&tree.focus);
+                            window.focus(&tree.focus, cx);
                         }
                         if let Some(source) = previous.as_ref().filter(|before| **before != path) {
                             this.file_editor.relocate(&doc_root, source, &path);
@@ -359,7 +359,7 @@ impl Superior {
         position.y = position.y.min(window.viewport_size().height - px(246.0));
         tree.selected = entry.as_ref().map(|item| item.path.clone());
         tree.menu = Some(FileMenu { entry, position });
-        window.focus(&tree.focus);
+        window.focus(&tree.focus, cx);
         cx.notify();
     }
 
@@ -376,7 +376,7 @@ impl Superior {
         tree.menu = None;
         tree.error = None;
         let focus = cx.focus_handle();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         tree.editor = Some(NameEditor {
             action,
             field: TextField {
@@ -396,7 +396,7 @@ impl Superior {
         {
             tree.editor = None;
             tree.error = None;
-            window.focus(&tree.focus);
+            window.focus(&tree.focus, cx);
             cx.notify();
         }
     }
@@ -713,7 +713,7 @@ impl Superior {
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     if let Some(tree) = this.file_explorer.as_mut() {
                         tree.selected = Some(path.clone());
-                        window.focus(&tree.focus);
+                        window.focus(&tree.focus, cx);
                     }
                     if directory && event.click_count() == 1 {
                         this.toggle_file_folder(path.clone(), cx);

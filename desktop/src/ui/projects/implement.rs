@@ -91,7 +91,7 @@ impl Superior {
             .child(chip("implement-place-new".into(), "+ New worktree".into(), None, place == Place::NewWorktree).on_click(cx.listener(
                 |this, _, window, cx| {
                     this.projects.menu_place = Place::NewWorktree;
-                    window.focus(&this.projects.menu_branch_focus);
+                    window.focus(&this.projects.menu_branch_focus, cx);
                     cx.notify();
                 },
             )))
@@ -131,7 +131,7 @@ impl Superior {
                             .track_focus(&self.projects.menu_branch_focus)
                             .on_key_down(cx.listener(Self::implement_branch_key))
                             .on_click(cx.listener(|this, _, window, cx| {
-                                window.focus(&this.projects.menu_branch_focus);
+                                window.focus(&this.projects.menu_branch_focus, cx);
                                 cx.notify();
                             }))
                             .child(self.projects.menu_branch.render_field("issue-12-login", self.projects.menu_branch_focus.is_focused(window))),

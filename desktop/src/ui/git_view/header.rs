@@ -232,7 +232,7 @@ impl Superior {
         self.save();
         self.refresh_git(target, cx);
         self.reload_git_view(cx);
-        window.focus(&self.git_view.summary_focus);
+        window.focus(&self.git_view.summary_focus, cx);
         cx.notify();
     }
 }

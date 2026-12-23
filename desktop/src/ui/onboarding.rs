@@ -97,7 +97,7 @@ pub fn check_names(provider: Provider, names: &[String], taken: &[String]) -> Re
 impl Superior {
     pub fn open_onboarding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focus = cx.focus_handle();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.launcher = None;
         self.onboarding = Some(Onboarding {
             step: Step::Welcome,
@@ -134,14 +134,14 @@ impl Superior {
             tour.editing = None;
         }
         tour.error = None;
-        window.focus(&tour.focus);
+        window.focus(&tour.focus, cx);
         cx.notify();
     }
 
     pub(super) fn edit_account_name(&mut self, slot: usize, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(tour) = self.onboarding.as_mut() {
             tour.editing = Some((slot, row));
-            window.focus(&tour.focus);
+            window.focus(&tour.focus, cx);
         }
         cx.notify();
     }
@@ -202,7 +202,7 @@ impl Superior {
             tour.step = Step::ALL[(step.index() + 1).min(Step::ALL.len() - 1)];
             tour.error = None;
             tour.editing = None;
-            window.focus(&tour.focus);
+            window.focus(&tour.focus, cx);
         }
         cx.notify();
     }
@@ -212,7 +212,7 @@ impl Superior {
             tour.step = Step::ALL[tour.step.index().saturating_sub(1)];
             tour.error = None;
             tour.editing = None;
-            window.focus(&tour.focus);
+            window.focus(&tour.focus, cx);
         }
         cx.notify();
     }

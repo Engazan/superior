@@ -105,7 +105,7 @@ impl Superior {
                 .border_b_1()
                 .border_color(theme::edge())
                 .text_xs()
-                .child(div().id("tab-strip").flex().flex_shrink().min_w_0().overflow_x_scroll().children(items))
+                .child(div().id("tab-strip").flex().flex_shrink_1().min_w_0().overflow_x_scroll().children(items))
                 .child(new_tab)
                 .into_any_element(),
         )

@@ -31,7 +31,7 @@ impl ChatPane {
     }
 
     fn near_bottom(&self) -> bool {
-        let max = self.scroll.max_offset().height;
+        let max = self.scroll.max_offset().y;
         max - (-self.scroll.offset().y) < px(80.0)
     }
 }
@@ -75,7 +75,7 @@ impl Superior {
         session.show_chat ^= true;
         if let Some(chat) = session.chat.as_ref().filter(|_| session.show_chat) {
             chat.scroll.scroll_to_bottom();
-            window.focus(&chat.focus);
+            window.focus(&chat.focus, cx);
         } else {
             crate::terminal::focus(&session.term, window, cx);
         }
@@ -108,7 +108,7 @@ impl Superior {
                 chat.attachments.push(path.clone());
             }
         }
-        window.focus(&chat.focus);
+        window.focus(&chat.focus, cx);
         cx.notify();
     }
 
@@ -185,9 +185,9 @@ impl Superior {
                     .px_5()
                     .py_5()
                     .cursor_text()
-                    .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, _| {
+                    .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, cx| {
                         if selection.borrow_mut().mouse_down(e) {
-                            window.focus(&select_focus);
+                            window.focus(&select_focus, cx);
                             window.refresh();
                         }
                     })
@@ -277,7 +277,7 @@ impl Superior {
             .track_focus(&chat.focus)
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| this.chat_key(&key_target, id, event, cx)))
             .on_click(cx.listener(move |_, _, window, cx| {
-                window.focus(&focus_handle);
+                window.focus(&focus_handle, cx);
                 cx.notify();
             }))
             .child(

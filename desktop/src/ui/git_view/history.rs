@@ -99,7 +99,7 @@ impl Superior {
                     .collect::<Vec<_>>()
             }),
         )
-        .track_scroll(self.git_view.commits_scroll.clone())
+        .track_scroll(&self.git_view.commits_scroll)
         .flex_1()
         .into_any_element()
     }

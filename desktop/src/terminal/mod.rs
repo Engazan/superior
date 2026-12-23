@@ -25,7 +25,7 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender};
 use futures::StreamExt;
 use gpui::{
     px, AnyWindowHandle, App, ClipboardItem, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollWheelEvent, SharedString, Task, Window,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, SharedString, Task, Window,
 };
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -466,7 +466,7 @@ impl Terminal {
         cx.notify();
     }
 
-    fn on_scroll(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let layout = *self.layout.borrow();
         let lines = self.scroll.lines(event.delta, event.touch_phase, layout.line_height);
         if lines == 0 {
@@ -501,7 +501,7 @@ impl Terminal {
     }
 
     fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         let open_link = if cfg!(target_os = "macos") {
             event.modifiers.platform
         } else {
@@ -757,5 +757,6 @@ mod tests {
 }
 
 pub fn focus(terminal: &gpui::Entity<Terminal>, window: &mut Window, cx: &mut App) {
-    window.focus(terminal.read(cx).focus_handle());
+    let handle = terminal.read(cx).focus_handle().clone();
+    window.focus(&handle, cx);
 }

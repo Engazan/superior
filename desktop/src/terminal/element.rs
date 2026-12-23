@@ -173,7 +173,7 @@ fn paint(bounds: Bounds<Pixels>, frame: Frame, focused: bool, window: &mut Windo
     }
     for (row, line) in &frame.rows {
         let origin = point(bounds.origin.x, bounds.origin.y + frame.line_height * *row as f32);
-        let _ = line.paint(origin, frame.line_height, window, cx);
+        let _ = line.paint(origin, frame.line_height, gpui::TextAlign::Left, None, window, cx);
     }
     if let Some((rect, shape)) = frame.cursor {
         let mut color = theme::c(theme::term_cursor());
@@ -210,7 +210,7 @@ impl Render for Terminal {
             .track_focus(&self.focus)
             .key_context("Terminal")
             .on_key_down(cx.listener(Self::on_key_down))
-            .on_scroll_wheel(cx.listener(Self::on_scroll))
+            .on_scroll(cx.listener(Self::on_scroll))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
@@ -225,7 +225,7 @@ impl Render for Terminal {
             .drag_over::<ExternalPaths>(|s, _, _, _| s.border_2().border_color(theme::accent()))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.paste_paths(paths.paths());
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
                 cx.notify();
             }))
             .child(
