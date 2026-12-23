@@ -1,12 +1,15 @@
 //! One terminal tab: a PTY process driven by `alacritty_terminal`, rendered with GPUI.
 
 pub(crate) mod agent_activity;
+mod agent_rules;
 mod colors;
 pub mod daemon;
 mod element;
+pub mod input_gate;
 mod keys;
 mod scroll;
 mod snapshot;
+mod sprites;
 #[cfg(windows)]
 mod windows_clipboard;
 
@@ -137,6 +140,11 @@ pub struct Terminal {
     title_activity: Option<Activity>,
     last_output: Option<Instant>,
     last_input: Option<Instant>,
+    /// The user's unfinished input; typed text from agents waits for it.
+    pub gate: input_gate::InputGate,
+    /// Text from an agent goes in: the user's keys wait in `held`.
+    delivering: bool,
+    held: Vec<u8>,
     replay_finished: bool,
     /// Bumped on every screen change (output, resize, title).
     pub generation: u64,
@@ -231,6 +239,9 @@ impl Terminal {
             title_activity: None,
             last_output: None,
             last_input: None,
+            gate: Default::default(),
+            delivering: false,
+            held: Vec::new(),
             replay_finished: false,
             generation: 0,
             _events: events,
@@ -263,7 +274,7 @@ impl Terminal {
             return;
         }
         let screen = agent_activity::live_screen(&self.term.lock());
-        tracker.observe(agent_activity::detect(provider, &self.title, &screen));
+        tracker.observe(agent_rules::detect(provider, &self.title, &screen));
     }
 
     fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
@@ -353,7 +364,12 @@ impl Terminal {
             term.selection = None;
         }
         self.last_input = Some(Instant::now());
-        self.write(bytes);
+        self.gate.key(&bytes);
+        if self.delivering {
+            self.held.extend_from_slice(&bytes);
+        } else {
+            self.write(bytes);
+        }
         cx.stop_propagation();
         cx.notify();
     }
@@ -381,8 +397,13 @@ impl Terminal {
         self.paste_text(&crate::attachments::quote_paths(paths));
     }
 
-    /// Send text as a paste (bracketed when the program asked for it).
+    /// The user pastes text (bracketed when the program asked for it).
     pub fn paste_text(&mut self, text: &str) {
+        self.gate.paste(text);
+        self.write_paste(text);
+    }
+
+    fn write_paste(&mut self, text: &str) {
         let bracketed = self.term.lock().mode().contains(TermMode::BRACKETED_PASTE);
         let text = if bracketed {
             format!("\x1b[200~{}\x1b[201~", text.replace('\x1b', ""))
@@ -395,8 +416,9 @@ impl Terminal {
     /// Type `text` as one prompt and press Enter (used by the chat view).
     /// Each file goes first as its own paste, so agents attach images.
     pub fn submit(&mut self, files: &[std::path::PathBuf], text: &str, cx: &mut Context<Self>) {
+        self.gate.sent();
         for file in files {
-            self.paste_text(&crate::attachments::quote_paths(std::slice::from_ref(file)));
+            self.write_paste(&crate::attachments::quote_paths(std::slice::from_ref(file)));
         }
         let text = text.replace('\x1b', "").replace("\r\n", "\n");
         let bracketed = self.term.lock().mode().contains(TermMode::BRACKETED_PASTE);
@@ -410,7 +432,7 @@ impl Terminal {
         self.write(body.into_bytes());
         // A separate Enter, so the agent does not take it as part of the paste.
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(std::time::Duration::from_millis(120)).await;
+            cx.background_executor().timer(input_gate::PASTE_GAP).await;
             let _ = this.update(cx, |this, _| this.write(&b"\r"[..]));
         })
         .detach();
@@ -419,7 +441,45 @@ impl Terminal {
     /// Text typed on a paired phone.
     pub fn input(&mut self, text: &str) {
         self.last_input = Some(Instant::now());
+        self.gate.typed(text);
+        if self.delivering {
+            self.held.extend_from_slice(text.as_bytes());
+        } else {
+            self.write(text.as_bytes().to_vec());
+        }
+    }
+
+    /// Keys from an agent (`superior agent keys`): no draft, no hold.
+    pub fn agent_keys(&mut self, text: &str) {
         self.write(text.as_bytes().to_vec());
+    }
+
+    /// Type text from an agent or the app as one prompt and press Enter.
+    /// The caller waits until `gate.hold()` is zero. The user's keys in the
+    /// meantime wait and go in after the Enter.
+    pub fn deliver(&mut self, text: &str, cx: &mut Context<Self>) {
+        let text = text.replace("\x1b[201~", "").replace('\x1b', "").replace("\r\n", "\n");
+        let bracketed = self.term.lock().mode().contains(TermMode::BRACKETED_PASTE);
+        let body = if bracketed { format!("\x1b[200~{text}\x1b[201~") } else { text.replace('\n', " ") };
+        self.delivering = true;
+        self.write(body.into_bytes());
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(input_gate::PASTE_GAP).await;
+            let _ = this.update(cx, |this, _| {
+                this.write(&b"\r"[..]);
+                this.delivering = false;
+                let held = std::mem::take(&mut this.held);
+                if !held.is_empty() {
+                    this.write(held);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// When output last arrived (not the echo of a key).
+    pub fn last_output(&self) -> Option<Instant> {
+        self.last_output
     }
 
     /// Grid size: (columns, rows).

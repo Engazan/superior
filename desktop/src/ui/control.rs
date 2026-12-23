@@ -85,14 +85,18 @@ impl Superior {
             }
             "get" => {
                 let (target, session) = self.control_session(id()?)?;
-                Ok(self.control_entry(target, session, cx))
+                let answer = self.control_entry(target, session, cx);
+                self.note_seen(&session.uuid.clone(), params["caller"].as_str());
+                Ok(answer)
             }
             "read" => {
                 let (_, session) = self.control_session(id()?)?;
                 let lines = params["lines"].as_u64().unwrap_or(80).clamp(1, 5000) as usize;
                 let history = params["history"].as_bool().unwrap_or(true);
                 let text = session.term.read(cx).text(lines, history);
-                Ok(json!({ "id": session.uuid, "state": state_name(session.activity(cx)), "text": text }))
+                let answer = json!({ "id": session.uuid, "state": state_name(session.activity(cx)), "text": text });
+                self.note_seen(&session.uuid.clone(), params["caller"].as_str());
+                Ok(answer)
             }
             "prompt" | "keys" => self.control_type(method, id()?, params, cx),
             "start" => self.control_start(params, cx),
@@ -136,6 +140,8 @@ impl Superior {
             "title": detail.map(|d| d.to_string()).unwrap_or_else(|| t.title.to_string()),
             "state": state_name(s.activity(cx)),
             "ready": s.provider.is_none() || s.agent_activity.ready(),
+            "user_typing": t.gate.has_draft(),
+            "queued": self.has_queued(&s.uuid),
             "workspace": target_id(target),
             "workspace_name": workspace_name,
             "cwd": self.state.target_path(target),
@@ -179,7 +185,14 @@ impl Superior {
         if method == "prompt" && !text.trim().is_empty() {
             if let Some(role) = self.control_role(params)? {
                 text = crate::roles::role_prompt(&role, &text);
+                if let Some(lead) = params["caller"].as_str() {
+                    text.push_str(&format!(
+                        "\n\nIf you are stuck, tell your lead: superior agent prompt {} \"...\"",
+                        super::agent_notes::short(lead)
+                    ));
+                }
             }
+            text = self.tag_team_message(id, params["caller"].as_str(), text);
         }
         let (_, session) = self.control_session(id)?;
         let (uuid, term, state) = (session.uuid.clone(), session.term.clone(), session.activity(cx));
@@ -199,16 +212,14 @@ impl Superior {
                     "The agent waits for an answer. Read its screen and answer with agent keys.",
                 ));
             }
-            // A finished turn from before must not count as the end of this one.
-            if let Some(s) = self.panes.values_mut().flat_map(|p| p.sessions.iter_mut()).find(|s| s.uuid == uuid) {
-                s.agent_activity.mark_seen();
-            }
-            term.update(cx, |t, cx| t.submit(&[], &text, cx));
+            let hold = self.queue_prompt(&uuid, text, false, cx);
+            let queued = self.has_queued(&uuid);
+            return Ok(json!({ "id": uuid, "sent": !queued, "queued": queued, "hold_ms": hold.as_millis() as u64 }));
         } else {
             if text.is_empty() || text.len() > 1024 {
                 return Err(Failure::new("bad_request", "Give one or more keys."));
             }
-            term.update(cx, |t, _| t.input(&text));
+            term.update(cx, |t, _| t.agent_keys(&text));
         }
         Ok(json!({ "id": uuid, "sent": true }))
     }
@@ -226,8 +237,7 @@ impl Superior {
                 let Some(session) = session else { return true };
                 let failure = match session.activity(cx) {
                     Activity::Idle | Activity::Done if session.agent_activity.ready() => {
-                        session.agent_activity.mark_seen();
-                        session.term.update(cx, |t, cx| t.submit(&[], &text, cx));
+                        this.queue_prompt(&uuid, text.clone(), true, cx);
                         return true;
                     }
                     Activity::Exited => "The agent exited before it got the task.",

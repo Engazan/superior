@@ -177,6 +177,7 @@ impl Superior {
         let confirming = self.confirm_close == Some(id);
         let maximized = tab.maximized == Some(id);
         let term = session.term.clone();
+        let peeked = self.peek.as_deref() == Some(session.uuid.as_str());
         let t = term.read(cx);
         let (title, detail) = session.titles(&t.title);
         let profile = session.profile.clone();
@@ -218,7 +219,20 @@ impl Superior {
                 .into_any_element()
         });
         let chat = if show_chat { self.render_chat(target, id, window, cx) } else { None };
-        let body = recovery.or(chat).unwrap_or_else(|| term.into_any_element());
+        let body = if peeked {
+            // One terminal has one size: peek shows it now.
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .text_color(theme::fg_muted())
+                .child("Shown in peek")
+                .into_any_element()
+        } else {
+            recovery.or(chat).unwrap_or_else(|| term.into_any_element())
+        };
 
         let header = div()
             .id(("pane-header", id))

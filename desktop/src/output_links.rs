@@ -12,12 +12,17 @@ pub(crate) enum OutputLink {
         path: PathBuf,
         position: Option<(u32, u32)>,
     },
+    /// The id of a Superior pane: Cmd-click opens it in peek.
+    Pane(String),
 }
 
 impl OutputLink {
     pub(crate) fn parse(text: &str, explicit: bool) -> Option<Self> {
         if text.chars().any(char::is_control) {
             return None;
+        }
+        if is_pane_id(text) {
+            return Some(Self::Pane(text.to_ascii_lowercase()));
         }
         if let Ok(url) = Url::parse(text) {
             match url.scheme() {
@@ -207,6 +212,13 @@ pub(crate) fn markdown_link(text: &str) -> Option<(Range<usize>, usize, OutputLi
     Some((1..label_end, label_end + 2 + end, link))
 }
 
+/// A pane id: a UUID (8-4-4-4-12 hex digits).
+fn is_pane_id(text: &str) -> bool {
+    let parts: Vec<&str> = text.split('-').collect();
+    parts.len() == 5
+        && parts.iter().zip([8, 4, 4, 4, 12]).all(|(p, n)| p.len() == n && p.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 pub(crate) fn plain_links(text: &str) -> impl Iterator<Item = (Range<usize>, OutputLink)> + '_ {
     let mut offset = 0;
     text.split_inclusive(char::is_whitespace)
@@ -215,6 +227,8 @@ pub(crate) fn plain_links(text: &str) -> impl Iterator<Item = (Range<usize>, Out
             offset += word.len();
             let trimmed = word.trim_start_matches(['(', '[', '<', '"', '\'', '`']);
             let start = start + word.len() - trimmed.len();
+            // A tag right after a link ends it: "<id></superior>".
+            let trimmed = trimmed.split('<').next().unwrap_or(trimmed);
             let mut token = trimmed
                 .trim_end_matches(|ch: char| ch.is_whitespace() || ".,;!?]>\"'`".contains(ch));
             while token.ends_with(')') && token.matches(')').count() > token.matches('(').count() {
@@ -228,6 +242,17 @@ pub(crate) fn plain_links(text: &str) -> impl Iterator<Item = (Range<usize>, Out
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_uuid_is_a_pane_link() {
+        let id = "a1b2c3d4-0000-4000-8000-00000000abcd";
+        assert_eq!(OutputLink::parse(id, false), Some(OutputLink::Pane(id.into())));
+        let links: Vec<_> = plain_links("See: superior agent read a1b2c3d4-0000-4000-8000-00000000abcd.").collect();
+        assert_eq!(links[0].1, OutputLink::Pane(id.into()));
+        let tagged: Vec<_> = plain_links("read a1b2c3d4-0000-4000-8000-00000000abcd</superior>").collect();
+        assert_eq!(tagged[0].1, OutputLink::Pane(id.into()));
+        assert_ne!(OutputLink::parse("a1b2c3d4", false), Some(OutputLink::Pane("a1b2c3d4".into())));
+    }
 
     #[test]
     fn paths_keep_line_and_column_suffixes() {

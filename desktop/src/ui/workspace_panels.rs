@@ -1,13 +1,9 @@
 use super::{
     side_modules::{ModuleEdge, RightSidebarEdge},
     sidebar_resize::SidebarEdge,
-    widgets::Tooltip,
     AppMode, Superior,
 };
-use crate::{
-    agents::Provider, icons::provider_icon, state::Target, terminal::Activity, theme,
-    workspace_layout::WorkspaceLayout,
-};
+use crate::workspace_layout::WorkspaceLayout;
 use gpui::{div, prelude::*, AnyElement, Context, DragMoveEvent, Window};
 
 pub(super) enum LayoutChange {
@@ -89,120 +85,6 @@ impl Superior {
             .children(left)
             .child(div().flex().flex_1().min_w_0().min_h_0().child(content))
             .children(self.render_right_sidebar(cx))
-            .into_any_element()
-    }
-
-    pub(super) fn waiting_count(&self, cx: &gpui::App) -> usize {
-        self.waiting_sessions(cx).len()
-    }
-
-    fn waiting_sessions<'a>(
-        &'a self,
-        cx: &gpui::App,
-    ) -> Vec<(Target, String, Provider, &'a super::Session)> {
-        let mut sessions = Vec::new();
-        for ws in self
-            .state
-            .visible_ids()
-            .iter()
-            .filter_map(|id| self.state.workspace(id))
-        {
-            let targets = std::iter::once((None, ws.name.clone())).chain(
-                ws.worktrees
-                    .iter()
-                    .map(|wt| (Some(wt.id.clone()), format!("{} · {}", ws.name, wt.branch))),
-            );
-            for (worktree, location) in targets {
-                let target = Target {
-                    workspace: ws.id.clone(),
-                    worktree,
-                };
-                let Some(panes) = self.panes.get(&target) else {
-                    continue;
-                };
-                for session in &panes.sessions {
-                    let Some(provider) = session.provider else {
-                        continue;
-                    };
-                    if session.offline || session.activity(cx) != Activity::Waiting {
-                        continue;
-                    }
-                    sessions.push((target.clone(), location.clone(), provider, session));
-                }
-            }
-        }
-        sessions
-    }
-
-    /// Rows of the agents that wait for input; the list fills its box.
-    pub(super) fn render_waiting_list(&self, cx: &Context<Self>) -> AnyElement {
-        let sessions = self.waiting_sessions(cx);
-        let empty = sessions.is_empty();
-        let rows = sessions
-            .into_iter()
-            .map(|(destination, location, provider, session)| {
-                let (title, detail) = session.titles(&session.term.read(cx).title);
-                let id = session.id;
-                div()
-                    .id(("waiting-agent", id))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap_2()
-                    .rounded_md()
-                    .px_2()
-                    .py_2()
-                    .cursor_pointer()
-                    .hover(|style| style.bg(theme::hover()))
-                    .tooltip(Tooltip::text(format!(
-                        "{}\n{}",
-                        detail.unwrap_or_else(|| title.clone()),
-                        location
-                    )))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if let Some(session) = this.panes.get_mut(&destination).and_then(|panes| {
-                            panes.sessions.iter_mut().find(|session| session.id == id)
-                        }) {
-                            // Approval and choice prompts are shown by the terminal.
-                            session.show_chat = false;
-                            this.focus_pane(&destination, id, window, cx);
-                        }
-                    }))
-                    .child(provider_icon(provider, 14.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().truncate().child(title))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(theme::fg_muted())
-                                    .child(location),
-                            ),
-                    )
-            });
-
-        div()
-            .id("waiting-agents-list")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .px_1()
-            .when(empty, |el| {
-                el.child(
-                    div()
-                        .px_2()
-                        .py_2()
-                        .text_xs()
-                        .text_color(theme::fg_muted())
-                        .child("No agents need input."),
-                )
-            })
-            .children(rows)
             .into_any_element()
     }
 

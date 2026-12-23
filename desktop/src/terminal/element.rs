@@ -25,6 +25,8 @@ pub struct TerminalStyle {
     pub scrollback: usize,
     pub copy_on_select: bool,
     pub padding: f32,
+    /// Box-drawing and block characters as shapes (`sprites`).
+    pub seamless_lines: bool,
 }
 
 fn hsla(c: Rgb) -> Hsla {
@@ -37,6 +39,8 @@ struct Frame {
     rows: Vec<(usize, ShapedLine)>,
     backgrounds: Vec<Bounds<Pixels>>,
     background_colors: Vec<Hsla>,
+    /// Box and block characters drawn as shapes (`sprites`).
+    sprites: Vec<gpui::PaintQuad>,
     cursor: Option<(Bounds<Pixels>, CursorShape)>,
 }
 
@@ -81,6 +85,7 @@ fn prepaint(this: &gpui::Entity<Terminal>, bounds: Bounds<Pixels>, window: &mut 
     let mut texts: Vec<(String, Vec<(usize, RunStyle)>)> = (0..screen).map(|_| (String::new(), Vec::new())).collect();
     let mut backgrounds = Vec::new();
     let mut background_colors = Vec::new();
+    let mut sprites = Vec::new();
     for indexed in content.display_iter {
         let row = indexed.point.line.0 + offset;
         if row < 0 || row as usize >= screen {
@@ -114,6 +119,14 @@ fn prepaint(this: &gpui::Entity<Terminal>, bounds: Bounds<Pixels>, window: &mut 
             ' '
         } else {
             cell.c
+        };
+        let ch = if style.seamless_lines && super::sprites::handles(ch) {
+            let x = bounds.origin.x + cell_width * indexed.point.column.0 as f32;
+            let y = bounds.origin.y + line_height * row as f32;
+            sprites.extend(super::sprites::paint(ch, Bounds::new(point(x, y), size(cell_width, line_height)), fg));
+            ' '
+        } else {
+            ch
         };
         let run = RunStyle {
             color: fg,
@@ -164,12 +177,15 @@ fn prepaint(this: &gpui::Entity<Terminal>, bounds: Bounds<Pixels>, window: &mut 
             (Bounds::new(origin, size(cell_width, line_height)), content.cursor.shape)
         });
 
-    Frame { line_height, cell_width, rows: shaped, backgrounds, background_colors, cursor }
+    Frame { line_height, cell_width, rows: shaped, backgrounds, background_colors, sprites, cursor }
 }
 
 fn paint(bounds: Bounds<Pixels>, frame: Frame, focused: bool, window: &mut Window, cx: &mut App) {
     for (rect, color) in frame.backgrounds.iter().zip(frame.background_colors.iter()) {
         window.paint_quad(fill(*rect, *color));
+    }
+    for sprite in frame.sprites {
+        window.paint_quad(sprite);
     }
     for (row, line) in &frame.rows {
         let origin = point(bounds.origin.x, bounds.origin.y + frame.line_height * *row as f32);

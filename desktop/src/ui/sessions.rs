@@ -73,7 +73,7 @@ impl Superior {
         };
         let record = store::Session {
             id, uuid: uuid.clone(), launch, title, endpoint: spawned.endpoint(), codex_thread: None,
-            show_chat: false, otel_status, agent_activity: AgentActivity::launched(), created_at: crate::usage::now_ms(),
+            show_chat: false, otel_status, agent_activity: AgentActivity::launched(), created_at: crate::usage::now_ms(), lead: None,
         };
         let session = self.bind_session(record, spawned, &target, cwd, cx);
         let term = session.term.clone();
@@ -98,7 +98,7 @@ impl Superior {
         cwd: std::path::PathBuf,
         cx: &mut Context<Self>,
     ) -> Session {
-        let store::Session { id, uuid, launch, title, endpoint, codex_thread, show_chat, otel_status, agent_activity, created_at } = record;
+        let store::Session { id, uuid, launch, title, endpoint, codex_thread, show_chat, otel_status, agent_activity, created_at, .. } = record;
         let offline = spawned.endpoint().is_none();
         let (provider, account, profile, chat) = match &launch {
             Launch::Agent(p) => {
@@ -189,6 +189,11 @@ impl Superior {
             if sessions.is_empty() {
                 continue;
             }
+            for record in &sessions {
+                if let Some(lead) = &record.lead {
+                    self.agent_team.insert(record.uuid.clone(), lead.clone());
+                }
+            }
             let sessions = sessions.into_iter().map(|record| {
                 let spawned = self.attach_saved(&record).unwrap_or_else(|| {
                     terminal::Spawned::offline(record.title.clone(), self.state.settings.scrollback)
@@ -276,7 +281,7 @@ impl Superior {
         let layouts = self.panes.iter().filter(|(_, panes)| !panes.sessions.is_empty())
             .map(|(target, panes)| store::Layout {
                 target: target.clone(),
-                sessions: panes.sessions.iter().map(Session::record).collect(),
+                sessions: panes.sessions.iter().map(|s| store::Session { lead: self.agent_team.get(&s.uuid).cloned(), ..s.record() }).collect(),
                 tabs: panes.tabs.clone(),
                 active_tab: panes.active_tab,
                 tree: panes.tab().and_then(|t| t.tree.clone()),
@@ -369,7 +374,16 @@ impl Superior {
     }
 
     /// Stop a session and drop its pane; keyboard focus is not touched.
+    /// The role agents it started close too.
     pub fn remove_session(&mut self, target: &Target, id: u64, cx: &mut Context<Self>) {
+        let uuid = self.panes.get(target).and_then(|p| p.session(id)).map(|s| s.uuid.clone());
+        self.remove_session_only(target, id, cx);
+        if let Some(uuid) = uuid {
+            self.close_children(&[uuid], cx);
+        }
+    }
+
+    pub(super) fn remove_session_only(&mut self, target: &Target, id: u64, cx: &mut Context<Self>) {
         if let Some(panes) = self.panes.get_mut(target) {
             if let Some(session) = panes.session(id) {
                 session.term.read(cx).stop();
@@ -444,6 +458,7 @@ impl Session {
             otel_status: self.otel_status,
             agent_activity: self.agent_activity.clone(),
             created_at: self.created_at,
+            lead: None,
         }
     }
 

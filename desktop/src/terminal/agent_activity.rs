@@ -1,21 +1,31 @@
 //! Agent states inferred from live terminal titles and the bottom of the screen.
+//! The screen rules live in `agent_rules`.
 
-use super::{activity_from_title, Activity};
-use crate::agents::Provider;
+use super::Activity;
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::Line;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::Term;
 use serde::{Deserialize, Serialize};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// A new agent's screen changes while its CLI starts: no state for this long.
+const STARTUP_GRACE: Duration = Duration::from_secs(3);
+/// A weak sign of the prompt must stay this many checks before a turn ends.
+const READY_CHECKS: u8 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Observation {
     Unknown,
     Working,
     Waiting,
+    /// The CLI shows its prompt: a sure sign (Claude's prompt box, its title).
     Ready,
+    /// A prompt that output can still follow (Codex's composer line).
+    ReadyWeak,
     Interrupted,
+    /// A screen that tells nothing new (a transcript viewer, a picker).
+    Frozen,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -37,6 +47,12 @@ pub(crate) struct AgentActivity {
     /// Input started the current or last turn. A turn without it comes from
     /// the agent itself: a scheduled task, /loop or background work.
     prompted: bool,
+    /// First check of this agent, for the startup grace.
+    #[serde(skip)]
+    first_check: Option<Instant>,
+    /// Weak prompt signs seen in a row while working.
+    #[serde(skip)]
+    weak_ready: u8,
 }
 
 impl AgentActivity {
@@ -66,14 +82,24 @@ impl AgentActivity {
         }
     }
 
+    /// Check the screen when it changed, and again while a weak prompt sign
+    /// waits for confirmation. Nothing is checked in the startup grace.
     pub(super) fn should_inspect(&mut self, generation: u64) -> bool {
-        self.inspected_generation.replace(generation) != Some(generation)
+        let first = *self.first_check.get_or_insert_with(Instant::now);
+        if first.elapsed() < STARTUP_GRACE {
+            return false;
+        }
+        let changed = self.inspected_generation.replace(generation) != Some(generation);
+        changed || self.weak_ready > 0
     }
 
     pub(super) fn observe(&mut self, observation: Observation) {
         // Input in a dialog of a running turn answers it; it starts no turn.
         if self.state == Activity::Waiting && observation != Observation::Waiting && self.turn_started {
             self.input_pending = false;
+        }
+        if observation != Observation::ReadyWeak {
+            self.weak_ready = 0;
         }
         self.state = match observation {
             Observation::Unknown if self.state == Activity::Waiting => {
@@ -83,7 +109,16 @@ impl AgentActivity {
                     Activity::Idle
                 }
             }
-            Observation::Unknown => return,
+            Observation::Unknown | Observation::Frozen => return,
+            Observation::ReadyWeak if self.state == Activity::Working => {
+                self.weak_ready += 1;
+                if self.weak_ready < READY_CHECKS {
+                    return;
+                }
+                self.weak_ready = 0;
+                return self.observe(Observation::Ready);
+            }
+            Observation::ReadyWeak => return self.observe(Observation::Ready),
             Observation::Working => {
                 if !std::mem::replace(&mut self.turn_started, true) {
                     self.prompted = std::mem::take(&mut self.input_pending);
@@ -116,21 +151,6 @@ impl AgentActivity {
     }
 }
 
-fn prompt(line: &str, marker: char) -> bool {
-    let Some(rest) = line.strip_prefix(marker) else {
-        return false;
-    };
-    // A selected numbered option uses the same arrow as Claude's composer.
-    !rest
-        .trim_start()
-        .split_once('.')
-        .is_some_and(|(number, text)| {
-            !number.is_empty()
-                && number.bytes().all(|c| c.is_ascii_digit())
-                && text.starts_with(' ')
-        })
-}
-
 pub(super) fn live_screen<T>(term: &Term<T>) -> Vec<String> {
     let grid = term.grid();
     let displayable = |cell: &alacritty_terminal::term::cell::Cell| {
@@ -145,7 +165,7 @@ pub(super) fn live_screen<T>(term: &Term<T>) -> Vec<String> {
                 .any(|cell| displayable(cell) && cell.c != '\0' && !cell.c.is_whitespace())
         })
         .map_or(0, |row| row + 1);
-    (end.saturating_sub(18)..end)
+    (end.saturating_sub(30)..end)
         .map(|row| {
             (&grid[Line(row as i32)])
                 .into_iter()
@@ -167,222 +187,9 @@ pub(super) fn live_screen<T>(term: &Term<T>) -> Vec<String> {
         .collect()
 }
 
-/// Gemini CLI puts its state in the window title (`ui.dynamicWindowTitle`,
-/// on by default): ✋ Action Required, ✦ <thought> or ⏲ Working…, ◇ Ready.
-/// Without it, the screen shows the dialogs and the "(esc to cancel, 3s)" timer.
-fn detect_gemini(title: &str, lines: &[&str]) -> Observation {
-    match title.trim_start().chars().next() {
-        Some('✋') => return Observation::Waiting,
-        Some('✦' | '⏲') => return Observation::Working,
-        Some('◇') => return Observation::Ready,
-        _ => {}
-    }
-    let recent: Vec<String> = lines.iter().rev().take(14).map(|l| l.to_ascii_lowercase()).collect();
-    let has = |text: &str| recent.iter().any(|l| l.contains(text));
-    if has("waiting for user confirmation") || has("allow execution of") || has("apply this change?") || has("do you trust") {
-        Observation::Waiting
-    } else if has("(esc to cancel, ") {
-        Observation::Working
-    } else if has("type your message") {
-        Observation::Ready
-    } else {
-        Observation::Unknown
-    }
-}
-
-pub(super) fn detect(provider: Provider, title: &str, screen: &[String]) -> Observation {
-    let marker = match provider {
-        Provider::Claude => '❯',
-        Provider::Codex => '›',
-        Provider::Gemini => {
-            let lines: Vec<&str> = screen.iter().map(|line| line.trim()).collect();
-            return detect_gemini(title, &lines);
-        }
-    };
-    let lines: Vec<_> = screen.iter().map(|line| line.trim()).collect();
-    let end = lines
-        .iter()
-        .rposition(|line| !line.is_empty())
-        .map_or(0, |row| row + 1);
-    let lines = &lines[..end];
-    let last_prompt = lines.iter().rposition(|line| prompt(line, marker));
-    let after_prompt = &lines[last_prompt.map_or(0, |row| row + 1)..];
-    let live_dialog = after_prompt.join(" ").to_ascii_lowercase();
-    let has = |text| live_dialog.contains(text);
-    let footer = after_prompt
-        .iter()
-        .rev()
-        .filter(|line| !line.is_empty())
-        .take(6);
-    let has_control = |text: &str| {
-        footer.clone().any(|line| {
-            line.trim_start_matches(['│', '╰'])
-                .trim_start()
-                .to_ascii_lowercase()
-                .starts_with(text)
-        })
-    };
-    let options = after_prompt.iter().any(|line| {
-        let line = line
-            .trim_start_matches(['❯', '›', '>'])
-            .trim_start()
-            .to_ascii_lowercase();
-        line.split_once(". ").is_some_and(|(index, text)| {
-            !index.is_empty()
-                && index.bytes().all(|c| c.is_ascii_digit())
-                && (text.starts_with("yes") || text.starts_with("no"))
-        })
-    });
-    let working_title = activity_from_title(title) == Some(Activity::Working)
-        || (provider == Provider::Codex
-            && title
-                .split_whitespace()
-                .any(|word| word.chars().count() == 1 && "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".contains(word)));
-
-    let waiting = match provider {
-        Provider::Claude => {
-            let confirmation = has("do you want to proceed?")
-                || has("do you want to allow this connection?")
-                || has("run a dynamic workflow?");
-            let form = has("esc to cancel")
-                && (has_control("enter to confirm")
-                    || (has_control("enter to select") && has("to navigate")));
-            let permission = confirmation
-                && options
-                && (has("esc to cancel") || has("bash command") || has("tab to amend"));
-            let mcp_question = has("requests your input")
-                && has("esc to cancel")
-                && has("accept")
-                && has("decline");
-            form || permission || mcp_question
-        }
-        Provider::Gemini => false,
-        Provider::Codex => {
-            title.to_ascii_lowercase().contains("action required")
-                || has_control("press enter to confirm or esc to cancel")
-                || has_control("enter to submit answer")
-                || has_control("enter to submit all")
-                || ((has("allow command?") || has("would you like to run"))
-                    && (options || has("esc to cancel")))
-                || (has("trust this folder?") && has("trust and continue"))
-                || (has("do you trust the contents of this directory?") && options)
-        }
-    };
-    if waiting {
-        return Observation::Waiting;
-    }
-
-    let footer_working = lines.iter().rev().take(6).any(|line| {
-        let line = line.to_ascii_lowercase();
-        let interrupt_hint = line.contains("esc to interrupt")
-            && (line.starts_with("esc to interrupt")
-                || line.ends_with("to interrupt)")
-                || line.starts_with(['⏵', '⏸']));
-        let elapsed_spinner = provider == Provider::Claude
-            && line.starts_with(['✳', '✶', '✻', '✽'])
-            && line
-                .split_once("… (")
-                .is_some_and(|(_, timer)| timer.starts_with(|c: char| c.is_ascii_digit()));
-        interrupt_hint || elapsed_spinner
-    });
-    if working_title || footer_working {
-        return Observation::Working;
-    }
-
-    let interrupted = lines.iter().rev().take(8).any(|line| {
-        let line = line.trim_start_matches(['■', '•']).trim_start();
-        line.starts_with("Conversation interrupted")
-            || line.starts_with("Interrupted · What should Claude do instead?")
-    });
-    if interrupted {
-        return Observation::Interrupted;
-    }
-
-    // A composer is evidence of readiness only near the live footer.
-    let composer = last_prompt.is_some_and(|row| lines.len() - row <= 5);
-    match provider {
-        Provider::Claude if activity_from_title(title) == Some(Activity::Idle) || composer => {
-            Observation::Ready
-        }
-        Provider::Codex if composer => Observation::Ready,
-        _ => Observation::Unknown,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn screen(provider: Provider, title: &str, text: &str) -> Observation {
-        detect(
-            provider,
-            title,
-            &text.lines().map(str::to_owned).collect::<Vec<_>>(),
-        )
-    }
-
-    #[test]
-    fn recognizes_supported_dialogs_and_working_titles() {
-        assert_eq!(
-            screen(
-                Provider::Claude,
-                "✳ Claude Code",
-                "Bash command\nDo you want to proceed?\n❯ 1. Yes\n  2. No\nEsc to cancel"
-            ),
-            Observation::Waiting
-        );
-        assert_eq!(screen(Provider::Claude, "✳ Claude Code", "Choose a migration strategy\n❯ 1. Incremental\nEnter to select · Arrow keys to navigate · Esc to cancel"), Observation::Waiting);
-        assert_eq!(
-            screen(Provider::Codex, "Codex - Action Required", ""),
-            Observation::Waiting
-        );
-        assert_eq!(
-            screen(
-                Provider::Codex,
-                "Codex",
-                "Can I run the tests?\n> 1. Yes (y)\nPress Enter to confirm or Esc to cancel"
-            ),
-            Observation::Waiting
-        );
-        assert_eq!(
-            screen(Provider::Codex, "Codex ⠋", "› Explain this repository"),
-            Observation::Working
-        );
-        assert_eq!(
-            screen(Provider::Claude, "◐ Claude Code", "❯"),
-            Observation::Working
-        );
-    }
-
-    #[test]
-    fn gemini_reads_its_title_and_screen() {
-        assert_eq!(screen(Provider::Gemini, "✋  Action Required (superior)", ""), Observation::Waiting);
-        assert_eq!(screen(Provider::Gemini, "✦  Reading the tests (superior)", ""), Observation::Working);
-        assert_eq!(screen(Provider::Gemini, "⏲  Working… (superior)", ""), Observation::Working);
-        assert_eq!(screen(Provider::Gemini, "◇  Ready (superior)", ""), Observation::Ready);
-        let title = "Gemini CLI (superior)";
-        assert_eq!(screen(Provider::Gemini, title, "Allow execution of [Shell]?\n● 1. Allow once"), Observation::Waiting);
-        assert_eq!(screen(Provider::Gemini, title, "⠋ Thinking... (esc to cancel, 4s)"), Observation::Working);
-        assert_eq!(screen(Provider::Gemini, title, "│ >   Type your message or @path/to/file │"), Observation::Ready);
-        assert_eq!(screen(Provider::Gemini, title, "plain output"), Observation::Unknown);
-    }
-
-    #[test]
-    fn ignores_old_dialogs_and_plain_text() {
-        assert_eq!(screen(Provider::Codex, "Codex", "Press Enter to confirm or Esc to cancel\n• Done\n› New prompt\n  Type / for commands"), Observation::Ready);
-        assert_eq!(
-            screen(
-                Provider::Claude,
-                "✳ Claude Code",
-                "Select model\nEnter to set as default · Esc to cancel\n❯ Sonnet"
-            ),
-            Observation::Ready
-        );
-        assert_eq!(
-            screen(Provider::Codex, "Codex", "I could ask: Allow command?"),
-            Observation::Unknown
-        );
-    }
 
     #[test]
     fn completion_requires_a_turn_and_stays_until_seen() {
@@ -440,34 +247,41 @@ mod tests {
     }
 
     #[test]
+    fn a_weak_prompt_needs_confirmation_and_frozen_screens_change_nothing() {
+        let mut tracker = AgentActivity::default();
+        tracker.observe(Observation::Working);
+        tracker.observe(Observation::ReadyWeak);
+        tracker.observe(Observation::ReadyWeak);
+        assert_eq!(tracker.state(), Activity::Working);
+        tracker.observe(Observation::Frozen);
+        tracker.observe(Observation::ReadyWeak);
+        assert_eq!(tracker.state(), Activity::Working, "a frozen screen resets the count");
+        tracker.observe(Observation::ReadyWeak);
+        tracker.observe(Observation::ReadyWeak);
+        assert_eq!(tracker.state(), Activity::Done);
+        tracker.observe(Observation::Working);
+        tracker.observe(Observation::Ready);
+        assert_eq!(tracker.state(), Activity::Done, "a sure prompt ends the turn at once");
+    }
+
+    #[test]
+    fn the_startup_grace_checks_nothing() {
+        let mut tracker = AgentActivity::default();
+        assert!(!tracker.should_inspect(1));
+        tracker.first_check = Instant::now().checked_sub(STARTUP_GRACE);
+        assert!(tracker.should_inspect(1));
+        assert!(!tracker.should_inspect(1));
+        tracker.weak_ready = 1;
+        assert!(tracker.should_inspect(1), "a weak prompt is checked again");
+    }
+
+    #[test]
     fn interrupted_turn_does_not_finish() {
         let mut tracker = AgentActivity::default();
         tracker.observe(Observation::Working);
-        tracker.observe(screen(
-            Provider::Codex,
-            "Codex",
-            "■ Conversation interrupted\n›",
-        ));
+        tracker.observe(Observation::Interrupted);
         tracker.observe(Observation::Ready);
         assert_eq!(tracker.state(), Activity::Idle);
     }
 
-    #[test]
-    fn finds_dialog_above_blank_rows_in_a_live_terminal() {
-        use alacritty_terminal::event::VoidListener;
-        use alacritty_terminal::term::{test::TermSize, Config};
-        use alacritty_terminal::vte::ansi::Processor;
-
-        let mut term = Term::new(Config::default(), &TermSize::new(100, 40), VoidListener);
-        let mut parser: Processor = Processor::new();
-        parser.advance(
-            &mut term,
-            "Bash command\r\nDo you want to proceed?\r\n❯ 1. Yes\r\n2. No\r\nEsc to cancel"
-                .as_bytes(),
-        );
-        assert_eq!(
-            detect(Provider::Claude, "✳ Claude Code", &live_screen(&term)),
-            Observation::Waiting
-        );
-    }
 }

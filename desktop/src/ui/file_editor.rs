@@ -156,6 +156,12 @@ impl Superior {
                 cx.open_url(url.as_str());
                 return;
             }
+            OutputLink::Pane(uuid) => {
+                if self.find_session(uuid).is_some() {
+                    self.open_peek(uuid, window, cx);
+                }
+                return;
+            }
             OutputLink::File { path, position } => (path, position),
         };
         let Some(root) = self.state.target_path(target) else {

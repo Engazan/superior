@@ -64,6 +64,11 @@ mod workspace_drag;
 mod workspace_layout_settings;
 mod workspace_panels;
 mod worktree_dialog;
+mod delivery;
+mod agent_notes;
+mod alerts;
+mod agents_module;
+mod peek;
 mod docker_dialog;
 
 pub use sessions::store::lock as lock_terminal_layout;
@@ -158,6 +163,14 @@ pub struct Superior {
     /// Agents started with `superior agent start`: pane uuid → (uuid of
     /// the starting pane, role id).
     pub agent_team: HashMap<String, (String, Option<String>)>,
+    /// Prompts waiting to be typed into a pane, by session uuid.
+    deliveries: HashMap<String, std::collections::VecDeque<delivery::Outgoing>>,
+    /// Waits and exits of role agents, for notes to their lead.
+    child_news: HashMap<String, agent_notes::ChildNews>,
+    /// The number shown on the Dock icon.
+    dock_badge: usize,
+    /// The session shown in peek, by uuid.
+    peek: Option<String>,
     /// Size of the terminal area at the last frame; new panes fill it as a grid.
     pub pane_area: std::rc::Rc<std::cell::Cell<(f32, f32)>>,
     /// Tab whose name is being edited in the tab bar.
@@ -318,6 +331,10 @@ impl Superior {
             drop_hint: None,
             confirm_close: None,
             agent_team: HashMap::new(),
+            deliveries: HashMap::new(),
+            child_news: HashMap::new(),
+            dock_badge: 0,
+            peek: None,
             pane_area: std::rc::Rc::new(std::cell::Cell::new(tabs::DEFAULT_AREA)),
             tab_rename: None,
             tab_menu: None,
@@ -381,6 +398,7 @@ impl Superior {
         for id in ids {
             this.sync_worktrees(&id, cx);
         }
+        Self::listen_to_notifications(window, cx);
         this
     }
 
@@ -390,7 +408,7 @@ impl Superior {
             .flatten();
         let mut now = Vec::new();
         // Agents that now wait for input or have finished: phones get a push.
-        let mut news: Vec<(String, crate::terminal::Activity, bool)> = Vec::new();
+        let mut news: Vec<(String, crate::terminal::Activity, bool, bool)> = Vec::new();
         for (target, panes) in &mut self.panes {
             let visible = (active_target.as_ref() == Some(target))
                 .then(|| panes.tab())
@@ -412,7 +430,7 @@ impl Superior {
                 if let Some(provider) = session.provider {
                     let before = session.agent_activity.state();
                     session.term.read(cx).update_agent_activity(provider, &mut session.agent_activity);
-                    if visible == Some(session.id) || self.relay.is_watched(&session.uuid) {
+                    if visible == Some(session.id) || self.relay.is_watched(&session.uuid) || self.peek.as_deref() == Some(session.uuid.as_str()) {
                         session.agent_activity.mark_seen();
                     }
                     self.terminal_layout_dirty |= before != session.agent_activity.state();
@@ -420,7 +438,7 @@ impl Superior {
                 let activity = session.activity(cx);
                 let before = self.activity.iter().find(|(id, _)| *id == session.id).map(|(_, a)| *a);
                 if session.provider.is_some() && before.is_some_and(|b| b != activity) {
-                    news.push((session.uuid.clone(), activity, session.agent_activity.self_started()));
+                    news.push((session.uuid.clone(), activity, session.agent_activity.self_started(), visible == Some(session.id)));
                 }
                 now.push((session.id, activity));
             }
@@ -430,10 +448,17 @@ impl Superior {
         }
         now.sort_by_key(|(id, _)| *id);
         self.poll_chats(cx);
-        for (uuid, activity, self_started) in news {
+        for (uuid, activity, self_started, looking) in news {
+            self.record_child_news(&uuid, activity);
+            if !looking {
+                self.alert(&uuid, activity, self_started, cx);
+            }
             self.relay_notify(&uuid, activity, self_started, cx);
         }
         self.pump_relay(cx);
+        self.pump_notes(cx);
+        self.pump_deliveries(cx);
+        self.update_badge(cx);
         if now != self.activity {
             self.activity = now;
             cx.notify();
@@ -685,6 +710,7 @@ impl Render for Superior {
             .children(self.render_file_finder(cx))
             .children(self.render_worktree_dialog(cx))
             .children(self.render_docker_dialog(cx))
+            .children(self.render_peek(cx))
             .children(self.render_branch_picker(cx))
             .children(self.render_profile_menu(cx))
             .children(self.render_add_project(cx))

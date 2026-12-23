@@ -22,6 +22,7 @@ impl Superior {
             scrollback: s.scrollback,
             copy_on_select: s.copy_on_select,
             padding: s.terminal_padding,
+            seamless_lines: s.seamless_lines,
         }
     }
 

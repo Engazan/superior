@@ -68,7 +68,7 @@ impl SideModule {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::WaitingAgents => "Waiting agents",
+            Self::WaitingAgents => "Agents",
         }
     }
 
@@ -80,7 +80,7 @@ impl SideModule {
 
     pub fn hint(self) -> &'static str {
         match self {
-            Self::WaitingAgents => "Agents that need your input, in all workspaces.",
+            Self::WaitingAgents => "Agents in all workspaces, by state: needs you, done, working, idle.",
         }
     }
 }

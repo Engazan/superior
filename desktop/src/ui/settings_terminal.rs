@@ -168,6 +168,11 @@ impl Superior {
                     file_links,
                 ),
                 setting(
+                    "Seamless lines",
+                    "Draw box and block characters as shapes, so tables and frames have no gaps.",
+                    toggle("seamless-lines", s.seamless_lines).on_click(cx.listener(|this, _, _, cx| this.set_terminal(|s| s.seamless_lines ^= true, cx))),
+                ),
+                setting(
                     "Copy on select",
                     "Selecting text with the mouse copies it at once.",
                     toggle("copy-select", s.copy_on_select).on_click(cx.listener(|this, _, _, cx| this.set_terminal(|s| s.copy_on_select ^= true, cx))),

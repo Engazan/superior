@@ -311,14 +311,17 @@ impl Superior {
         let Some(panes) = self.panes.get_mut(target) else { return };
         let Some(ix) = panes.tab_index(tab) else { return };
         let ids = panes.tabs[ix].ids();
+        let mut closed = Vec::new();
         for session in panes.sessions.iter().filter(|s| ids.contains(&s.id)) {
             session.term.read(cx).stop();
+            closed.push(session.uuid.clone());
         }
         panes.sessions.retain(|s| !ids.contains(&s.id));
         panes.remove_tab_at(ix);
         if self.tab_rename.as_ref().is_some_and(|r| r.tab == tab) {
             self.tab_rename = None;
         }
+        self.close_children(&closed, cx);
         self.save_terminals();
         self.focus_active(window, cx);
         cx.notify();

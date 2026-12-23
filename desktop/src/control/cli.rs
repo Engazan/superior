@@ -304,7 +304,11 @@ fn endpoint() -> Result<Endpoint, Failure> {
 }
 
 /// Send one request to the app and return its result.
-pub(super) fn call(method: &str, params: Value) -> Result<Value, Failure> {
+/// The calling pane goes with every request, so the app knows who asks.
+pub(super) fn call(method: &str, mut params: Value) -> Result<Value, Failure> {
+    if let (Some(map), Ok(pane)) = (params.as_object_mut(), std::env::var(super::ENV_PANE)) {
+        map.entry("caller").or_insert(Value::String(pane));
+    }
     call_at(&endpoint()?, method, params)
 }
 

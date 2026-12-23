@@ -46,6 +46,11 @@ embed-resource = "3.0"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSDockTile"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSThread"] }
+
 [target.'cfg(windows)'.dependencies]
 dunce = "1.0"
 raw-window-handle = "0.6"

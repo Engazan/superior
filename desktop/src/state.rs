@@ -178,6 +178,14 @@ pub struct Settings {
     pub file_links: crate::output_links::FileLinks,
     /// Keyboard shortcuts the user changed (see `shortcuts`).
     pub shortcuts: crate::shortcuts::Overrides,
+    /// Draw box-drawing and block characters as shapes, without gaps.
+    pub seamless_lines: bool,
+    /// A sound when an agent needs you or finishes out of view.
+    pub alert_sound: bool,
+    /// A system notification when an agent needs you or finishes out of view.
+    pub alert_notification: bool,
+    /// The Dock icon shows how many agents wait for you (macOS).
+    pub dock_badge: bool,
 }
 
 /// Default terminal cursor; programs may still change it.
@@ -227,6 +235,10 @@ impl Default for Settings {
             tabs_enabled: true,
             file_links: Default::default(),
             shortcuts: Default::default(),
+            seamless_lines: false,
+            alert_sound: false,
+            alert_notification: false,
+            dock_badge: true,
         }
     }
 }

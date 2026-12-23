@@ -28,10 +28,12 @@ impl Superior {
         let chat = session.chat.as_ref().ok_or_else(|| Failure::new("no_chat", "The pane runs no agent with a session log."))?;
         let state = super::control::state_name(session.activity(cx));
         let text = last_reply(&chat.log.items);
-        let mut answer = json!({ "id": session.uuid, "state": state, "result": text });
+        let uuid = session.uuid.clone();
+        let mut answer = json!({ "id": uuid, "state": state, "result": text });
         if text.is_none() {
             answer["note"] = json!("The agent has no answer yet. Read its screen with agent read.");
         }
+        self.note_seen(&uuid, params["caller"].as_str());
         Ok(answer)
     }
 

@@ -154,7 +154,37 @@ impl Superior {
         let cards: Vec<AnyElement> = Provider::ALL.into_iter().map(|p| self.provider_card(p, cx)).collect();
         let accounts = div().flex().flex_col().gap_3().child(header).children(cards).into_any_element();
 
-        vec![launch, accounts]
+        let alerts = group(
+            "Alerts",
+            Some("When an agent waits for you or finishes while you look at another pane."),
+            vec![
+                setting(
+                    "Play a sound",
+                    "A short system sound: one when an agent waits, another when it is done.",
+                    toggle("alert-sound", s.alert_sound).on_click(cx.listener(|this, _, _, cx| {
+                        this.state.settings.alert_sound ^= true;
+                        this.apply_settings(cx);
+                    })),
+                ),
+                setting(
+                    "Show a notification",
+                    "A system notification with the agent's name. A click opens its pane.",
+                    toggle("alert-notification", s.alert_notification).on_click(cx.listener(|this, _, _, cx| {
+                        this.state.settings.alert_notification ^= true;
+                        this.apply_settings(cx);
+                    })),
+                ),
+                setting(
+                    "Count waiting agents on the Dock icon",
+                    "macOS: a badge with the number of agents that wait for your answer.",
+                    toggle("dock-badge", s.dock_badge).on_click(cx.listener(|this, _, _, cx| {
+                        this.state.settings.dock_badge ^= true;
+                        this.apply_settings(cx);
+                    })),
+                ),
+            ],
+        );
+        vec![launch, alerts, accounts]
     }
 
     fn provider_card(&mut self, provider: Provider, cx: &mut Context<Self>) -> AnyElement {

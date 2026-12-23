@@ -26,6 +26,9 @@ pub struct Session {
     /// Start time in ms since the Unix epoch; 0 for terminals saved before it.
     #[serde(default)]
     pub created_at: i64,
+    /// The agent that started this one, and its role (`superior agent start`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead: Option<(String, Option<String>)>,
 }
 
 #[derive(Serialize, Deserialize)]

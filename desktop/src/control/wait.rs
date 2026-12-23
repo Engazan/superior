@@ -58,11 +58,20 @@ pub(super) fn with_result(mut agent: Value) -> Value {
     agent
 }
 
-/// After a prompt: the agent must start work within 5 s, then settle.
+/// After a prompt: the agent must start work within 5 s of the text going
+/// in, then settle. The user's unfinished draft can hold the text up to 60 s.
 pub(super) fn wait_turn(id: &str, timeout_ms: Option<u64>) -> Result<Value, Error> {
     let started = Instant::now();
     let timeout = timeout_ms.map(Duration::from_millis);
-    let gate = Duration::from_secs(5).min(timeout.unwrap_or(Duration::MAX));
+    let hold = crate::terminal::input_gate::DRAFT_WAIT + Duration::from_secs(1);
+    loop {
+        let agent = call("get", json!({ "id": id }))?;
+        if agent["queued"] != json!(true) || started.elapsed() > hold || timeout.is_some_and(|t| started.elapsed() >= t) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let gate = Duration::from_secs(5).min(timeout.map_or(Duration::MAX, |t| t.saturating_sub(started.elapsed())));
     match wait_for(id, &["working", "waiting", "done"], Some(gate)) {
         Ok(_) => {}
         Err(Error::Server(f)) if f.code == "timeout" => {
