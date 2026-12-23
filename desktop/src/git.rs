@@ -544,7 +544,8 @@ mod tests {
     #[test]
     fn a_delete_error_is_short() {
         let home = crate::state::home_dir();
-        let e = std::io::Error::from_raw_os_error(1);
+        // Same text on every OS: Windows has no "Operation not permitted" for code 1.
+        let e = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "Operation not permitted (os error 1)");
         assert_eq!(delete_error(&home.join("wt/a"), &e), "Operation not permitted: ~/wt/a");
         assert_eq!(delete_error(Path::new("/srv/wt"), &e), "Operation not permitted: /srv/wt");
     }
