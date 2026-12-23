@@ -9,6 +9,14 @@ use crate::projects::{percent, Project};
 use crate::theme;
 use gpui::{deferred, div, prelude::*, px, AnyElement, Context, Div, FontWeight, Hsla, KeyDownEvent, Window};
 
+/// The widest the project page content gets, so wide windows stay readable.
+pub(super) const CONTENT: f32 = 1040.0;
+
+/// A panel over the issues, as wide as the issue list.
+fn centered(panel: AnyElement) -> Div {
+    div().flex().flex_none().justify_center().px_6().pt_4().child(div().w_full().max_w(px(CONTENT)).child(panel))
+}
+
 /// A small count with a coloured dot, such as "12 open".
 fn stat(color: Hsla, text: String) -> Div {
     div()
@@ -154,16 +162,13 @@ impl Superior {
                     })),
             )
             .children(self.projects.more_menu.then(|| self.render_more_menu(project, cx)));
-        div()
+        let pct = percent(progress);
+        let inner = div()
             .flex()
             .flex_col()
-            .flex_none()
             .gap_3()
-            .px_5()
-            .pt_4()
-            .pb_3()
-            .border_b_1()
-            .border_color(theme::edge())
+            .w_full()
+            .max_w(px(CONTENT))
             .child(
                 div()
                     .flex()
@@ -194,14 +199,42 @@ impl Superior {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap_4()
-                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(format!("{} %", percent(progress))))
-                    .child(stat(theme::status(), format!("{open} open")))
-                    .child(stat(closed_color(), format!("{} done", progress.0)))
-                    .child(div().text_sm().text_color(theme::fg_muted()).child(format!("{} issues", progress.1))),
-            )
-            .child(progress_bar(progress, 6.0, project_color(project)))
+                    .gap_x_5()
+                    .gap_y_2()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .flex_grow_1()
+                            .flex_basis(px(220.0))
+                            .child(div().flex_none().text_lg().font_weight(FontWeight::SEMIBOLD).child(format!("{pct} %")))
+                            .child(div().flex_1().child(progress_bar(progress, 8.0, project_color(project)))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap_4()
+                            .child(stat(theme::status(), format!("{open} open")))
+                            .child(stat(closed_color(), format!("{} done", progress.0)))
+                            .child(div().text_sm().text_color(theme::fg_muted()).child(format!("{} issues", progress.1))),
+                    ),
+            );
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .items_center()
+            .px_6()
+            .pt_5()
+            .pb_4()
+            .border_b_1()
+            .border_color(theme::edge())
+            .child(inner)
     }
 
     fn search_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -225,10 +258,6 @@ impl Superior {
             .flex_none()
             .items_center()
             .gap_2()
-            .px_5()
-            .py_2()
-            .border_b_1()
-            .border_color(theme::edge())
             .child(
                 div()
                     .id("project-search")
@@ -281,23 +310,45 @@ impl Superior {
                 rows.push(self.render_implement_menu(issue, window, cx));
             }
         }
-        let list = if project.issues.is_empty() {
-            empty_state("No issues in this project", "Click + Add issues to pick open issues of the repository.").into_any_element()
-        } else if rows.is_empty() {
-            empty_state("No issues match", "Change the search or turn off Hide done.").into_any_element()
-        } else {
-            div().id("project-issues").flex().flex_col().flex_1().overflow_y_scroll().pb_4().children(rows).into_any_element()
-        };
         let toolbar = (!project.issues.is_empty()).then(|| self.render_issue_toolbar(visible.len(), project.issues.len(), window, cx));
+        let list = if project.issues.is_empty() {
+            empty_state("issue", "No issues in this project", "Click + Add issues to pick open issues of the repository.").into_any_element()
+        } else if rows.is_empty() {
+            empty_state("issue", "No issues match", "Change the search or turn off Hide done.").into_any_element()
+        } else {
+            // The last row's line would double the card's own border.
+            div()
+                .flex()
+                .flex_col()
+                .rounded_xl()
+                .border_1()
+                .border_color(theme::edge())
+                .bg(theme::panel())
+                .shadow_xs()
+                .overflow_hidden()
+                .children(rows)
+                .child(div().h(px(1.0)).mt(px(-1.0)).bg(theme::panel()))
+                .into_any_element()
+        };
+        let body = div()
+            .id("project-issues")
+            .flex()
+            .flex_col()
+            .items_center()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px_6()
+            .py_4()
+            .child(div().flex().flex_col().gap_3().w_full().max_w(px(CONTENT)).children(toolbar).child(list));
         div()
             .flex()
             .flex_col()
             .flex_1()
             .min_w_0()
             .child(self.render_project_header(project, cx))
-            .children(self.render_import(window, cx))
-            .children(self.render_issue_picker(&project.id, window, cx))
-            .children(toolbar)
-            .child(list)
+            .children(self.render_import(window, cx).map(centered))
+            .children(self.render_issue_picker(&project.id, window, cx).map(centered))
+            .child(body)
     }
 }

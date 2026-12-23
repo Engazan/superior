@@ -40,8 +40,8 @@ pub(super) fn closed_color() -> Hsla {
 
 pub(super) use super::super::widgets::primary;
 
-/// A centered message with a hint under it.
-pub(super) fn empty_state(title: &str, hint: &str) -> Div {
+/// A centered icon and message with a hint under it.
+pub(super) fn empty_state(glyph: &'static str, title: &str, hint: &str) -> Div {
     div()
         .flex_1()
         .flex()
@@ -49,7 +49,18 @@ pub(super) fn empty_state(title: &str, hint: &str) -> Div {
         .items_center()
         .justify_center()
         .gap_1()
-        .p_6()
+        .p_8()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(44.0))
+                .mb_2()
+                .rounded_xl()
+                .bg(theme::hover())
+                .child(icon(glyph, 20.0, theme::fg_muted())),
+        )
         .child(div().text_base().font_weight(FontWeight::MEDIUM).text_color(theme::fg_dim()).child(title.to_string()))
         .child(div().text_sm().text_color(theme::fg_muted()).child(hint.to_string()))
 }
@@ -177,7 +188,7 @@ impl Superior {
 
     pub(in crate::ui) fn render_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some((integration, full_name)) = self.active_forge() else {
-            return empty_state("This workspace is not linked to a repository.", "Link it in Settings → Integrations.")
+            return empty_state("plug", "This workspace is not linked to a repository.", "Link it in Settings → Integrations.")
                 .bg(theme::panel())
                 .into_any_element();
         };
@@ -205,7 +216,19 @@ impl Superior {
             .child(forge_mark(integration.forge, 14.0, theme::fg_muted()))
             .child(div().text_sm().text_color(theme::fg_muted()).child(full_name))
             .child(div().flex_1())
-            .child(div().text_xs().truncate().text_color(if p.error.is_some() { theme::danger() } else { theme::fg_muted() }).child(status))
+            .child(match p.error.is_some() {
+                true => div()
+                    .min_w_0()
+                    .truncate()
+                    .px_2()
+                    .py_0p5()
+                    .rounded_full()
+                    .bg(theme::danger_bg())
+                    .text_xs()
+                    .text_color(theme::danger())
+                    .child(status),
+                false => div().min_w_0().truncate().text_xs().text_color(theme::fg_muted()).child(status),
+            })
             .child(
                 div()
                     .id("projects-refresh")
@@ -222,7 +245,7 @@ impl Superior {
         let open = self.open_project().cloned();
         let detail = match &open {
             Some(project) => self.render_project_detail(project, window, cx),
-            None => empty_state("No project yet", "Type a name at the bottom left, for example BlackArea, then press Enter."),
+            None => empty_state("project", "No project yet", "Type a name at the bottom left, for example BlackArea, then press Enter."),
         };
         div()
             .flex()

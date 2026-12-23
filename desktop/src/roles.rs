@@ -200,6 +200,7 @@ mod tests {
             dir: "/h".into(),
             builtin,
             show_usage: true,
+            model: None,
         }
     }
 

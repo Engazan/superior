@@ -79,6 +79,11 @@ pub struct ProjectsView {
     pub menu_branch_error: Option<&'static str>,
     /// The role picked in the Implement panel.
     pub menu_role: Option<String>,
+    /// Model for the agent; empty uses the CLI's default.
+    pub menu_model: TextField,
+    pub menu_model_focus: FocusHandle,
+    /// Models to offer for the account of the Implement panel.
+    pub menu_models: Vec<String>,
     /// (workspace, issue) → pane uuid of the agent started for the issue.
     pub agents: HashMap<(String, u64), String>,
 }
@@ -113,6 +118,9 @@ impl ProjectsView {
             menu_branch_focus: cx.focus_handle(),
             menu_branch_error: None,
             menu_role: None,
+            menu_model: TextField::default(),
+            menu_model_focus: cx.focus_handle(),
+            menu_models: Vec::new(),
             agents: HashMap::new(),
         }
     }

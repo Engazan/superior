@@ -195,6 +195,10 @@ fn build_process_spec(
                 command.push(' ');
                 command.push_str(profile.provider.skip_permissions_flag());
             }
+            if let Some(model) = profile.model.as_deref().filter(|m| valid_model(m)) {
+                // Single quotes keep `[1m]` literal in POSIX shells and PowerShell.
+                command.push_str(&format!(" --model '{model}'"));
+            }
             if profile.provider == Provider::Codex {
                 // Ask the TUI to include its thread label so panes in the
                 // same directory can be identified without guessing by time.
@@ -219,6 +223,41 @@ fn build_process_spec(
             ProcessSpec { program: shell, args, env, title: profile.label(), windows_verbatim_args: false }
         }
     }
+}
+
+/// A model name the CLIs accept: an alias or a full id such as
+/// `claude-opus-5-5[1m]`. Nothing a shell could read as code.
+pub fn valid_model(model: &str) -> bool {
+    !model.is_empty()
+        && model.len() <= 100
+        && model.chars().all(|c| c.is_ascii_alphanumeric() || "-._:/[]@".contains(c))
+}
+
+/// Short model names to offer for `profile`, best first. Claude Code takes
+/// aliases; Codex lists its models in a cache in the account's folder.
+pub fn model_suggestions(profile: &AgentProfile) -> Vec<String> {
+    match profile.provider {
+        Provider::Claude => ["fable", "opus", "sonnet", "haiku"].map(String::from).to_vec(),
+        Provider::Codex => std::fs::read_to_string(profile.data_dir().join("models_cache.json"))
+            .map(|text| codex_models(&text))
+            .unwrap_or_default(),
+        Provider::Gemini => Vec::new(),
+    }
+}
+
+/// The models Codex shows in its own picker, by priority.
+fn codex_models(cache: &str) -> Vec<String> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(cache) else { return Vec::new() };
+    let mut models: Vec<(i64, String)> = value["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["visibility"] == "list")
+        .filter_map(|m| Some((m["priority"].as_i64().unwrap_or(i64::MAX), m["slug"].as_str()?.to_string())))
+        .filter(|(_, slug)| valid_model(slug))
+        .collect();
+    models.sort();
+    models.into_iter().map(|(_, slug)| slug).take(6).collect()
 }
 
 fn interactive_shell(shell: String, title: Option<String>, env: HashMap<String, String>) -> ProcessSpec {
@@ -257,6 +296,7 @@ mod tests {
             dir: PathBuf::from("/h/.claude-work"),
             builtin,
             show_usage: true,
+            model: None,
         }
     }
 
@@ -268,6 +308,24 @@ mod tests {
         assert_eq!(spec.env.get("CLAUDE_CONFIG_DIR").map(String::as_str), Some("/h/.claude-work"));
         assert!(spec.args[3].starts_with("claude --dangerously-skip-permissions;"));
         assert_eq!(spec.title, "Claude · work");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_chosen_model_goes_to_the_cli() {
+        let settings = Settings { shell: Some("/bin/zsh".into()), skip_permissions: false, ..Settings::default() };
+        let chosen = AgentProfile { model: Some("claude-opus-5-5[1m]".into()), ..profile(true) };
+        let spec = process_spec(&Launch::Agent(chosen), &settings, None);
+        assert!(spec.args[3].starts_with("claude --model 'claude-opus-5-5[1m]';"));
+        let unsafe_name = AgentProfile { model: Some("x'; rm -rf ~".into()), ..profile(true) };
+        assert!(process_spec(&Launch::Agent(unsafe_name), &settings, None).args[3].starts_with("claude;"));
+    }
+
+    #[test]
+    fn codex_offers_its_listed_models_by_priority() {
+        let cache = r#"{"models":[{"slug":"b","priority":2,"visibility":"list"},{"slug":"hidden","priority":0,"visibility":"hide"},{"slug":"a","priority":1,"visibility":"list"}]}"#;
+        assert_eq!(codex_models(cache), ["a", "b"]);
+        assert!(codex_models("not json").is_empty());
     }
 
     #[test]

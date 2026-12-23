@@ -161,7 +161,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn profile(id: &str) -> AgentProfile {
-        AgentProfile { id: id.into(), provider: Provider::Claude, name: id.into(), dir: PathBuf::new(), builtin: false, show_usage: true }
+        AgentProfile { id: id.into(), provider: Provider::Claude, name: id.into(), dir: PathBuf::new(), builtin: false, show_usage: true, model: None }
     }
 
     #[test]

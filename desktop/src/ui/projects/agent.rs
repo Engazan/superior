@@ -9,7 +9,8 @@ use super::Place;
 use crate::git::{self, WorktreeBranch};
 use crate::state::Target;
 use std::path::{Path, PathBuf};
-use crate::agents::Launch;
+use crate::agents::{self, Launch, Provider};
+use crate::state::AgentProfile;
 use crate::control::MAX_PROMPT;
 use crate::forge::dashboard::{self, Item, ItemState, Kind};
 use crate::forge::secrets;
@@ -62,6 +63,8 @@ pub(in crate::ui) struct IssueStart {
     pub place: Place,
     /// Branch for `Place::NewWorktree`.
     pub branch: String,
+    /// Model in place of the CLI's default.
+    pub model: Option<String>,
 }
 
 /// The name of an issue's tab, such as `#12 Fix the login`.
@@ -128,7 +131,36 @@ impl Superior {
             roles.iter().find(|r| r.id == roles::ORCHESTRATOR).or_else(|| roles.first()).map(|r| r.id.clone());
         let title = self.open_project().and_then(|p| p.issues.iter().find(|i| i.id == issue)).map(|i| i.title.clone());
         self.projects.menu_branch.text = issue_branch(issue, &title.unwrap_or_default());
+        self.projects.menu_model = Default::default();
+        self.implement_account_changed(None);
         cx.notify();
+    }
+
+    /// The account the Implement panel starts: the picked one, else the role's.
+    pub(super) fn implement_account(&self) -> Option<&AgentProfile> {
+        let profiles = &self.state.profiles;
+        if let Some(id) = &self.projects.menu_profile {
+            return profiles.iter().find(|p| &p.id == id);
+        }
+        let role = self.projects.menu_role.as_ref().and_then(|id| self.state.agent_roles.iter().find(|r| &r.id == id))?;
+        roles::profile_for(role, profiles)
+    }
+
+    /// After a new account or role: load its models, and forget a model
+    /// typed for another CLI (`before` is the provider it was for).
+    pub(super) fn implement_account_changed(&mut self, before: Option<Provider>) {
+        let account = self.implement_account().cloned();
+        if before.is_some() && account.as_ref().map(|a| a.provider) != before {
+            self.projects.menu_model = Default::default();
+        }
+        self.projects.menu_models = account.as_ref().map(agents::model_suggestions).unwrap_or_default();
+    }
+
+    pub(super) fn implement_model_key(&mut self, event: &gpui::KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.projects.menu_model.key(&event.keystroke, cx) {
+            cx.stop_propagation();
+            cx.notify();
+        }
     }
 
     pub(super) fn implement_branch_key(&mut self, event: &gpui::KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -151,7 +183,9 @@ impl Superior {
         self.projects.menu = None;
         let place = std::mem::replace(&mut self.projects.menu_place, Place::Current);
         let Some(active) = self.state.active_target() else { return };
-        let start = IssueStart { workspace: active.workspace.clone(), issue, role, profile: self.projects.menu_profile.take(), place, branch };
+        let model = Some(self.projects.menu_model.text.trim().to_string()).filter(|m| !m.is_empty());
+        let start =
+            IssueStart { workspace: active.workspace.clone(), issue, role, profile: self.projects.menu_profile.take(), place, branch, model };
         let window = window.window_handle();
         self.start_issue_agent(start, Some(active), cx, move |this, result, cx| {
             match result {
@@ -178,11 +212,12 @@ impl Superior {
         cx: &mut Context<Self>,
         done: impl FnOnce(&mut Self, Result<String, String>, &mut Context<Self>) + 'static,
     ) {
-        let IssueStart { workspace, issue, role, profile: chosen, place, branch } = start;
+        let IssueStart { workspace, issue, role, profile: chosen, place, branch, model } = start;
         let profiles = self.state.profiles.clone();
         let profile = chosen
             .and_then(|id| profiles.iter().find(|p| p.id == id).cloned())
-            .or_else(|| roles::profile_for(&role, &profiles).cloned());
+            .or_else(|| roles::profile_for(&role, &profiles).cloned())
+            .map(|profile| AgentProfile { model: model.filter(|m| agents::valid_model(m)), ..profile });
         let (Some(profile), Some((integration, repo)), Some(ws)) =
             (profile, self.forge_for(&workspace), self.state.workspace(&workspace))
         else {

@@ -223,7 +223,7 @@ impl Superior {
             let own = msg["worktree"] == json!(true);
             let branch = msg["branch"].as_str().map(str::trim).filter(|b| !b.is_empty()).map(str::to_string).unwrap_or_else(|| issue_branch(issue.id, &issue.title));
             let place = if own { Place::NewWorktree } else { Place::Current };
-            Ok(IssueStart { workspace, issue, role, profile, place, branch })
+            Ok(IssueStart { workspace, issue, role, profile, place, branch, model: None })
         })();
         let start = match start {
             Ok(start) => start,

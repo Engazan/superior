@@ -68,6 +68,9 @@ pub struct AgentProfile {
     pub builtin: bool,
     #[serde(default = "yes")]
     pub show_usage: bool,
+    /// Model for this launch only (`--model`); `None` uses the CLI's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// A named shell command available in the terminal launcher.
@@ -392,6 +395,7 @@ impl AppState {
                         dir: provider.default_dir(),
                         builtin: true,
                         show_usage: true,
+                        model: None,
                     },
                 );
             }
@@ -549,6 +553,7 @@ impl AppState {
             dir,
             builtin: false,
             show_usage: true,
+            model: None,
         });
         self.normalize();
         Ok(())

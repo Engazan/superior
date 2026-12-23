@@ -56,11 +56,13 @@ impl Superior {
             .group(ROW)
             .flex()
             .items_center()
-            .gap_2()
-            .mx_3()
-            .px_2()
+            .gap_3()
+            .min_h(px(46.0))
+            .pl_2()
+            .pr_3()
             .py_1p5()
-            .rounded_md()
+            .border_b_1()
+            .border_color(theme::edge())
             .when(menu_open, |el| el.bg(theme::accent_bg()))
             .when(!menu_open, |el| el.hover(|s| s.bg(theme::hover())))
             .on_drag(drag, |drag, _, _, cx| cx.new(|_| IssuePreview(drag.title.clone())))
@@ -70,26 +72,25 @@ impl Superior {
             }))
             .child(
                 div()
-                    .w(px(14.0))
-                    .flex_none()
-                    .text_xs()
-                    .text_color(theme::fg_muted())
-                    .cursor_grab()
-                    .invisible()
-                    .group_hover(ROW, |s| s.visible())
-                    .child("⋮⋮"),
-            )
-            .child(
-                div()
-                    .w(px(22.0))
-                    .flex_none()
+                    .relative()
                     .flex()
+                    .flex_none()
+                    .items_center()
                     .justify_end()
+                    .w(px(34.0))
                     .text_xs()
                     .text_color(theme::fg_muted())
-                    .child(format!("{position}.")),
+                    .child(div().group_hover(ROW, |s| s.invisible()).child(position.to_string()))
+                    .child(
+                        div()
+                            .absolute()
+                            .cursor_grab()
+                            .invisible()
+                            .group_hover(ROW, |s| s.visible())
+                            .child("⋮⋮"),
+                    ),
             )
-            .child(icon(glyph, 15.0, color))
+            .child(icon(glyph, 16.0, color))
             .child(
                 div()
                     .id(("project-issue-open", id as usize))
@@ -101,15 +102,17 @@ impl Superior {
                     .cursor_pointer()
                     .tooltip(Tooltip::text("Open the issue in the browser"))
                     .on_click(move |_, _, cx| cx.open_url(&url))
-                    .child(div().flex_none().text_xs().font_family(theme::mono()).text_color(theme::fg_muted()).child(format!("#{id}")))
                     .child(
                         div()
                             .min_w_0()
                             .truncate()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
                             .hover(|s| s.underline())
                             .when(issue.closed, |el| el.text_color(theme::fg_muted()).line_through())
                             .child(issue.title.clone()),
-                    ),
+                    )
+                    .child(div().flex_none().text_xs().font_family(theme::mono()).text_color(theme::fg_muted()).child(format!("#{id}"))),
             )
             .when(missing, |el| el.child(div().flex_none().text_xs().text_color(theme::danger()).child("Not found")))
             .children(agent)
@@ -121,12 +124,23 @@ impl Superior {
                     .gap_1()
                     .when(!pinned, |el| el.invisible().group_hover(ROW, |s| s.visible()))
                     .child(
-                        button(("project-issue-implement", id as usize), if menu_open { "▾ Implement" } else { "▶ Implement" })
+                        div()
+                            .id(("project-issue-implement", id as usize))
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .h(px(26.0))
+                            .px_2p5()
+                            .rounded_md()
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
-                            .border_1()
-                            .border_color(if menu_open { theme::accent() } else { theme::edge() })
-                            .bg(theme::panel())
+                            .cursor_pointer()
+                            .when(menu_open, |el| el.bg(theme::accent()).text_color(gpui::white()))
+                            .when(!menu_open, |el| {
+                                el.border_1().border_color(theme::edge()).bg(theme::panel()).text_color(theme::fg()).hover(|s| s.border_color(theme::accent()))
+                            })
+                            .child(icon("square-play", 12.0, if menu_open { gpui::white() } else { theme::accent() }))
+                            .child("Implement")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.toggle_implement_menu(id, cx);
