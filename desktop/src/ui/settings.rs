@@ -144,7 +144,6 @@ impl Superior {
         let header = div()
             .flex_none()
             .w_full()
-            .bg(theme::bar())
             .border_b_1()
             .border_color(theme::edge())
             .child(
@@ -176,7 +175,7 @@ impl Superior {
             .min_h_0()
             .min_w_0()
             .child(self.render_settings_nav(fit.rail, cx))
-            .child(div().flex().flex_col().flex_1().min_w_0().min_h_0().bg(theme::bar()).child(header).child(page))
+            .child(div().flex().flex_col().flex_1().min_w_0().min_h_0().bg(theme::app_fill()).child(header).child(page))
             .into_any_element()
     }
 }
