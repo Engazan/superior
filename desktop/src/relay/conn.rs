@@ -29,17 +29,26 @@ const PING_EVERY: Duration = Duration::from_secs(20);
 /// the Mac slept or the network changed): drop it and connect again.
 const SILENCE_LIMIT: Duration = Duration::from_secs(50);
 
+/// How long the loop sleeps when there is nothing to read or send.
+const IDLE: Duration = Duration::from_millis(15);
+
 fn connect(url: &str, hello: &str) -> Result<Socket, String> {
     let parsed = url::Url::parse(url).map_err(|e| e.to_string())?;
     let host = parsed.host_str().ok_or("no host")?.to_string();
     let port = parsed.port_or_known_default().ok_or("no port")?;
     let tcp = TcpStream::connect((host.as_str(), port)).map_err(|e| format!("Cannot reach the relay: {e}"))?;
     tcp.set_nodelay(true).ok();
-    let control = tcp.try_clone().map_err(|e| e.to_string())?;
     let (mut ws, _) = tungstenite::client_tls_with_config(url, tcp, None, None).map_err(|e| format!("Relay handshake failed: {e}"))?;
-    // Short reads let the loop also send queued frames.
-    control.set_read_timeout(Some(Duration::from_millis(40))).ok();
     ws.send(Message::text(hello)).map_err(|e| e.to_string())?;
+    // A read must never block, or queued frames wait for the next frame
+    // from the relay. Set this on the socket that the TLS stream reads: a
+    // read timeout on a `try_clone` copy does not reach it on Windows.
+    let socket = match ws.get_ref() {
+        tungstenite::stream::MaybeTlsStream::Plain(tcp) => tcp,
+        tungstenite::stream::MaybeTlsStream::Rustls(tls) => tls.get_ref(),
+        _ => return Err("Unsupported relay stream.".into()),
+    };
+    socket.set_nonblocking(true).map_err(|e| e.to_string())?;
     Ok(ws)
 }
 
@@ -69,6 +78,7 @@ pub fn run(url: String, hello: String, commands: Receiver<Command>, events: Unbo
         let mut last_seen = Instant::now();
         let mut last_ping = Instant::now();
         let reason = loop {
+            let mut idle = false;
             match ws.read() {
                 Ok(Message::Text(text)) => {
                     last_seen = Instant::now();
@@ -76,7 +86,7 @@ pub fn run(url: String, hello: String, commands: Receiver<Command>, events: Unbo
                 }
                 Ok(Message::Close(_)) => break "The relay closed the connection.".to_string(),
                 Ok(_) => last_seen = Instant::now(),
-                Err(e) if would_block(&e) => {}
+                Err(e) if would_block(&e) => idle = true,
                 Err(e) => break format!("Relay connection lost: {e}"),
             }
             if last_seen.elapsed() > SILENCE_LIMIT {
@@ -94,6 +104,7 @@ pub fn run(url: String, hello: String, commands: Receiver<Command>, events: Unbo
             loop {
                 match commands.try_recv() {
                     Ok(Command::Frame(frame)) => {
+                        idle = false;
                         if let Err(e) = ws.write(Message::text(frame)) {
                             if !would_block(&e) {
                                 break;
@@ -117,6 +128,9 @@ pub fn run(url: String, hello: String, commands: Receiver<Command>, events: Unbo
                     break format!("Relay connection lost: {e}");
                 }
             }
+            if idle {
+                std::thread::sleep(IDLE);
+            }
         };
         let _ = events.unbounded_send(Event::Closed(reason));
         if wait(&commands, delay) {
@@ -136,4 +150,36 @@ fn wait(commands: &Receiver<Command>, delay: Duration) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    /// A frame queued while the relay sends nothing must still go out at
+    /// once: the relay answers an invite only after it gets it.
+    #[test]
+    fn queued_frames_go_out_while_the_relay_is_quiet() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let relay = std::thread::spawn(move || {
+            let (tcp, _) = listener.accept().unwrap();
+            let mut ws = tungstenite::accept(tcp).unwrap();
+            let hello = ws.read().unwrap().into_text().unwrap().to_string();
+            let invite = ws.read().unwrap().into_text().unwrap().to_string();
+            (hello, invite)
+        });
+        let (commands, command_rx) = std::sync::mpsc::channel();
+        let (events, mut event_rx) = futures::channel::mpsc::unbounded();
+        let client = std::thread::spawn(move || run(url, "hello".into(), command_rx, events));
+        assert!(matches!(futures::executor::block_on(futures::StreamExt::next(&mut event_rx)), Some(Event::Open)));
+        let sent = Instant::now();
+        commands.send(Command::Frame("invite".into())).unwrap();
+        let (hello, invite) = relay.join().unwrap();
+        assert_eq!((hello.as_str(), invite.as_str()), ("hello", "invite"));
+        assert!(sent.elapsed() < Duration::from_secs(2), "the frame waited {:?}", sent.elapsed());
+        commands.send(Command::Stop).unwrap();
+        client.join().unwrap();
+    }
 }
