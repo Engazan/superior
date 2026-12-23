@@ -156,11 +156,12 @@ impl Superior {
     /// Ask the relay to push "waiting" or "done" to the phones. The push has
     /// no terminal text: only the default text, or the user's own text with
     /// the workspace and terminal names. The relay does not send it to a
-    /// connected phone.
-    pub(super) fn relay_notify(&mut self, session: &str, activity: crate::terminal::Activity, cx: &gpui::App) {
+    /// connected phone. A turn the agent started itself (a scheduled task,
+    /// /loop) pushes "done" only when the user turned that on.
+    pub(super) fn relay_notify(&mut self, session: &str, activity: crate::terminal::Activity, self_started: bool, cx: &gpui::App) {
         let (kind, title, body) = match activity {
             crate::terminal::Activity::Waiting => ("waiting", 0, 1),
-            crate::terminal::Activity::Done => ("done", 2, 3),
+            crate::terminal::Activity::Done if !self_started || self.relay.config.notify_self_started => ("done", 2, 3),
             _ => return,
         };
         let targets = self.relay.push_targets(session);
@@ -196,6 +197,12 @@ impl Superior {
 
     pub fn relay_set_notify(&mut self, notify: bool, cx: &mut Context<Self>) {
         self.relay.config.notify = notify;
+        store::save(&self.relay.config);
+        cx.notify();
+    }
+
+    pub fn relay_set_notify_self_started(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.relay.config.notify_self_started = on;
         store::save(&self.relay.config);
         cx.notify();
     }

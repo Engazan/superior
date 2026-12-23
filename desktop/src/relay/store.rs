@@ -37,6 +37,9 @@ pub struct RelayConfig {
     /// Push to phones when an agent waits or is done.
     #[serde(default = "yes")]
     pub notify: bool,
+    /// Also push "done" after a turn the agent started itself.
+    #[serde(default)]
+    pub notify_self_started: bool,
     /// The user's own push text; empty lines keep the default text.
     #[serde(default)]
     pub push_text: PushText,
@@ -102,6 +105,7 @@ impl RelayConfig {
             host_token: super::crypto::random_secret(),
             devices: Vec::new(),
             notify: true,
+            notify_self_started: false,
             push_text: PushText::default(),
         }
     }

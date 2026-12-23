@@ -280,6 +280,14 @@ impl Superior {
                 },
             ]
             .into_iter()
+            .chain(self.relay.config.notify.then(|| {
+                let on = r.config.notify_self_started;
+                setting(
+                    "Notify about turns the agent starts",
+                    "Scheduled tasks, /loop and background work. When off, \"done\" comes only after your input.",
+                    toggle("relay-notify-self", on).on_click(cx.listener(move |this, _, _, cx| this.relay_set_notify_self_started(!on, cx))),
+                )
+            }))
             .chain(self.relay.config.notify.then(|| self.render_push_text(window, cx)))
             .collect(),
         );

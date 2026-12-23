@@ -258,6 +258,7 @@ impl Terminal {
     }
 
     pub(crate) fn update_agent_activity(&self, provider: Provider, tracker: &mut AgentActivity) {
+        tracker.note_input(self.last_input);
         if !self.replay_finished || self.exited.is_some() || !tracker.should_inspect(self.generation) {
             return;
         }

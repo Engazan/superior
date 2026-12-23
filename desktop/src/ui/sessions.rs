@@ -8,7 +8,7 @@ use crate::chat::ChatLog;
 use super::tab_place::TabPlace;
 use crate::panes::Direction;
 use crate::state::Target;
-use crate::terminal::{self, daemon, Activity, Terminal};
+use crate::terminal::{self, agent_activity::AgentActivity, daemon, Activity, Terminal};
 use gpui::{App, AppContext, Context, Entity, SharedString, Window};
 use uuid::Uuid;
 
@@ -73,7 +73,7 @@ impl Superior {
         };
         let record = store::Session {
             id, uuid: uuid.clone(), launch, title, endpoint: spawned.endpoint(), codex_thread: None,
-            show_chat: false, otel_status, agent_activity: Default::default(), created_at: crate::usage::now_ms(),
+            show_chat: false, otel_status, agent_activity: AgentActivity::launched(), created_at: crate::usage::now_ms(),
         };
         let session = self.bind_session(record, spawned, &target, cwd, cx);
         let term = session.term.clone();

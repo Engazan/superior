@@ -7,6 +7,7 @@ use alacritty_terminal::index::Line;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::Term;
 use serde::{Deserialize, Serialize};
+use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Observation {
@@ -27,6 +28,15 @@ pub(crate) struct AgentActivity {
     /// The CLI showed its input prompt at least once.
     #[serde(skip)]
     ready: bool,
+    /// Input (keys, chat, phone, `superior agent send`) or a launch prompt
+    /// arrived after the last turn started.
+    #[serde(skip)]
+    input_pending: bool,
+    #[serde(skip)]
+    input_seen: Option<Instant>,
+    /// Input started the current or last turn. A turn without it comes from
+    /// the agent itself: a scheduled task, /loop or background work.
+    prompted: bool,
 }
 
 impl AgentActivity {
@@ -38,11 +48,33 @@ impl AgentActivity {
         self.ready
     }
 
+    /// A new agent: its first turn runs the prompt it was started with.
+    pub fn launched() -> Self {
+        Self { input_pending: true, ..Self::default() }
+    }
+
+    /// The agent started the current or last turn itself, without input.
+    pub fn self_started(&self) -> bool {
+        !self.prompted
+    }
+
+    /// Note the time of the terminal's last input.
+    pub(super) fn note_input(&mut self, last_input: Option<Instant>) {
+        if last_input.is_some() && last_input != self.input_seen {
+            self.input_seen = last_input;
+            self.input_pending = true;
+        }
+    }
+
     pub(super) fn should_inspect(&mut self, generation: u64) -> bool {
         self.inspected_generation.replace(generation) != Some(generation)
     }
 
     pub(super) fn observe(&mut self, observation: Observation) {
+        // Input in a dialog of a running turn answers it; it starts no turn.
+        if self.state == Activity::Waiting && observation != Observation::Waiting && self.turn_started {
+            self.input_pending = false;
+        }
         self.state = match observation {
             Observation::Unknown if self.state == Activity::Waiting => {
                 if self.turn_started {
@@ -53,7 +85,9 @@ impl AgentActivity {
             }
             Observation::Unknown => return,
             Observation::Working => {
-                self.turn_started = true;
+                if !std::mem::replace(&mut self.turn_started, true) {
+                    self.prompted = std::mem::take(&mut self.input_pending);
+                }
                 Activity::Working
             }
             Observation::Waiting => Activity::Waiting,
@@ -371,6 +405,38 @@ mod tests {
         assert!(tracker.mark_seen());
         tracker.observe(Observation::Ready);
         assert_eq!(tracker.state(), Activity::Idle);
+    }
+
+    #[test]
+    fn a_turn_without_input_is_self_started() {
+        let input = Instant::now();
+        let mut tracker = AgentActivity::launched();
+        tracker.observe(Observation::Working);
+        tracker.observe(Observation::Ready);
+        assert_eq!(tracker.state(), Activity::Done);
+        assert!(!tracker.self_started(), "the launch prompt starts the first turn");
+
+        // A scheduled task fires: no input since the last turn.
+        tracker.observe(Observation::Working);
+        tracker.observe(Observation::Ready);
+        assert!(tracker.self_started());
+
+        // The user answers a dialog in a self-started turn: still self-started.
+        tracker.observe(Observation::Working);
+        tracker.observe(Observation::Waiting);
+        tracker.note_input(Some(input));
+        tracker.observe(Observation::Working);
+        tracker.observe(Observation::Ready);
+        assert!(tracker.self_started());
+        tracker.observe(Observation::Working);
+        assert!(tracker.self_started(), "the answer does not start the next turn");
+        tracker.observe(Observation::Ready);
+
+        // The user types a prompt.
+        tracker.note_input(Some(input + std::time::Duration::from_secs(1)));
+        tracker.observe(Observation::Working);
+        tracker.observe(Observation::Ready);
+        assert!(!tracker.self_started());
     }
 
     #[test]
