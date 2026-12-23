@@ -30,6 +30,9 @@ enum Pending {
     Revoke(String),
 }
 
+/// How long a pairing code works.
+const INVITE_LIFETIME_MS: i64 = 5 * 60_000;
+
 /// How long the relay has to answer an invite or a revoke.
 const ANSWER_MS: i64 = 10_000;
 
@@ -218,7 +221,7 @@ impl Superior {
         }
         let device_id = uuid::Uuid::new_v4().to_string();
         let master = crypto::random_secret();
-        let expires_at = now_ms() + 5 * 60_000;
+        let expires_at = now_ms() + INVITE_LIFETIME_MS;
         let host = self.relay.config.host_id.clone();
         let Ok(auth) = crypto::auth(&master, &host, &device_id) else { return };
         let pairing = json!({ "v": 1, "url": self.relay.config.url(), "hostId": host, "deviceId": device_id, "master": master }).to_string();
@@ -250,6 +253,18 @@ impl Superior {
         self.relay.message = None;
         self.relay.pending.insert(request.clone(), (Pending::Revoke(device.to_string()), now_ms()));
         self.relay_frame(json!({ "t": "host.revoke", "deviceId": device, "requestId": request }));
+        cx.notify();
+    }
+
+    /// Close the code on screen and withdraw its invite at the relay.
+    pub fn relay_cancel_invite(&mut self, cx: &mut Context<Self>) {
+        let Some(invite) = self.relay.invite.take() else { return };
+        if self.relay.connected {
+            self.relay_revoke(&invite.device_id, cx);
+        }
+        // Without a connection the relay drops the invite when it expires.
+        self.relay.config.devices.retain(|d| d.paired || d.id != invite.device_id);
+        store::save(&self.relay.config);
         cx.notify();
     }
 
@@ -364,6 +379,13 @@ impl Superior {
             if invite.expires_at < now_ms() {
                 self.relay.invite = None;
             }
+            cx.notify();
+        }
+        // A code that no phone scanned in time can no longer pair.
+        let before = self.relay.config.devices.len();
+        self.relay.config.devices.retain(|d| d.paired || now_ms() - d.created_at < INVITE_LIFETIME_MS);
+        if self.relay.config.devices.len() != before {
+            store::save(&self.relay.config);
             cx.notify();
         }
         if !self.relay.connected || self.relay.watches.is_empty() {

@@ -17,15 +17,18 @@ fn qr(data: &str) -> AnyElement {
     };
     let width = code.width();
     let dark: Vec<bool> = code.to_colors().into_iter().map(|c| c == qrcode::Color::Dark).collect();
-    let module = 5.0f32;
+    let module = 4.0f32;
     let quiet = 4usize;
     let side = (width + quiet * 2) as f32 * module;
     div()
-        .w(px(side))
-        .h(px(side))
+        .flex_none()
+        .p_1()
+        .rounded_xl()
+        .border_1()
+        .border_color(theme::edge())
         .bg(gpui::white())
-        .rounded_lg()
-        .child(
+        .shadow_xs()
+        .child(div().w(px(side)).h(px(side)).child(
             canvas(
                 |_, _, _| (),
                 move |bounds: Bounds<gpui::Pixels>, _, window, _| {
@@ -40,7 +43,7 @@ fn qr(data: &str) -> AnyElement {
                 },
             )
             .size_full(),
-        )
+        ))
         .into_any_element()
 }
 
@@ -82,22 +85,71 @@ impl Superior {
         let pairing = match invite {
             Some(inv) => {
                 let data = inv.pairing.clone();
-                let left = (inv.expires_at - now_ms()) / 1000;
-                block(
+                let left = (inv.expires_at - now_ms()).max(0) / 1000;
+                let step = |n: usize, text: &str| {
                     div()
                         .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap_3()
-                        .py_2()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child("Scan with Superior Mobile"))
-                        .child(qr(&inv.pairing))
-                        .child(div().text_xs().text_color(theme::fg_muted()).child(format!("The code works for {}:{:02} more. Keep it private.", left / 60, left % 60)))
+                        .items_start()
+                        .gap_2p5()
                         .child(
-                            outlined("copy-pairing", "Copy pairing data")
-                                .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(data.clone()))),
-                        ),
-                )
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .size(px(20.0))
+                                .rounded_full()
+                                .bg(theme::accent_bg())
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme::accent())
+                                .child(n.to_string()),
+                        )
+                        .child(div().pt(px(1.0)).text_sm().child(text.to_string()))
+                };
+                let info = div()
+                    .flex()
+                    .flex_col()
+                    .flex_grow()
+                    .flex_basis(px(240.0))
+                    .min_w_0()
+                    .gap_3()
+                    .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child("Scan with Superior Mobile"))
+                    .child(step(1, "Open Superior Mobile on your phone."))
+                    .child(step(2, "Tap Scan QR code."))
+                    .child(step(3, "Point the camera at this code."))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(settings_kit::status(format!("Expires in {}:{:02}", left / 60, left % 60), theme::warn()))
+                            .child(div().text_xs().text_color(theme::fg_muted()).child("Keep the code private.")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                outlined("copy-pairing", "Copy pairing data")
+                                    .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(data.clone()))),
+                            )
+                            .child(button("cancel-pairing", "Cancel").on_click(cx.listener(|this, _, _, cx| this.relay_cancel_invite(cx)))),
+                    );
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_center()
+                    .gap_x_8()
+                    .gap_y_5()
+                    .px_6()
+                    .py_6()
+                    .child(qr(&inv.pairing))
+                    .child(info)
+                    .into_any_element()
             }
             None => setting(
                 "Pair a phone",
@@ -113,6 +165,8 @@ impl Superior {
             .devices
             .iter()
             .enumerate()
+            // A phone shows once it scanned its code; until then it is only an invite.
+            .filter(|(_, d)| d.paired)
             .map(|(ix, d)| {
                 let id = d.id.clone();
                 let name = d.name.clone().unwrap_or_else(|| format!("Phone {}", ix + 1));
@@ -121,7 +175,7 @@ impl Superior {
                     .items_center()
                     .gap_3()
                     .min_w_0()
-                    .child(icon_tile(icon("smartphone", 16.0, if d.paired { theme::accent() } else { theme::fg_muted() }), d.paired))
+                    .child(icon_tile(icon("smartphone", 16.0, theme::accent()), true))
                     .child(
                         div()
                             .flex()
@@ -129,7 +183,7 @@ impl Superior {
                             .flex_1()
                             .min_w_0()
                             .child(div().font_weight(FontWeight::MEDIUM).child(name))
-                            .child(div().text_xs().text_color(theme::fg_muted()).child(if d.paired { "Paired" } else { "Waiting for the phone to scan" })),
+                            .child(div().text_xs().text_color(theme::fg_muted()).child("Paired")),
                     );
                 let trailing = if r.removing(&d.id) {
                         div().text_xs().text_color(theme::fg_muted()).child("Removing…").into_any_element()
@@ -139,7 +193,7 @@ impl Superior {
                 div().px_4().py_3().child(wrap_row(main, trailing)).into_any_element()
             })
             .collect();
-        if phones.is_empty() {
+        if phones.is_empty() && invite.is_none() {
             phones.push(empty_state("smartphone", "No phones yet", "Pair a phone to follow and answer your agents away from the desk.", None));
         }
         phones.insert(0, pairing);

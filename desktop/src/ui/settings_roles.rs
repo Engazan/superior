@@ -1,7 +1,7 @@
 //! Settings → Agent roles: the instructions and the default agent account
 //! of each role (Orchestrator, Backend, Review, …).
 
-use super::settings_kit::{empty_state, group_with_action, icon_tile, wrap_row};
+use super::settings_kit::{dialog_error, dialog_footer, dialog_header, dialog_panel, empty_state, group_with_action, icon_tile, wrap_row};
 use super::text_field::TextField;
 use super::widgets::{button, outlined, primary};
 use super::Superior;
@@ -9,7 +9,7 @@ use crate::icons::{icon, provider_icon};
 use crate::roles::{self, AgentRole};
 use crate::theme;
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, FocusHandle, FontWeight, KeyDownEvent, MouseButton, PromptButton,
+    div, prelude::*, AnyElement, Context, FocusHandle, FontWeight, KeyDownEvent, MouseButton, PromptButton,
     PromptLevel, SharedString, Window,
 };
 
@@ -289,42 +289,41 @@ impl Superior {
         };
         let panel = div()
             .id("role-form")
+            .flex()
+            .flex_col()
+            .max_w_full()
+            .max_h_full()
             .track_focus(&form.focus)
             .on_key_down(cx.listener(Self::role_key))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .w(px(560.0))
-            .max_w_full()
-            .max_h_full()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_4()
-            .rounded_lg()
-            .shadow_lg()
-            .border_1()
-            .border_color(theme::edge())
-            .bg(theme::panel())
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(if form.id.is_some() { "Edit role" } else { "Add role" }))
-            .child(name)
-            .child(instructions)
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(div().text_xs().text_color(theme::fg_dim()).child("Default agent account"))
-                    .child(self.render_role_accounts(form, cx)),
-            )
-            .child(div().text_xs().text_color(theme::fg_muted()).child(format!("{id_note} Tab moves between fields. Cmd+Enter saves.")))
-            .children(form.error.map(|error| div().text_xs().text_color(theme::danger()).child(error)))
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(outlined("cancel-role", "Cancel").on_click(cx.listener(|this, _, window, cx| this.close_role(window, cx))))
-                    .child(primary("save-role", "Save").on_click(cx.listener(|this, _, window, cx| this.save_role(window, cx)))),
+                dialog_panel(560.0)
+                    .id("role-scroll")
+                    .overflow_y_scroll()
+                    .child(dialog_header(
+                        if form.id.is_some() { "Edit role" } else { "Add role" },
+                        "The instructions an agent gets when it starts in this role.",
+                    ))
+                    .child(name)
+                    .child(instructions)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(div().text_xs().text_color(theme::fg_dim()).child("Default agent account"))
+                            .child(self.render_role_accounts(form, cx)),
+                    )
+                    .child(div().text_xs().text_color(theme::fg_muted()).child(id_note))
+                    .children(form.error.map(dialog_error))
+                    .child(dialog_footer(
+                        "Tab moves between fields. Cmd+Enter saves.",
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(button("cancel-role", "Cancel").on_click(cx.listener(|this, _, window, cx| this.close_role(window, cx))))
+                            .child(primary("save-role", "Save").on_click(cx.listener(|this, _, window, cx| this.save_role(window, cx)))),
+                    )),
             );
         Some(
             div()

@@ -177,3 +177,49 @@ pub fn icon_tile(glyph: impl IntoElement, on: bool) -> Div {
         .bg(if on { theme::accent_bg() } else { theme::hover() })
         .child(glyph)
 }
+
+/// The look of a settings dialog panel: give it an id, focus and content.
+pub fn dialog_panel(width: f32) -> Div {
+    div()
+        .w(px(width))
+        .max_w_full()
+        .max_h_full()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .p_5()
+        .rounded_xl()
+        .shadow_xl()
+        .border_1()
+        .border_color(theme::edge())
+        .bg(theme::panel())
+}
+
+/// The title of a dialog and a short line about it.
+pub fn dialog_header(title: &str, note: &str) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_0p5()
+        .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child(title.to_string()))
+        .child(div().text_sm().text_color(theme::fg_muted()).child(note.to_string()))
+}
+
+/// The bottom of a dialog: a hint about the keys left, the buttons right.
+pub fn dialog_footer(hint: &str, buttons: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .pt_4()
+        .border_t_1()
+        .border_color(theme::edge())
+        .child(div().flex_grow().flex_basis(px(180.0)).text_xs().text_color(theme::fg_muted()).child(hint.to_string()))
+        .child(div().flex().gap_2().child(buttons))
+}
+
+/// An error line in a dialog.
+pub fn dialog_error(text: impl Into<SharedString>) -> Div {
+    div().px_3().py_2().rounded_md().bg(theme::danger_bg()).text_sm().text_color(theme::danger()).child(text.into())
+}

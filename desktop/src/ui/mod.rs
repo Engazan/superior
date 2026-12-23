@@ -178,6 +178,9 @@ pub struct Superior {
     /// Shortcut being recorded: command id and the key it replaces (`None` adds one).
     shortcut_recording: Option<(&'static str, Option<usize>)>,
     shortcut_focus: FocusHandle,
+    /// The filter typed above the shortcut list.
+    shortcut_query: text_field::TextField,
+    shortcut_query_focus: FocusHandle,
     /// Result of the last shortcut change.
     shortcut_note: Option<Result<String, String>>,
     /// Result of the last "install command" click in Settings → Agents.
@@ -321,6 +324,8 @@ impl Superior {
             module_resize: None,
             shortcut_recording: None,
             shortcut_focus: cx.focus_handle(),
+            shortcut_query: text_field::TextField::default(),
+            shortcut_query_focus: cx.focus_handle(),
             shortcut_note: None,
             cli_note: None,
             file_explorer: None,

@@ -135,7 +135,7 @@ impl Superior {
             SettingsSection::AgentRoles => vec![self.render_agent_roles(cx)],
             SettingsSection::Integrations => self.render_integration_settings(window, cx),
             SettingsSection::Mobile => self.render_mobile_settings(cx),
-            SettingsSection::Shortcuts => self.render_shortcut_settings(cx),
+            SettingsSection::Shortcuts => self.render_shortcut_settings(window, cx),
             SettingsSection::Layout => self.render_layout_settings(cx),
         };
         let fit = SettingsFit::for_width(f32::from(window.viewport_size().width));

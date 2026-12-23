@@ -195,42 +195,53 @@ impl Superior {
         );
 
         let system = crate::agents::default_shell(&crate::state::Settings::default());
-        let mut shell_rows: Vec<(Option<String>, String)> = vec![(None, format!("System default ({system})"))];
-        shell_rows.extend(installed_shells().into_iter().map(|p| (Some(p.clone()), p)));
-        let shells = shell_rows.into_iter().enumerate().map(|(ix, (value, label))| {
+        let name_of = |path: &str| path.rsplit(['/', '\\']).next().unwrap_or(path).to_string();
+        let mut shell_rows: Vec<(Option<String>, String, String)> = vec![(None, "System default".into(), system.clone())];
+        shell_rows.extend(installed_shells().into_iter().map(|p| (Some(p.clone()), name_of(&p), p)));
+        let shells = shell_rows.into_iter().enumerate().map(|(ix, (value, name, path))| {
             let active = s.shell == value;
             div()
                 .id(("shell", ix))
                 .flex()
                 .items_center()
-                .gap_2()
-                .px_2()
-                .py_1()
-                .rounded_md()
+                .gap_3()
+                .px_2p5()
+                .py_1p5()
+                .rounded_lg()
                 .cursor_pointer()
                 .when(active, |el| el.bg(theme::accent_bg()))
-                .hover(|st| st.bg(theme::hover()))
+                .when(!active, |el| el.hover(|st| st.bg(theme::hover())))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let value = value.clone();
                     this.set_terminal(|s| s.shell = value, cx)
                 }))
                 .child(
                     div()
-                        .size(px(14.0))
+                        .flex_none()
+                        .size(px(16.0))
                         .rounded_full()
                         .border_1()
-                        .border_color(if active { theme::accent() } else { theme::edge() })
+                        .border_color(if active { theme::accent() } else { theme::fg_muted() })
                         .flex()
                         .items_center()
                         .justify_center()
-                        .when(active, |el| el.child(div().size(px(6.0)).rounded_full().bg(theme::accent()))),
+                        .when(active, |el| el.border_color(theme::accent()).child(div().size(px(8.0)).rounded_full().bg(theme::accent()))),
                 )
-                .child(div().font_family(theme::mono()).text_sm().child(label))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_baseline()
+                        .gap_x_2()
+                        .min_w_0()
+                        .child(div().text_sm().font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).child(name))
+                        .child(div().truncate().font_family(theme::mono()).text_xs().text_color(theme::fg_muted()).child(path)),
+                )
         });
         let shell = group(
             "Shell",
             Some("New terminals start it as a login shell. Agents also run inside it, so your PATH loads."),
-            vec![block(div().flex().flex_col().gap_0p5().children(shells))],
+            vec![div().p_2().flex().flex_col().gap_0p5().children(shells).into_any_element()],
         );
 
         vec![font, display, behavior, shell, self.render_terminal_key_settings(cx)]

@@ -1,6 +1,6 @@
 //! Settings → Terminal presets.
 
-use super::settings_kit::{empty_state, group_with_action, icon_tile, wrap_row};
+use super::settings_kit::{dialog_error, dialog_footer, dialog_header, dialog_panel, empty_state, group_with_action, icon_tile, wrap_row};
 use super::text_field::TextField;
 use super::widgets::{button, outlined, primary};
 use super::Superior;
@@ -8,7 +8,7 @@ use crate::icons::terminal_icon;
 use crate::state::TerminalPreset;
 use crate::theme;
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
+    div, prelude::*, AnyElement, Context, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
     PromptButton, PromptLevel, Window,
 };
 
@@ -245,49 +245,35 @@ impl Superior {
         );
         let panel = div()
             .id("terminal-preset-form")
+            .flex()
+            .flex_col()
+            .max_w_full()
+            .max_h_full()
             .track_focus(&form.focus)
             .on_key_down(cx.listener(Self::terminal_preset_key))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .w(px(480.0))
-            .max_w_full()
-            .max_h_full()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_4()
-            .rounded_lg()
-            .shadow_lg()
-            .border_1()
-            .border_color(theme::edge())
-            .bg(theme::panel())
             .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(if form.id.is_some() {
-                        "Edit terminal preset"
-                    } else {
-                        "Add terminal preset"
-                    }),
-            )
-            .children(fields)
-            .child(div().text_xs().text_color(theme::fg_muted()).child(format!(
-                "{hint} Leave Command empty for an interactive shell."
-            )))
-            .children(
-                form.error
-                    .map(|error| div().text_xs().text_color(theme::danger()).child(error)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(outlined("cancel-terminal-preset", "Cancel").on_click(
-                        cx.listener(|this, _, window, cx| this.close_terminal_preset(window, cx)),
+                dialog_panel(480.0)
+                    .id("terminal-preset-scroll")
+                    .overflow_y_scroll()
+                    .child(dialog_header(
+                        if form.id.is_some() { "Edit terminal preset" } else { "Add terminal preset" },
+                        "A saved command that a new terminal can start.",
                     ))
-                    .child(primary("save-terminal-preset", "Save").on_click(
-                        cx.listener(|this, _, window, cx| this.save_terminal_preset(window, cx)),
+                    .children(fields)
+                    .child(div().text_xs().text_color(theme::fg_muted()).child(format!("{hint} Leave Command empty for an interactive shell.")))
+                    .children(form.error.map(dialog_error))
+                    .child(dialog_footer(
+                        "Tab moves between fields. Enter saves.",
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(button("cancel-terminal-preset", "Cancel").on_click(
+                                cx.listener(|this, _, window, cx| this.close_terminal_preset(window, cx)),
+                            ))
+                            .child(primary("save-terminal-preset", "Save").on_click(
+                                cx.listener(|this, _, window, cx| this.save_terminal_preset(window, cx)),
+                            )),
                     )),
             );
         Some(

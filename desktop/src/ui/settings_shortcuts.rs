@@ -1,11 +1,12 @@
 //! Settings → Keyboard shortcuts: every command with its keys. Click a key
 //! (or "+") and press the new keys; Esc cancels, Backspace removes the key.
 
-use super::settings_kit::{group, group_title, wrap_row};
+use super::settings_kit::{card, empty_state, group, wrap_row};
 use super::widgets::outlined;
 use super::{CloseTerminal, NewTerminal, OpenSettings, Quit, RunCommand, Superior, ToggleSidebar};
 use crate::shortcuts::{self, Overrides, COMMANDS, GROUPS, TERMINAL_INPUT_COMMANDS};
 use crate::terminal::{Clear, Copy, Paste};
+use crate::icons::icon;
 use crate::theme;
 use gpui::{div, prelude::*, px, AnyElement, App, Context, KeyBinding, KeyDownEvent, Menu, MenuItem, Window};
 
@@ -259,28 +260,82 @@ impl Superior {
             .into_any_element()
     }
 
-    pub(super) fn render_shortcut_settings(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+    fn shortcut_query_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let k = &event.keystroke;
+        if k.key == "escape" {
+            self.shortcut_query.text.clear();
+        } else if !self.shortcut_query.key(k, cx) {
+            return;
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// The filter field above the list: matches command names, groups and keys.
+    fn render_shortcut_search(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
+        let focused = self.shortcut_query_focus.is_focused(window);
+        div()
+            .id("shortcut-search")
+            .flex_grow()
+            .flex_basis(px(220.0))
+            .max_w(px(360.0))
+            .cursor_text()
+            .track_focus(&self.shortcut_query_focus)
+            .on_key_down(cx.listener(Self::shortcut_query_key))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.stop_recording(cx);
+                window.focus(&this.shortcut_query_focus);
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .relative()
+                    .child(self.shortcut_query.render_field("Search commands or keys", focused).pl(px(30.0)))
+                    .child(div().absolute().left(px(10.0)).top(px(8.0)).child(icon("search", 14.0, theme::fg_muted()))),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn render_shortcut_settings(&self, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
         let changed = self.state.settings.shortcuts.len();
-        let groups = GROUPS.into_iter().map(|name| {
-            let rows = COMMANDS
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| c.group == name)
-                .map(|(ix, c)| self.render_shortcut_row(ix, c, cx))
-                .collect();
-            group(name, None, rows)
+        let query = self.shortcut_query.text.trim().to_lowercase();
+        let overrides = &self.state.settings.shortcuts;
+        let matches = |c: &shortcuts::Command| {
+            query.is_empty()
+                || c.label.to_lowercase().contains(&query)
+                || c.group.to_lowercase().contains(&query)
+                || shortcuts::keys(c.id, overrides).iter().any(|k| shortcuts::label(k).to_lowercase().contains(&query))
+        };
+        let groups: Vec<AnyElement> = GROUPS
+            .into_iter()
+            .filter_map(|name| {
+                let rows: Vec<AnyElement> = COMMANDS
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| c.group == name && matches(c))
+                    .map(|(ix, c)| self.render_shortcut_row(ix, c, cx))
+                    .collect();
+                (!rows.is_empty()).then(|| group(name, None, rows))
+            })
+            .collect();
+        let reset = outlined("reset-all-shortcuts", if changed == 0 { "All default".to_string() } else { format!("Reset {changed} changed") })
+            .when(changed == 0, |el| el.opacity(0.5).cursor_default())
+            .when(changed > 0, |el| el.on_click(cx.listener(|this, _, _, cx| this.reset_shortcuts(None, cx))));
+        let toolbar = div().flex().flex_wrap().items_center().justify_between().gap_3().child(self.render_shortcut_search(window, cx)).child(reset);
+        let hint = div()
+            .px_1()
+            .text_xs()
+            .text_color(theme::fg_muted())
+            .child("Click a key and press the new keys. Esc cancels, Backspace removes the key. A dot marks a changed command.");
+        let empty = groups.is_empty().then(|| {
+            card(vec![empty_state("search", "No matching commands", "Try another name or key, such as tab or ⌘T.", None)])
         });
-        let header = wrap_row(
-            group_title("Change a shortcut", Some("Click a key and press the new keys. Esc cancels, Backspace removes the key.")),
-            outlined("reset-all-shortcuts", if changed == 0 { "All default".to_string() } else { format!("Reset {changed} changed") })
-                .when(changed == 0, |el| el.opacity(0.5).cursor_default())
-                .when(changed > 0, |el| el.on_click(cx.listener(|this, _, _, cx| this.reset_shortcuts(None, cx)))),
-        );
         vec![self.shortcut_recorder("shortcut-settings", cx)
             .gap_6()
-            .child(header)
+            .child(div().flex().flex_col().gap_2().child(toolbar).child(hint))
             .children(self.shortcut_feedback())
             .children(groups)
+            .children(empty)
             .into_any_element()]
     }
 }
