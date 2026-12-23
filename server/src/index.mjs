@@ -19,6 +19,15 @@ const PUSH_TEXT = {
   pl: { waiting: ['Agent czeka na ciebie', 'Otwórz Superior, aby odpowiedzieć.'], done: ['Agent skończył pracę', 'Otwórz Superior, aby zobaczyć wynik.'] },
   hu: { waiting: ['Egy ügynök rád vár', 'Nyisd meg a Superiort a válaszhoz.'], done: ['Egy ügynök végzett', 'Nyisd meg a Superiort az eredményhez.'] }
 }
+// Text the user wrote in the desktop app; it replaces the default line.
+const PUSH_TITLE_MAX = 80
+const PUSH_BODY_MAX = 200
+/** `text` if it is a usable push line of at most `max` characters, else undefined. */
+function pushLine(text, max) {
+  if (typeof text !== 'string') return undefined
+  const line = text.trim()
+  return line && [...line].length <= max && !/[\u0000-\u001f\u007f]/.test(line) ? line : undefined
+}
 // At most one push per terminal in this time, and this many per phone an hour.
 const PUSH_SESSION_GAP = 30_000
 const PUSH_PER_HOUR = 30
@@ -60,7 +69,7 @@ export function createRelay({ dataFile, port = 8080, host = '127.0.0.1', push = 
   const phones = new Map()
   // deviceId → { sessions: Map(sessionId → last push time), recent: [times] }
   const pushed = new Map()
-  function notify(hostId, deviceId, sessionId, kind) {
+  function notify(hostId, deviceId, sessionId, kind, custom = {}) {
     const device = db.hosts[hostId]?.devices[deviceId]
     if (!device?.push || phones.get(hostId)?.has(deviceId)) return
     const now = Date.now()
@@ -70,7 +79,9 @@ export function createRelay({ dataFile, port = 8080, host = '127.0.0.1', push = 
     if (now - (state.sessions.get(sessionId) ?? 0) < PUSH_SESSION_GAP || state.recent.length >= PUSH_PER_HOUR) return
     state.sessions.set(sessionId, now)
     state.recent.push(now)
-    const [title, body] = PUSH_TEXT[device.push.lang]?.[kind] ?? PUSH_TEXT.en[kind]
+    const [defaultTitle, defaultBody] = PUSH_TEXT[device.push.lang]?.[kind] ?? PUSH_TEXT.en[kind]
+    const title = pushLine(custom.title, PUSH_TITLE_MAX) ?? defaultTitle
+    const body = pushLine(custom.body, PUSH_BODY_MAX) ?? defaultBody
     const token = device.push.token
     const message = { to: token, title, body, sound: 'default', priority: 'high', channelId: 'agents', data: { hostId, sessionId, kind } }
     push([message]).then((tickets) => {
@@ -202,7 +213,7 @@ export function createRelay({ dataFile, port = 8080, host = '127.0.0.1', push = 
           save(); send(ws, { t: 'ok', requestId }); return
         }
         if (msg.t === 'host.notify' && ID.test(msg.deviceId) && ID.test(msg.sessionId) && ['waiting', 'done'].includes(msg.kind)) {
-          notify(hostId, msg.deviceId, msg.sessionId, msg.kind); return
+          notify(hostId, msg.deviceId, msg.sessionId, msg.kind, { title: msg.title, body: msg.body }); return
         }
         if (msg.t === 'relay.data' && ID.test(msg.deviceId) && record.devices[msg.deviceId] &&
             typeof msg.payload === 'string' && msg.payload.length <= 180_000 && /^[A-Za-z0-9_-]+$/.test(msg.payload)) {

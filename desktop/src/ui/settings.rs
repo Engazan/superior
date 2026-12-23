@@ -134,7 +134,7 @@ impl Superior {
             SettingsSection::Agents => self.render_agent_settings(cx),
             SettingsSection::AgentRoles => vec![self.render_agent_roles(cx)],
             SettingsSection::Integrations => self.render_integration_settings(window, cx),
-            SettingsSection::Mobile => self.render_mobile_settings(cx),
+            SettingsSection::Mobile => self.render_mobile_settings(window, cx),
             SettingsSection::Shortcuts => self.render_shortcut_settings(window, cx),
             SettingsSection::Layout => self.render_layout_settings(cx),
         };

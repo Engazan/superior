@@ -154,16 +154,44 @@ impl Superior {
     }
 
     /// Ask the relay to push "waiting" or "done" to the phones. The push has
-    /// no terminal text; the relay does not send it to a connected phone.
-    pub(super) fn relay_notify(&mut self, session: &str, activity: crate::terminal::Activity) {
-        let kind = match activity {
-            crate::terminal::Activity::Waiting => "waiting",
-            crate::terminal::Activity::Done => "done",
+    /// no terminal text: only the default text, or the user's own text with
+    /// the workspace and terminal names. The relay does not send it to a
+    /// connected phone.
+    pub(super) fn relay_notify(&mut self, session: &str, activity: crate::terminal::Activity, cx: &gpui::App) {
+        let (kind, title, body) = match activity {
+            crate::terminal::Activity::Waiting => ("waiting", 0, 1),
+            crate::terminal::Activity::Done => ("done", 2, 3),
             _ => return,
         };
-        for device in self.relay.push_targets(session) {
-            self.relay_frame(json!({ "t": "host.notify", "deviceId": device, "sessionId": session, "kind": kind }));
+        let targets = self.relay.push_targets(session);
+        if targets.is_empty() {
+            return;
         }
+        let (workspace, terminal) = self.push_names(session, cx);
+        let lines = self.relay.config.push_text.lines();
+        let title = store::fill_push_line(lines[title], &workspace, &terminal, store::PUSH_TITLE_MAX);
+        let body = store::fill_push_line(lines[body], &workspace, &terminal, store::PUSH_BODY_MAX);
+        for device in targets {
+            let mut frame = json!({ "t": "host.notify", "deviceId": device, "sessionId": session, "kind": kind });
+            if let Some(title) = &title {
+                frame["title"] = json!(title);
+            }
+            if let Some(body) = &body {
+                frame["body"] = json!(body);
+            }
+            self.relay_frame(frame);
+        }
+    }
+
+    /// The workspace name and the terminal title of a session, for push text.
+    fn push_names(&self, session: &str, cx: &gpui::App) -> (String, String) {
+        for (target, panes) in &self.panes {
+            let Some(s) = panes.sessions.iter().find(|s| s.uuid == session) else { continue };
+            let workspace = self.state.workspace(&target.workspace).map(|w| w.name.clone()).unwrap_or_default();
+            let (title, _) = s.titles(&s.term.read(cx).title);
+            return (workspace, title.to_string());
+        }
+        (String::new(), String::new())
     }
 
     pub fn relay_set_notify(&mut self, notify: bool, cx: &mut Context<Self>) {

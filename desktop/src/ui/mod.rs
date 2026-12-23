@@ -178,6 +178,10 @@ pub struct Superior {
     /// Shortcut being recorded: command id and the key it replaces (`None` adds one).
     shortcut_recording: Option<(&'static str, Option<usize>)>,
     shortcut_focus: FocusHandle,
+    /// The push text fields in Settings → Mobile while the user edits them.
+    push_text_form: Option<settings_mobile::PushTextForm>,
+    /// The push kind shown in that editor: 0 waiting, 2 done (its first field).
+    push_text_kind: usize,
     /// The filter typed above the shortcut list.
     shortcut_query: text_field::TextField,
     shortcut_query_focus: FocusHandle,
@@ -324,6 +328,8 @@ impl Superior {
             module_resize: None,
             shortcut_recording: None,
             shortcut_focus: cx.focus_handle(),
+            push_text_form: None,
+            push_text_kind: 0,
             shortcut_query: text_field::TextField::default(),
             shortcut_query_focus: cx.focus_handle(),
             shortcut_note: None,
@@ -419,7 +425,7 @@ impl Superior {
         now.sort_by_key(|(id, _)| *id);
         self.poll_chats(cx);
         for (uuid, activity) in news {
-            self.relay_notify(&uuid, activity);
+            self.relay_notify(&uuid, activity, cx);
         }
         self.pump_relay(cx);
         if now != self.activity {

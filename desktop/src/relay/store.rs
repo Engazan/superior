@@ -37,6 +37,56 @@ pub struct RelayConfig {
     /// Push to phones when an agent waits or is done.
     #[serde(default = "yes")]
     pub notify: bool,
+    /// The user's own push text; empty lines keep the default text.
+    #[serde(default)]
+    pub push_text: PushText,
+}
+
+/// The title and message of the "waiting" and "done" pushes, as the user
+/// wrote them. An empty line keeps the relay's default text in the
+/// phone's language.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PushText {
+    pub waiting_title: String,
+    pub waiting_body: String,
+    pub done_title: String,
+    pub done_body: String,
+}
+
+/// The longest push title and message the relay accepts, in characters.
+pub const PUSH_TITLE_MAX: usize = 80;
+pub const PUSH_BODY_MAX: usize = 200;
+
+impl PushText {
+    pub fn is_default(&self) -> bool {
+        *self == PushText::default()
+    }
+
+    /// The four lines in form order: waiting title, waiting message, done title, done message.
+    pub fn lines(&self) -> [&String; 4] {
+        [&self.waiting_title, &self.waiting_body, &self.done_title, &self.done_body]
+    }
+
+    pub fn line_mut(&mut self, index: usize) -> &mut String {
+        match index {
+            0 => &mut self.waiting_title,
+            1 => &mut self.waiting_body,
+            2 => &mut self.done_title,
+            _ => &mut self.done_body,
+        }
+    }
+}
+
+/// A push line with `{workspace}` and `{terminal}` filled in, without
+/// control characters and cut to `max` characters. `None` for an empty
+/// line, so the relay uses its default text.
+pub fn fill_push_line(template: &str, workspace: &str, terminal: &str, max: usize) -> Option<String> {
+    let filled = template.replace("{workspace}", workspace).replace("{terminal}", terminal);
+    let clean: String = filled.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let line: String = clean.trim().chars().take(max).collect();
+    let line = line.trim_end().to_string();
+    (!line.is_empty()).then_some(line)
 }
 
 fn yes() -> bool {
@@ -52,6 +102,7 @@ impl RelayConfig {
             host_token: super::crypto::random_secret(),
             devices: Vec::new(),
             notify: true,
+            push_text: PushText::default(),
         }
     }
 
@@ -132,6 +183,16 @@ mod tests {
         assert_eq!((c.devices[0].last_phone_seq, c.url()), (3, DEFAULT_RELAY));
         let back = serde_json::to_string(&c).unwrap();
         assert!(back.contains("\"hostToken\"") && back.contains("\"lastPhoneSeq\":3"));
+    }
+
+    #[test]
+    fn push_lines_fill_names_and_stay_short() {
+        assert_eq!(fill_push_line("", "app", "Claude", 80), None);
+        assert_eq!(fill_push_line("   ", "app", "Claude", 80), None);
+        assert_eq!(fill_push_line("{terminal} waits in {workspace}", "app", "Claude · work", 80).as_deref(), Some("Claude · work waits in app"));
+        assert_eq!(fill_push_line("a\nb\tc", "", "", 80).as_deref(), Some("a b c"));
+        assert_eq!(fill_push_line(&"é".repeat(90), "", "", 80).map(|l| l.chars().count()), Some(80));
+        assert!(PushText::default().is_default());
     }
 
     #[test]
