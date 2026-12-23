@@ -5,6 +5,34 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.55.0] - 2026-12-23
+
+### Added
+
+- Pick the agent's model in the Implement panel of Projects. Claude offers its aliases and Codex the models of the account.
+- Arrange the terminals of a tab as a grid with "Arrange as grid", from the pane menu or the command palette.
+- Stop the Docker Compose containers of a worktree before Superior removes it. A switch also deletes their volumes.
+- The Agents module lists every agent by state: needs you, done, working and idle. A click opens the agent in peek, over the current tab.
+- Cmd-click on a pane id in terminal text opens that agent in peek.
+- Alerts in Settings → Agents: a sound and a system notification (both off by default), and a Dock badge with the number of agents that wait.
+- "Seamless lines" in Settings → Terminal draws box and block characters as shapes, without gaps. It is off by default.
+- Settings → Mobile: "Notify about turns the agent starts", off by default.
+- The Orchestrator gets a note when one of its role agents waits for permission or exits.
+
+### Changed
+
+- Redesign the Projects page and the Implement panel.
+- New terminals split the largest pane into a grid instead of adding narrow columns.
+- Text from agents and the Orchestrator waits while you type in a pane, at most 60 seconds, and never mixes with your draft. Your keys typed meanwhile go in after it.
+- Agent states read the right part of the screen: the prompt box or the text after the last line. Transcript viewers and pickers change no state, and new agents get 3 seconds to start.
+- Role agents close with the agent that started them, and the link between them survives a restart.
+- Show a notice as a title with short details.
+
+### Fixed
+
+- No "done" push for a turn that an agent starts itself, for example a scheduled task while the computer sleeps.
+- Remove a worktree whose folder Docker locks with a "deny delete" rule. Folders that a failed removal left are listed as "leftover" and can be removed.
+
 ## [0.54.1] - 2026-12-23
 
 The v0.54.0 release was not published; this release has its changes.

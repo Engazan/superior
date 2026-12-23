@@ -1,6 +1,6 @@
 [package]
 name = "superior"
-version = "0.54.1"
+version = "0.55.0"
 edition = "2021"
 # GPUI 0.3 uses `str::trim_prefix`, stable since Rust 1.100.
 rust-version = "1.100"
