@@ -5,6 +5,31 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.54.1] - 2026-12-23
+
+The v0.54.0 release was not published; this release has its changes.
+
+### Added
+
+- Write your own title and message for the phone notifications in Settings → Mobile, with {workspace} and {terminal} and a preview. Empty fields keep the default text in the phone's language. The relay server must be updated to send the new text.
+- Search the keyboard shortcuts by command name, group or key.
+- Cancel a pairing code in Settings → Mobile.
+
+### Changed
+
+- Show the pairing QR code in a frame, with steps and a countdown.
+- List only paired phones. A pairing code that no phone scanned in time is removed.
+- Give the terminal preset and agent role dialogs one style; they scroll in a short window.
+- Show each shell by name with its path.
+- Update GPUI to 0.3 and gpui-component to 1.1. Building the desktop app needs Rust 1.100.
+
+### Fixed
+
+- Text no longer overlaps the next element or leaves a gap below it, for example in Settings → Agents.
+- Show the gradient theme behind the settings content.
+- Send relay requests at once, also while the relay is quiet. On Windows, "Show QR code" could wait for the next relay ping and fail with "The relay did not answer".
+- Make the mobile build pass with the current Expo patch versions.
+
 ## [0.54.0] - 2026-12-22
 
 ### Changed
