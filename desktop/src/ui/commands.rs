@@ -5,6 +5,7 @@
 
 use super::Superior;
 use crate::git::{self, SyncAction};
+use crate::state::Target;
 use crate::workspace_layout::AppMode;
 use gpui::{ClipboardItem, Context, Window};
 
@@ -59,6 +60,11 @@ impl Superior {
             "open-shortcuts" => self.show_settings(super::settings::SettingsSection::Shortcuts, window, cx),
             "rename-tab" | "move-tab-left" | "move-tab-right" => self.tab_command(id, window, cx),
             "maximize-pane" | "toggle-chat" => self.pane_command(id, window, cx),
+            "arrange-panes" => {
+                if let Some(target) = self.state.active_target() {
+                    self.arrange_panes(&target, cx);
+                }
+            }
             "git-fetch" | "git-pull" | "git-push" => self.git_command(id, cx),
             mode => {
                 let mode = match mode {
@@ -111,6 +117,18 @@ impl Superior {
         } else {
             self.toggle_chat(&target, pane, window, cx);
         }
+    }
+
+    /// Lay out the panes of the target's active tab as an even grid.
+    pub(super) fn arrange_panes(&mut self, target: &Target, cx: &mut Context<Self>) {
+        let count = self.panes.get(target).and_then(|p| p.tab()).map_or(0, |t| t.ids().len());
+        let mut ids = (0..count).map(|_| self.next_id()).collect::<Vec<_>>().into_iter();
+        let area = self.pane_area.get();
+        let Some(panes) = self.panes.get_mut(target) else { return };
+        let Some(tab) = panes.tabs.get_mut(panes.active_tab) else { return };
+        tab.arrange(area, || ids.next().unwrap_or_default());
+        self.save_terminals();
+        cx.notify();
     }
 
     /// Fetch, pull or push the active workspace or worktree.

@@ -33,6 +33,11 @@ impl Direction {
 
 pub const MIN_RATIO: f32 = 0.08;
 
+/// A terminal cell is about twice as tall as it is wide. A pane splits side
+/// by side only when it is this much wider than tall, so both halves keep
+/// enough columns.
+const WIDE: f32 = 1.4;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum PaneNode {
     Leaf(u64),
@@ -109,6 +114,53 @@ impl PaneNode {
         }
     }
 
+    /// The width and height of each leaf in a `w` × `h` area, in tree order.
+    pub fn rects(&self, w: f32, h: f32) -> Vec<(u64, f32, f32)> {
+        match self {
+            PaneNode::Leaf(id) => vec![(*id, w, h)],
+            PaneNode::Split { axis: Axis::Horizontal, ratio, first, second, .. } => {
+                let mut rects = first.rects(w * ratio, h);
+                rects.extend(second.rects(w * (1.0 - ratio), h));
+                rects
+            }
+            PaneNode::Split { axis: Axis::Vertical, ratio, first, second, .. } => {
+                let mut rects = first.rects(w, h * ratio);
+                rects.extend(second.rects(w, h * (1.0 - ratio)));
+                rects
+            }
+        }
+    }
+
+    /// Add `id` by splitting the largest pane along its longer side, so new
+    /// panes fill the area as a grid. On a tie the first pane splits.
+    pub fn insert_auto(self, id: u64, split_id: u64, (w, h): (f32, f32)) -> PaneNode {
+        let rects = self.rects(w, h);
+        let Some(&(target, pw, ph)) = rects.iter().fold(None, |best: Option<&(u64, f32, f32)>, r| match best {
+            Some(b) if b.1 * b.2 >= r.1 * r.2 - 0.5 => Some(b),
+            _ => Some(r),
+        }) else {
+            return PaneNode::Leaf(id);
+        };
+        let direction = if pw >= WIDE * ph { Direction::Right } else { Direction::Bottom };
+        self.insert(target, id, direction, split_id)
+    }
+
+    /// The panes `ids` as an even grid in a `w` × `h` area. A short last
+    /// row has wider panes. `next_split` gives fresh split ids.
+    pub fn grid(ids: &[u64], (w, h): (f32, f32), mut next_split: impl FnMut() -> u64) -> Option<PaneNode> {
+        let n = ids.len();
+        if n == 0 {
+            return None;
+        }
+        let shape = (n as f32 * w / (h.max(1.0) * WIDE)).sqrt().round();
+        let cols = (shape as usize).clamp(1, n);
+        let rows: Vec<PaneNode> = ids
+            .chunks(cols)
+            .map(|row| even(row.iter().map(|id| PaneNode::Leaf(*id)).collect(), Axis::Horizontal, &mut next_split))
+            .collect();
+        Some(even(rows, Axis::Vertical, &mut next_split))
+    }
+
     pub fn set_ratio(&mut self, split: u64, value: f32) {
         if let PaneNode::Split { id, ratio, first, second, .. } = self {
             if *id == split {
@@ -119,6 +171,17 @@ impl PaneNode {
             }
         }
     }
+}
+
+/// `nodes` side by side (or stacked) with equal sizes.
+fn even(mut nodes: Vec<PaneNode>, axis: Axis, next_split: &mut impl FnMut() -> u64) -> PaneNode {
+    if nodes.len() == 1 {
+        return nodes.remove(0);
+    }
+    let ratio = (1.0 / nodes.len() as f32).max(MIN_RATIO);
+    let first = nodes.remove(0);
+    let second = even(nodes, axis, next_split);
+    PaneNode::Split { id: next_split(), axis, ratio, first: Box::new(first), second: Box::new(second) }
 }
 
 #[cfg(test)]
@@ -149,6 +212,51 @@ mod tests {
         assert_eq!(t.ids(), vec![3, 1, 2]);
         assert_eq!(tree().move_pane(1, 1, Direction::Left, 12), tree());
         assert_eq!(tree().move_pane(9, 1, Direction::Left, 12), tree());
+    }
+
+    /// The leaves as (id, width, height), rounded.
+    fn sizes(t: &PaneNode, w: f32, h: f32) -> Vec<(u64, u32, u32)> {
+        t.rects(w, h).into_iter().map(|(id, w, h)| (id, w.round() as u32, h.round() as u32)).collect()
+    }
+
+    #[test]
+    fn new_panes_split_the_largest_one_into_a_grid() {
+        let area = (1600.0, 900.0);
+        let mut t = PaneNode::Leaf(1);
+        for id in 2..=4 {
+            t = t.insert_auto(id, 10 + id, area);
+        }
+        // 1 | 2, then 1 stacked over 3, then 2 stacked over 4.
+        assert_eq!(sizes(&t, 1600.0, 900.0), vec![(1, 800, 450), (3, 800, 450), (2, 800, 450), (4, 800, 450)]);
+        let t = t.insert_auto(5, 20, area);
+        assert_eq!(sizes(&t, 1600.0, 900.0)[..2], [(1, 400, 450), (5, 400, 450)]);
+    }
+
+    #[test]
+    fn a_tall_area_stacks_and_a_hand_made_split_stays() {
+        let t = PaneNode::Leaf(1).insert_auto(2, 10, (600.0, 900.0));
+        assert_eq!(sizes(&t, 600.0, 900.0), vec![(1, 600, 450), (2, 600, 450)]);
+        let mut wide = PaneNode::Leaf(1).insert(1, 2, Direction::Right, 10);
+        wide.set_ratio(10, 0.75);
+        let t = wide.insert_auto(3, 11, (1600.0, 900.0));
+        assert_eq!(sizes(&t, 1600.0, 900.0), vec![(1, 1200, 450), (3, 1200, 450), (2, 400, 900)]);
+    }
+
+    #[test]
+    fn a_grid_gives_every_pane_the_same_size() {
+        let mut split = 100;
+        let mut next = || {
+            split += 1;
+            split
+        };
+        let four = PaneNode::grid(&[1, 2, 3, 4], (1600.0, 900.0), &mut next).unwrap();
+        assert_eq!(sizes(&four, 1600.0, 900.0), vec![(1, 800, 450), (2, 800, 450), (3, 800, 450), (4, 800, 450)]);
+        let five = PaneNode::grid(&[1, 2, 3, 4, 5], (1600.0, 900.0), &mut next).unwrap();
+        assert_eq!(sizes(&five, 1600.0, 900.0), vec![(1, 533, 450), (2, 533, 450), (3, 533, 450), (4, 800, 450), (5, 800, 450)]);
+        let three = PaneNode::grid(&[1, 2, 3], (1600.0, 900.0), &mut next).unwrap();
+        assert_eq!(sizes(&three, 1600.0, 900.0), vec![(1, 800, 450), (2, 800, 450), (3, 1600, 450)]);
+        assert_eq!(PaneNode::grid(&[7], (10.0, 10.0), &mut next), Some(PaneNode::Leaf(7)));
+        assert_eq!(PaneNode::grid(&[], (10.0, 10.0), &mut next), None);
     }
 
     #[test]

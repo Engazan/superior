@@ -3,7 +3,7 @@
 
 use super::text_field::TextField;
 use super::{MainView, Session, Superior};
-use crate::panes::{Direction, PaneNode};
+use crate::panes::PaneNode;
 use crate::state::Target;
 use crate::terminal::Activity;
 use gpui::{Context, FocusHandle, KeyDownEvent, Window};
@@ -15,6 +15,9 @@ pub use super::tab_menu::TabColor;
 #[derive(Clone, PartialEq, Debug, gpui::Action)]
 #[action(namespace = superior, no_json)]
 pub struct SelectTab(pub usize);
+
+/// The terminal area before the first frame measures it.
+pub const DEFAULT_AREA: (f32, f32) = (1600.0, 900.0);
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Tab {
@@ -44,18 +47,27 @@ impl Tab {
         self.tree.as_ref().is_some_and(|t| t.contains(id))
     }
 
-    /// Put `id` next to the focused pane (or the last one).
+    /// Put `id` into the layout; see `add_in`. For paths without the real
+    /// size of the terminal area, such as a restore.
     pub fn add(&mut self, id: u64, split_id: u64) {
-        self.tree = Some(match (self.tree.take(), self.focused) {
-            (Some(tree), Some(focused)) if tree.contains(focused) => tree.insert(focused, id, Direction::Right, split_id),
-            (Some(tree), _) => {
-                let last = *tree.ids().last().unwrap_or(&id);
-                tree.insert(last, id, Direction::Right, split_id)
-            }
-            (None, _) => PaneNode::Leaf(id),
+        self.add_in(id, split_id, DEFAULT_AREA);
+    }
+
+    /// Put `id` into the largest pane of a `area` sized layout, so the
+    /// panes grow into a grid in place of ever narrower columns.
+    pub fn add_in(&mut self, id: u64, split_id: u64, area: (f32, f32)) {
+        self.tree = Some(match self.tree.take() {
+            Some(tree) => tree.insert_auto(id, split_id, area),
+            None => PaneNode::Leaf(id),
         });
         self.maximized = None;
         self.focused = Some(id);
+    }
+
+    /// Lay out all panes as an even grid, in their current order.
+    pub fn arrange(&mut self, area: (f32, f32), next_id: impl FnMut() -> u64) {
+        self.tree = PaneNode::grid(&self.ids(), area, next_id);
+        self.maximized = None;
     }
 
     /// Drop a pane from the layout. Returns `true` when the tab had it.
@@ -493,7 +505,8 @@ mod tests {
             n
         });
         assert_eq!(panes.tabs.len(), 1);
-        assert_eq!(panes.tabs[0].ids(), vec![2, 3, 5]);
+        // 5 splits the largest pane, 2, so it comes after it.
+        assert_eq!(panes.tabs[0].ids(), vec![2, 5, 3]);
         assert_eq!(panes.active_tab, 0);
     }
 

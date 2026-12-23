@@ -87,6 +87,7 @@ pub const COMMANDS: &[Command] = &[
     cmd("find-file", "Find a file by name (also Shift Shift)", "Files"),
     cmd("maximize-pane", "Maximize or restore the terminal", "Terminals"),
     cmd("toggle-chat", "Show the chat or the terminal of an agent", "Terminals"),
+    cmd("arrange-panes", "Arrange the terminals as a grid", "Terminals"),
     cmd("rename-tab", "Rename tab", "Tabs"),
     cmd("move-tab-left", "Move tab left", "Tabs"),
     cmd("move-tab-right", "Move tab right", "Tabs"),

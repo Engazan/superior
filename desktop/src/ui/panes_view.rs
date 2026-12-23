@@ -112,7 +112,15 @@ impl Superior {
         let sidebar = if self.state.sidebar_collapsed { super::sidebar::RAIL_WIDTH } else { self.state.sidebar_width };
         let right = if self.right_sidebar_open() { self.state.right_sidebar_width } else { 0.0 };
         let width = (f32::from(window.viewport_size().width) - sidebar - right - 8.0).max(0.0);
-        Some(div().size_full().p_1().child(self.render_node(target, &tree, width, window, cx)).into_any_element())
+        let area = self.pane_area.clone();
+        // Measures the area, so new panes split the largest pane well.
+        let measure = gpui::canvas(
+            move |bounds, _, _| area.set((f32::from(bounds.size.width), f32::from(bounds.size.height))),
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+        Some(div().relative().size_full().p_1().child(measure).child(self.render_node(target, &tree, width, window, cx)).into_any_element())
     }
 
     fn render_node(&mut self, target: &Target, node: &PaneNode, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -454,6 +462,7 @@ impl Superior {
         let max_target = menu.target.clone();
         let chat_target = menu.target.clone();
         let close_target = menu.target.clone();
+        let arrange_target = menu.target.clone();
         let row = |action, label, glyph| {
             div()
                 .id(action)
@@ -506,6 +515,12 @@ impl Superior {
                         this.dismiss_pane_menu(window, cx);
                         this.toggle_maximize(&max_target, id, window, cx);
                     })),
+            ))
+            .when(tab.ids().len() > 2, |el| el.child(
+                row("compact-pane-arrange", "Arrange as grid", "layout").on_click(cx.listener(move |this, _, window, cx| {
+                    this.dismiss_pane_menu(window, cx);
+                    this.arrange_panes(&arrange_target, cx);
+                })),
             ))
             .when(has_chat, |el| el.child(
                 row("compact-pane-chat", if show_chat { "Show terminal" } else { "Show chat" },

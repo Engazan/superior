@@ -2,6 +2,8 @@
 //! another pane (role agents join the tab of the agent that starts them).
 
 use super::tabs::{Tab, TargetPanes};
+#[cfg(test)]
+use super::tabs::DEFAULT_AREA;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TabPlace {
@@ -15,8 +17,9 @@ pub enum TabPlace {
 }
 
 impl TargetPanes {
-    /// Put pane `id` into a tab. `split` and `tab` are fresh ids.
-    pub fn place(&mut self, id: u64, split: u64, tab: u64, place: &TabPlace) {
+    /// Put pane `id` into a tab. `split` and `tab` are fresh ids; `area` is
+    /// the size of the terminal area.
+    pub fn place(&mut self, id: u64, split: u64, tab: u64, place: &TabPlace, area: (f32, f32)) {
         let index = match place {
             TabPlace::New(name) if !self.tabs.is_empty() => {
                 let at = self.active_tab + 1;
@@ -36,7 +39,7 @@ impl TargetPanes {
             self.active_tab = 0;
         }
         let index = index.min(self.tabs.len() - 1);
-        self.tabs[index].add(id, split);
+        self.tabs[index].add_in(id, split, area);
     }
 }
 
@@ -56,7 +59,7 @@ mod tests {
     #[test]
     fn a_new_tab_follows_the_active_one_and_becomes_active() {
         let mut p = panes();
-        p.place(30, 200, 3, &TabPlace::New("#12 Login".into()));
+        p.place(30, 200, 3, &TabPlace::New("#12 Login".into()), DEFAULT_AREA);
         assert_eq!(p.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), vec![1, 3, 2]);
         assert_eq!(p.active_tab, 1);
         assert_eq!(p.tabs[1].ids(), vec![30]);
@@ -66,22 +69,23 @@ mod tests {
     #[test]
     fn a_role_agent_joins_the_tab_of_its_starter_and_the_active_tab_stays() {
         let mut p = panes();
-        p.place(31, 201, 4, &TabPlace::With(20));
+        p.place(31, 201, 4, &TabPlace::With(20), DEFAULT_AREA);
         assert_eq!(p.tabs[1].ids(), vec![20, 31]);
         assert_eq!(p.active_tab, 0);
         assert_eq!(p.tabs[0].ids(), vec![10, 11]);
-        p.place(32, 202, 5, &TabPlace::With(99));
-        assert_eq!(p.tabs[0].ids(), vec![10, 11, 32]);
+        // The new pane splits the largest pane of the active tab: 10.
+        p.place(32, 202, 5, &TabPlace::With(99), DEFAULT_AREA);
+        assert_eq!(p.tabs[0].ids(), vec![10, 32, 11]);
     }
 
     #[test]
     fn the_first_pane_gets_a_tab() {
         let mut p = TargetPanes::default();
-        p.place(1, 2, 3, &TabPlace::New("#1".into()));
+        p.place(1, 2, 3, &TabPlace::New("#1".into()), DEFAULT_AREA);
         assert_eq!(p.tabs.len(), 1);
         assert_eq!(p.tabs[0].name.as_deref(), Some("#1"));
         let mut p = TargetPanes::default();
-        p.place(1, 2, 3, &TabPlace::Active);
+        p.place(1, 2, 3, &TabPlace::Active, DEFAULT_AREA);
         assert_eq!((p.tabs[0].ids(), p.tabs[0].name.clone()), (vec![1], None));
     }
 }

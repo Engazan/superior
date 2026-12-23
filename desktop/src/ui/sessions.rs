@@ -81,8 +81,9 @@ impl Superior {
         let tab_id = self.next_id();
         // With tabs off, all panes share one tab.
         let place = if self.state.settings.tabs_enabled { place } else { TabPlace::Active };
+        let area = self.pane_area.get();
         let panes = self.panes.entry(target).or_default();
-        panes.place(id, split_id, tab_id, &place);
+        panes.place(id, split_id, tab_id, &place, area);
         panes.sessions.push(session);
         self.save_terminals();
         cx.notify();

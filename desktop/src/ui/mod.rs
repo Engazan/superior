@@ -156,6 +156,8 @@ pub struct Superior {
     /// Agents started with `superior agent start`: pane uuid → (uuid of
     /// the starting pane, role id).
     pub agent_team: HashMap<String, (String, Option<String>)>,
+    /// Size of the terminal area at the last frame; new panes fill it as a grid.
+    pub pane_area: std::rc::Rc<std::cell::Cell<(f32, f32)>>,
     /// Tab whose name is being edited in the tab bar.
     pub tab_rename: Option<tabs::TabRename>,
     /// Right-click menu of a tab.
@@ -313,6 +315,7 @@ impl Superior {
             drop_hint: None,
             confirm_close: None,
             agent_team: HashMap::new(),
+            pane_area: std::rc::Rc::new(std::cell::Cell::new(tabs::DEFAULT_AREA)),
             tab_rename: None,
             tab_menu: None,
             pane_menu: None,
