@@ -70,6 +70,39 @@ pub fn list_worktrees(repo: &Path) -> Result<Vec<WorktreeEntry>, String> {
         .collect())
 }
 
+/// Folders that Superior made for worktrees of `repo` that git no longer
+/// knows: a removal that git started but could not finish. They hold no git
+/// data, only files, so the sidebar shows them to be removed.
+pub fn leftover_worktrees(repo: &Path, known: &[WorktreeEntry]) -> Vec<WorktreeEntry> {
+    leftovers_in(&worktrees_root(repo), known)
+}
+
+fn leftovers_in(root: &Path, known: &[WorktreeEntry]) -> Vec<WorktreeEntry> {
+    let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let known: Vec<PathBuf> = known.iter().map(|w| canon(&w.path)).collect();
+    let Ok(dir) = std::fs::read_dir(root) else { return Vec::new() };
+    let mut out: Vec<WorktreeEntry> = dir
+        .flatten()
+        .map(|e| e.path())
+        .filter(|path| path.is_dir() && !known.contains(&canon(path)))
+        .filter(|path| {
+            // A worktree's `.git` file names its folder in the repository; git
+            // deleted that folder when it unregistered the worktree.
+            std::fs::read_to_string(path.join(".git"))
+                .ok()
+                .and_then(|text| text.strip_prefix("gitdir:").map(|d| PathBuf::from(d.trim())))
+                .is_some_and(|gitdir| !gitdir.exists())
+        })
+        .map(|path| {
+            let folder = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let name = folder.rsplit_once('-').filter(|(_, id)| id.len() == 8).map_or(folder.as_str(), |(n, _)| n);
+            WorktreeEntry { branch: Some(format!("{name} (leftover)")), path }
+        })
+        .collect();
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out
+}
+
 /// A git ref name the user can type; rejects what `git check-ref-format` would.
 pub fn valid_branch(name: &str) -> bool {
     !name.is_empty()
@@ -215,6 +248,9 @@ pub fn add_worktree(repo: &Path, branch: &WorktreeBranch) -> Result<PathBuf, Str
 pub enum RemoveWorktreeError {
     /// The worktree has modified or untracked files; `force` deletes them.
     Changes,
+    /// Docker Compose projects run containers from the worktree. Docker
+    /// locks their mount points, so they must stop first.
+    Containers(Vec<String>),
     Failed(String),
 }
 
@@ -223,6 +259,10 @@ pub enum RemoveWorktreeError {
 pub fn remove_worktree(repo: &Path, path: &Path, force: bool) -> Result<(), RemoveWorktreeError> {
     if !path.exists() {
         return git(repo, &["worktree", "prune"]).map(drop).map_err(RemoveWorktreeError::Failed);
+    }
+    let running = crate::docker::compose_projects(path);
+    if !running.is_empty() {
+        return Err(RemoveWorktreeError::Containers(running));
     }
     let path = path.to_string_lossy();
     let mut args = vec!["worktree", "remove"];
@@ -242,7 +282,7 @@ pub fn remove_worktree(repo: &Path, path: &Path, force: bool) -> Result<(), Remo
         if is_registered(repo, path) {
             return Err(RemoveWorktreeError::Failed(err));
         }
-        delete_tree(path).map_err(|e| RemoveWorktreeError::Failed(format!("{err}\n{e}")))?;
+        delete_tree(path).map_err(|e| RemoveWorktreeError::Failed(delete_error(path, &e)))?;
     }
     let _ = git(repo, &["worktree", "prune"]);
     Ok(())
@@ -256,6 +296,16 @@ fn is_registered(repo: &Path, path: &Path) -> bool {
         Ok(list) => list.iter().any(|w| canonical(&w.path) == path),
         Err(_) => true,
     }
+}
+
+/// "Operation not permitted: ~/…/feature-1": the reason without its
+/// "(os error 1)", and the folder with `~` for the home folder.
+fn delete_error(path: &Path, e: &std::io::Error) -> String {
+    let reason = e.to_string();
+    let reason = reason.split(" (os error").next().unwrap_or(&reason);
+    let home = crate::state::home_dir();
+    let folder = path.strip_prefix(&home).map_or_else(|_| path.display().to_string(), |p| format!("~/{}", p.display()));
+    format!("{reason}: {folder}")
 }
 
 /// Delete a folder and all it holds, read-only folders too.
@@ -285,7 +335,15 @@ fn delete_tree(path: &Path) -> std::io::Result<()> {
         Ok(())
     }
     make_writable(path)?;
-    std::fs::remove_dir_all(path)
+    match std::fs::remove_dir_all(path) {
+        // A "deny delete" ACL, left on a mount point by Docker, stops the delete.
+        #[cfg(target_os = "macos")]
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            let _ = background_command("chmod").args(["-R", "-N"]).arg(path).status();
+            std::fs::remove_dir_all(path)
+        }
+        result => result,
+    }
 }
 
 /// Branch and sync state of a checkout, for the top bar.
@@ -459,6 +517,37 @@ pub fn switch(path: &Path, branch: &BranchInfo) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_leftover_worktree_folders() {
+        let root = std::env::temp_dir().join(format!("superior-leftovers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let make = |name: &str, gitdir: &Path| {
+            let dir = root.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
+            dir
+        };
+        let live_gitdir = root.join("repo-git");
+        std::fs::create_dir_all(&live_gitdir).unwrap();
+        make("feat-a-1234abcd", &root.join("gone"));
+        let known = make("feat-b-5678abcd", &root.join("gone-too"));
+        make("feat-c-9999abcd", &live_gitdir);
+        std::fs::create_dir_all(root.join("plain")).unwrap();
+        let known = [WorktreeEntry { path: known, branch: None }];
+        let found = leftovers_in(&root, &known);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].branch.as_deref(), Some("feat-a (leftover)"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_delete_error_is_short() {
+        let home = crate::state::home_dir();
+        let e = std::io::Error::from_raw_os_error(1);
+        assert_eq!(delete_error(&home.join("wt/a"), &e), "Operation not permitted: ~/wt/a");
+        assert_eq!(delete_error(Path::new("/srv/wt"), &e), "Operation not permitted: /srv/wt");
+    }
 
     #[test]
     fn parses_porcelain() {

@@ -9,16 +9,52 @@ use gpui::{div, prelude::*, px, AnyElement, Context, Window};
 impl Superior {
     pub(super) fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let notice = self.notice.clone().map(|text| {
+            let (title, details) = notice_parts(&text);
             div()
+                .m_2()
+                .mb_0()
                 .flex()
-                .items_center()
-                .justify_between()
+                .items_start()
+                .gap_2p5()
                 .px_3()
-                .py_1()
+                .py_2()
+                .rounded_lg()
+                .border_1()
+                .border_color(gpui::Hsla { a: 0.35, ..theme::danger() })
                 .bg(theme::danger_bg())
-                .text_color(theme::danger())
-                .text_xs()
-                .child(text)
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .mt(px(1.0))
+                        .size(px(16.0))
+                        .rounded_full()
+                        .bg(theme::danger())
+                        .text_color(gpui::white())
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .child("!"),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(div().text_sm().font_weight(gpui::FontWeight::MEDIUM).text_color(theme::danger()).child(title))
+                        .when(!details.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .text_xs()
+                                    .font_family(theme::mono())
+                                    .text_color(theme::fg_muted())
+                                    .child(details),
+                            )
+                        }),
+                )
                 .child(button("dismiss-notice", "×").on_click(cx.listener(|this, _, _, cx| {
                     this.notice = None;
                     cx.notify();
@@ -119,5 +155,30 @@ impl Superior {
             .overflow_y_scroll()
             .children(cards)
             .into_any_element()
+    }
+}
+
+/// A notice's first line as its title; the other lines, without blank ones
+/// and without a CLI's usage help, as at most three detail lines.
+fn notice_parts(text: &str) -> (String, String) {
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let title = lines.next().unwrap_or_default().to_string();
+    let details: Vec<&str> = lines
+        .filter(|l| !l.starts_with("Usage:") && !l.starts_with("Run '") && !l.starts_with("See '"))
+        .take(3)
+        .collect();
+    (title, details.join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_notice_drops_blank_lines_and_usage_help() {
+        let (title, details) = super::notice_parts(
+            "Cannot remove worktree.\n\nunknown shorthand flag: 'p' in -p\n\nUsage:  docker [OPTIONS] COMMAND\n\nRun 'docker --help' for more information",
+        );
+        assert_eq!(title, "Cannot remove worktree.");
+        assert_eq!(details, "unknown shorthand flag: 'p' in -p");
+        assert_eq!(super::notice_parts("One line"), ("One line".into(), String::new()));
     }
 }

@@ -64,6 +64,7 @@ mod workspace_drag;
 mod workspace_layout_settings;
 mod workspace_panels;
 mod worktree_dialog;
+mod docker_dialog;
 
 pub use sessions::store::lock as lock_terminal_layout;
 
@@ -144,6 +145,7 @@ pub struct Superior {
     /// Shift pressed twice opens the file finder.
     double_shift: crate::file_finder::DoubleShift,
     pub worktree_dialog: Option<worktree_dialog::WorktreeDialog>,
+    docker_dialog: Option<docker_dialog::DockerStopDialog>,
     pub branch_picker: Option<branch_picker::BranchPicker>,
     pub profile_menu: Option<profile_menu::ProfileMenu>,
     pub git: HashMap<Target, git_bar::GitState>,
@@ -309,6 +311,7 @@ impl Superior {
             recent_files: HashMap::new(),
             double_shift: Default::default(),
             worktree_dialog: None,
+            docker_dialog: None,
             branch_picker: None,
             profile_menu: None,
             git: HashMap::new(),
@@ -538,7 +541,12 @@ impl Superior {
     pub fn sync_worktrees(&mut self, workspace: &str, cx: &mut Context<Self>) {
         let Some(path) = self.state.workspace(workspace).map(|w| w.path.clone()) else { return };
         let id = workspace.to_string();
-        let list = cx.background_executor().spawn(async move { git::list_worktrees(&path) });
+        let list = cx.background_executor().spawn(async move {
+            git::list_worktrees(&path).map(|mut list| {
+                list.extend(git::leftover_worktrees(&path, &list));
+                list
+            })
+        });
         cx.spawn(async move |this, cx| {
             let Ok(entries) = list.await else { return };
             let _ = this.update(cx, |this, cx| {
@@ -676,6 +684,7 @@ impl Render for Superior {
             .children(self.render_palette(cx))
             .children(self.render_file_finder(cx))
             .children(self.render_worktree_dialog(cx))
+            .children(self.render_docker_dialog(cx))
             .children(self.render_branch_picker(cx))
             .children(self.render_profile_menu(cx))
             .children(self.render_add_project(cx))

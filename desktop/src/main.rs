@@ -6,6 +6,7 @@ mod agents;
 mod attachments;
 mod chat;
 mod control;
+mod docker;
 mod file_content;
 mod file_finder;
 mod file_types;

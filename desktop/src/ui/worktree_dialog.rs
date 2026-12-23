@@ -289,16 +289,29 @@ impl Superior {
     /// `git worktree remove`. When the worktree has modified or untracked
     /// files, ask before deleting them with `--force`.
     pub fn remove_worktree(&mut self, target: &Target, force: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.remove_worktree_after(target, force, Vec::new(), false, window, cx);
+    }
+
+    /// Stop the Docker Compose projects in `stop` first, with their volumes
+    /// when `volumes` is set, then remove.
+    pub(super) fn remove_worktree_after(&mut self, target: &Target, force: bool, stop: Vec<String>, volumes: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(wt_id) = target.worktree.clone() else { return };
         let Some(ws) = self.state.workspace(&target.workspace) else { return };
         let Some(worktree) = ws.worktrees.iter().find(|w| w.id == wt_id) else { return };
         let (path, branch) = (worktree.path.clone(), worktree.branch.clone());
         let repo = ws.path.clone();
         let target = target.clone();
-        let task = cx.background_executor().spawn(async move { git::remove_worktree(&repo, &path, force) });
+        let task = cx.background_executor().spawn(async move {
+            for project in &stop {
+                crate::docker::compose_down(project, volumes)
+                    .map_err(|e| git::RemoveWorktreeError::Failed(format!("Docker did not stop {project}.\n{e}")))?;
+            }
+            git::remove_worktree(&repo, &path, force)
+        });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                this.docker_dialog = None;
                 match result {
                     Ok(()) => {
                         this.stop_terminals(|pane_target| *pane_target == target, cx);
@@ -321,7 +334,10 @@ impl Superior {
                         })
                         .detach();
                     }
-                    Err(git::RemoveWorktreeError::Failed(err)) => this.notice = Some(format!("Cannot remove worktree: {err}")),
+                    Err(git::RemoveWorktreeError::Containers(projects)) => {
+                        this.open_docker_dialog(target, branch, projects, force, window, cx);
+                    }
+                    Err(git::RemoveWorktreeError::Failed(err)) => this.notice = Some(format!("Cannot remove the worktree {branch}.\n{err}")),
                 }
                 cx.notify();
             });

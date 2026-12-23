@@ -188,6 +188,10 @@ impl Superior {
                         Ok(json!({}))
                     }
                     Err(git::RemoveWorktreeError::Changes) => Err("dirty_worktree".to_string()),
+                    Err(git::RemoveWorktreeError::Containers(projects)) => Err(format!(
+                        "Docker containers run from this worktree ({}). Stop them in Superior on the computer first.",
+                        projects.join(", ")
+                    )),
                     Err(git::RemoveWorktreeError::Failed(err)) => Err(err),
                 };
                 this.finish_operation(&device, &request, result);
