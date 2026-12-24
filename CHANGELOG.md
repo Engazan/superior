@@ -5,6 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.56.0] - 2026-12-24
+
+### Added
+
+- Rename a paired phone in Settings → Mobile. Each phone shows its model and system, for example "iPhone 15 Pro · iOS 18.2".
+- Superior Mobile sends the phone's name, model and system to the desktop when it connects.
+
+### Fixed
+
+- Cmd-click on a folder path in terminal text opens the folder in the file manager. Before, Superior showed "the file is not a file".
+- Superior Mobile no longer clips the large percent in the project detail.
+
 ## [0.55.1] - 2026-12-24
 
 ### Fixed
