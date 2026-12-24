@@ -220,6 +220,33 @@ fn assistant_text(item: &ChatItem, md: &mut Md) -> AnyElement {
         .into_any_element()
 }
 
+/// The time of a reply: "14:05" today, "Dec 23, 14:05" on another day.
+fn clock(ms: i64, now: i64) -> Option<String> {
+    let zone = jiff::tz::TimeZone::system();
+    let at = jiff::Timestamp::from_millisecond(ms).ok()?.to_zoned_datetime(zone.clone());
+    let today = jiff::Timestamp::from_millisecond(now).ok()?.to_zoned_datetime(zone);
+    let format = if at.date() == today.date() { "%H:%M" } else { "%b %-d, %H:%M" };
+    Some(at.strftime(format).to_string())
+}
+
+/// The line above an agent's reply: its icon and name, and the time.
+fn agent_header(agent: Option<(crate::agents::Provider, String)>, time: Option<i64>) -> AnyElement {
+    let (icon, name) = match agent {
+        Some((provider, name)) => (Some(crate::icons::provider_icon(provider, 14.0)), name),
+        None => (None, "Agent".to_string()),
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .pt_1()
+        .text_sm()
+        .children(icon)
+        .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(theme::fg_dim()).child(name))
+        .children(time.and_then(|t| clock(t, crate::usage::now_ms())).map(|t| div().flex_none().text_xs().text_color(theme::fg_muted()).child(t)))
+        .into_any_element()
+}
+
 fn tool_row(item: &ChatItem) -> Div {
     div()
         .flex()
@@ -234,7 +261,12 @@ fn tool_row(item: &ChatItem) -> Div {
 impl Superior {
     /// Messages, with each run of tool calls in one card that can expand.
     pub(super) fn render_chat_items(&self, target: &Target, id: u64, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(chat) = self.panes.get(target).and_then(|p| p.session(id)).and_then(|s| s.chat.as_ref()) else { return Vec::new() };
+        let Some(session) = self.panes.get(target).and_then(|p| p.session(id)) else { return Vec::new() };
+        let Some(chat) = session.chat.as_ref() else { return Vec::new() };
+        let agent = match &session.launch {
+            crate::agents::Launch::Agent(profile) => Some((profile.provider, profile.label())),
+            _ => None,
+        };
         let fonts = Fonts { base: gpui::font(cx.theme().font_family.clone()), mono: gpui::font(theme::mono()) };
         let view = cx.weak_entity();
         let mut sel = chat.selection.borrow_mut();
@@ -245,6 +277,12 @@ impl Superior {
         let mut ix = 0;
         while ix < items.len() {
             let item = &items[ix];
+            // A reply starts after the user's message; its time is when it ended.
+            if item.kind != ChatKind::User && (ix == 0 || items[ix - 1].kind == ChatKind::User) {
+                let end = items[ix..].iter().position(|i| i.kind == ChatKind::User).map_or(items.len(), |n| ix + n);
+                let time = items[ix..end].iter().rev().find_map(|i| i.time);
+                out.push(agent_header(agent.clone(), time));
+            }
             match item.kind {
                 ChatKind::User => out.push(user_bubble(item, &mut md)),
                 ChatKind::Assistant => out.push(assistant_text(item, &mut md)),
@@ -312,5 +350,21 @@ impl Superior {
                     .children(shown.iter().map(|t| tool_row(t))),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clock;
+
+    #[test]
+    fn reply_times_show_the_day_only_when_it_is_not_today() {
+        let now = jiff::Timestamp::now().as_millisecond();
+        let today = clock(now, now).unwrap();
+        assert_eq!(today.len(), 5, "{today}");
+        assert_eq!(&today[2..3], ":");
+        let earlier = clock(now - 3 * 86_400_000, now).unwrap();
+        assert!(earlier.contains(", ") && earlier.len() > 8, "{earlier}");
+        assert_eq!(clock(i64::MAX, now), None);
     }
 }

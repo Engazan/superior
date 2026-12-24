@@ -32,6 +32,8 @@ pub struct ChatItem {
     /// Tool name for tool calls.
     pub title: String,
     pub text: String,
+    /// When the agent wrote it (Unix ms), from the log line.
+    pub time: Option<i64>,
 }
 
 impl ChatItem {
@@ -45,7 +47,7 @@ impl ChatItem {
             text.truncate(cut);
             text.push('…');
         }
-        Self { kind, title: title.to_string(), text }
+        Self { kind, title: title.to_string(), text, time: None }
     }
 }
 
@@ -370,13 +372,19 @@ impl ChatLog {
         let mut changed = false;
         for line in complete.split(|b| *b == b'\n') {
             let Ok(value) = serde_json::from_slice::<Value>(line) else { continue };
+            // Claude, Codex and Gemini put an RFC 3339 `timestamp` on each line.
+            let time = value["timestamp"].as_str().and_then(crate::usage::rfc3339_ms);
+            let stamp = |mut items: Vec<ChatItem>| {
+                items.iter_mut().for_each(|item| item.time = time);
+                items
+            };
             let items = match self.provider {
-                Provider::Claude => parse_claude(&value),
-                Provider::Codex => parse_codex(&value),
+                Provider::Claude => stamp(parse_claude(&value)),
+                Provider::Codex => stamp(parse_codex(&value)),
                 Provider::Gemini => {
                     if let Some((id, items)) = parse_gemini(&value) {
                         changed |= !items.is_empty() || self.messages.iter().any(|(known, _, _)| *known == id);
-                        self.put_message(id, items);
+                        self.put_message(id, stamp(items));
                     }
                     continue;
                 }

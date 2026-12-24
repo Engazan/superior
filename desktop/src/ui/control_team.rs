@@ -75,7 +75,7 @@ mod tests {
     use super::*;
 
     fn item(kind: ChatKind, text: &str) -> ChatItem {
-        ChatItem { kind, title: String::new(), text: text.into() }
+        ChatItem { kind, title: String::new(), text: text.into(), time: None }
     }
 
     #[test]

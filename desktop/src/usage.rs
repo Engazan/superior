@@ -81,7 +81,7 @@ fn timestamp(value: &Value) -> Option<i64> {
 }
 
 /// Unix milliseconds of an RFC 3339 time (`Z` or a `±HH:MM` offset).
-fn rfc3339_ms(s: &str) -> Option<i64> {
+pub(crate) fn rfc3339_ms(s: &str) -> Option<i64> {
     let s = s.trim();
     let num = |part: &str| part.parse::<i64>().ok();
     let (date, time) = s.split_once(['T', 't', ' '])?;
