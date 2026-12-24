@@ -131,11 +131,25 @@ const LAUNCHERS: &[&str] = &[
     "webloc", "workflow", "wsf", "zsh",
 ];
 
-/// The real path of `path` (relative paths start at `root`) when the
-/// default app may open it: an existing regular file that does not run.
-pub(crate) fn system_openable(root: &Path, path: &Path) -> Result<PathBuf, &'static str> {
+/// How the system shows a link target.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum SystemOpen {
+    /// Open in the default app; a plain folder opens in the file manager.
+    Open(PathBuf),
+    /// Show in the file manager without opening it: a folder with an
+    /// extension can be a bundle (an app, an installer) that runs.
+    Reveal(PathBuf),
+}
+
+/// What the system may do with `path` (relative paths start at `root`):
+/// open a file that does not run or a plain folder, or reveal a bundle.
+pub(crate) fn system_openable(root: &Path, path: &Path) -> Result<SystemOpen, &'static str> {
     let file = root.join(path).canonicalize().map_err(|_| "does not exist")?;
     let metadata = std::fs::metadata(&file).map_err(|_| "does not exist")?;
+    if metadata.is_dir() {
+        let bundle = [path, file.as_path()].iter().any(|path| path.extension().is_some());
+        return Ok(if bundle { SystemOpen::Reveal(file) } else { SystemOpen::Open(file) });
+    }
     if !metadata.is_file() {
         return Err("is not a file");
     }
@@ -152,7 +166,7 @@ pub(crate) fn system_openable(root: &Path, path: &Path) -> Result<PathBuf, &'sta
     if runs {
         return Err("is a program, so Superior does not open it");
     }
-    Ok(file)
+    Ok(SystemOpen::Open(file))
 }
 
 pub(crate) fn workspace_relative(root: &Path, path: &Path) -> Option<PathBuf> {
@@ -290,18 +304,18 @@ mod tests {
     }
 
     #[test]
-    fn the_default_app_opens_only_files_that_do_not_run() {
+    fn the_default_app_opens_only_files_that_do_not_run_and_plain_folders() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         std::fs::write(root.join("notes.md"), "x").unwrap();
         std::fs::write(root.join("run.command"), "x").unwrap();
         std::fs::create_dir(root.join("dir")).unwrap();
-        assert_eq!(
-            system_openable(root, Path::new("notes.md")),
-            Ok(root.canonicalize().unwrap().join("notes.md"))
-        );
+        std::fs::create_dir(root.join("Tool.app")).unwrap();
+        let real = root.canonicalize().unwrap();
+        assert_eq!(system_openable(root, Path::new("notes.md")), Ok(SystemOpen::Open(real.join("notes.md"))));
         assert!(system_openable(root, Path::new("run.command")).is_err());
-        assert!(system_openable(root, Path::new("dir")).is_err());
+        assert_eq!(system_openable(root, Path::new("dir")), Ok(SystemOpen::Open(real.join("dir"))));
+        assert_eq!(system_openable(root, Path::new("Tool.app")), Ok(SystemOpen::Reveal(real.join("Tool.app"))));
         assert!(system_openable(root, Path::new("missing.md")).is_err());
         #[cfg(unix)]
         {

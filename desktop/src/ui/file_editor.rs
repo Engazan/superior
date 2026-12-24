@@ -2,7 +2,7 @@ use super::{AppMode, Superior};
 use crate::{
     file_content::{self, FileContent, Snapshot},
     file_types::{self, FileType},
-    output_links::{workspace_relative, FileLinks, OutputLink},
+    output_links::{workspace_relative, FileLinks, OutputLink, SystemOpen},
     state::Target,
 };
 use gpui::{
@@ -197,9 +197,13 @@ impl Superior {
     /// Opens `path` in the default app of the system, if it does not run.
     fn open_with_system(&mut self, root: &Path, path: &Path, cx: &mut Context<Self>) {
         match crate::output_links::system_openable(root, path) {
-            Ok(file) => {
+            Ok(SystemOpen::Open(file)) => {
                 self.notice = None;
                 cx.open_with_system(&file);
+            }
+            Ok(SystemOpen::Reveal(folder)) => {
+                self.notice = None;
+                cx.reveal_path(&folder);
             }
             Err(reason) => {
                 self.notice = Some(format!("Cannot open {}: the file {reason}.", path.display()));
