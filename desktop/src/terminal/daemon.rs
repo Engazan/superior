@@ -165,6 +165,19 @@ impl Drop for Connection {
     }
 }
 
+/// Attach several saved terminals at once: (key, endpoint, title) → key
+/// and terminal, for those that still run. One by one, each ended daemon
+/// would cost a connect timeout, and start-up waits for all of them.
+pub fn attach_all(saved: Vec<(String, Endpoint, String)>, scrollback: usize) -> std::collections::HashMap<String, Spawned> {
+    thread::scope(|scope| {
+        let tasks: Vec<_> = saved
+            .into_iter()
+            .map(|(key, endpoint, title)| scope.spawn(move || (key, attach(endpoint, title, scrollback).ok())))
+            .collect();
+        tasks.into_iter().filter_map(|task| task.join().ok()).filter_map(|(key, spawned)| Some((key, spawned?))).collect()
+    })
+}
+
 pub fn attach(endpoint: Endpoint, title: String, scrollback: usize) -> anyhow::Result<Spawned> {
     let socket = wire::connect(endpoint.port, &endpoint.token)?;
     let mut input = socket.try_clone()?;
@@ -608,4 +621,24 @@ pub fn run() -> anyhow::Result<()> {
         let _ = client.finished.recv_timeout(wire::TIMEOUT);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ended_daemons_are_skipped_together() {
+        // Ports that nothing listens on, like daemons that ended with a restart.
+        let saved: Vec<_> = (0..6)
+            .map(|i| {
+                let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+                (i.to_string(), Endpoint { port, token: [0; 32], supports_appearance: true }, String::new())
+            })
+            .collect();
+        let started = std::time::Instant::now();
+        assert!(attach_all(saved, 100).is_empty());
+        // One by one this took up to 6 × 2 s on Windows.
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    }
 }

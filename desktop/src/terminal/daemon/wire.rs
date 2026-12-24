@@ -8,6 +8,10 @@ use std::time::Duration;
 use uuid::Uuid;
 
 pub(super) const TIMEOUT: Duration = Duration::from_secs(2);
+/// A live daemon listens on localhost, so the system accepts at once.
+/// Windows retries a refused localhost port for about 2 s; a short limit
+/// keeps start-up fast when the saved daemons ended (after a restart).
+const CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
 const MAX_FRAME: usize = 1024 * 1024;
 type HmacSha256 = Hmac<Sha256>;
 
@@ -123,7 +127,7 @@ fn configure(stream: &TcpStream) -> io::Result<()> {
 pub(super) fn connect(port: u16, token: &[u8; 32]) -> io::Result<TcpStream> {
     let mut stream = TcpStream::connect_timeout(
         &SocketAddrV4::new(Ipv4Addr::LOCALHOST, port).into(),
-        TIMEOUT,
+        CONNECT_TIMEOUT,
     )?;
     configure(&stream)?;
     let client = *Uuid::new_v4().as_bytes();

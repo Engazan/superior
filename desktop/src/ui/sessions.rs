@@ -11,6 +11,7 @@ use crate::state::Target;
 use crate::terminal::{self, agent_activity::AgentActivity, daemon, Activity, Terminal};
 use gpui::{App, AppContext, Context, Entity, SharedString, Window};
 use uuid::Uuid;
+use std::collections::HashMap;
 
 impl Superior {
     pub fn active_panes(&self) -> Option<&TargetPanes> {
@@ -175,12 +176,13 @@ impl Superior {
         };
         // New ids (tabs of old files, splits) must not reuse saved ones.
         self.next_id = layouts.iter().map(store::Layout::max_id).fold(self.next_id, u64::max);
+        let mut attached = self.attach_all(&layouts);
         for mut layout in layouts {
             let tabs = layout.take_tabs(|| self.next_id());
             let store::Layout { target, sessions, active_tab, .. } = layout;
             let Some(cwd) = self.state.target_path(&target) else {
                 for record in sessions {
-                    if let Some(spawned) = self.attach_saved(&record) {
+                    if let Some(spawned) = attached.remove(&record.uuid) {
                         spawned.stop();
                     }
                 }
@@ -195,7 +197,7 @@ impl Superior {
                 }
             }
             let sessions = sessions.into_iter().map(|record| {
-                let spawned = self.attach_saved(&record).unwrap_or_else(|| {
+                let spawned = attached.remove(&record.uuid).unwrap_or_else(|| {
                     terminal::Spawned::offline(record.title.clone(), self.state.settings.scrollback)
                 });
                 self.bind_session(record, spawned, &target, cwd.clone(), cx)
@@ -204,6 +206,13 @@ impl Superior {
             panes.repair(|| self.next_id());
             self.panes.insert(target, panes);
         }
+    }
+
+    /// Attach every saved terminal at once, by uuid.
+    fn attach_all(&self, layouts: &[store::Layout]) -> HashMap<String, terminal::Spawned> {
+        let records = layouts.iter().flat_map(|l| &l.sessions);
+        let saved = records.filter_map(|r| Some((r.uuid.clone(), r.endpoint.clone()?, r.title.clone()))).collect();
+        daemon::attach_all(saved, self.state.settings.scrollback)
     }
 
     fn attach_saved(&self, record: &store::Session) -> Option<terminal::Spawned> {
