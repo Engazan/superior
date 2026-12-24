@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.57.0] - 2026-12-24
+
+### Added
+
+- The chat shows the agent's icon, name and time above each reply. Replies from another day also show the date.
+
+### Changed
+
+- Superior attaches saved terminals in parallel at start-up. Start-up is faster with many terminals.
+
 ## [0.56.0] - 2026-12-24
 
 ### Added
