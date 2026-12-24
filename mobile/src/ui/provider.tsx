@@ -16,6 +16,7 @@ import { getLocales } from 'expo-localization';
 import { useFocusEffect } from 'expo-router';
 import { RelayClient } from '../relay/client';
 import { HostStorage, type SavedHost } from '../relay/storage';
+import { deviceInfo } from './device';
 
 export const storage = new HostStorage({
   get: SecureStore.getItemAsync,
@@ -27,6 +28,7 @@ export const client = new RelayClient(
   Crypto.randomUUID,
   Crypto.getRandomBytesAsync,
 );
+client.setDevice(deviceInfo());
 export type { Language, Key } from './i18n';
 export type Theme = 'auto' | 'light' | 'dark';
 export const accents = {

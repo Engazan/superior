@@ -43,6 +43,12 @@ export interface TerminalPacket {
   cols?: number;
   rows?: number;
 }
+/** This phone's name, model and system, for the desktop's list of phones. */
+export interface DeviceInfo {
+  name?: string;
+  model?: string;
+  os?: string;
+}
 interface Socket {
   readyState: number;
   bufferedAmount: number;
@@ -91,6 +97,8 @@ export class RelayClient {
   private desired = false;
   /** Push token for the relay: undefined sends nothing, null removes it. */
   private push: { token: string | null; lang: string } | undefined;
+  /** Sent with capabilities.get, so the desktop can name this phone. */
+  private device: DeviceInfo | undefined;
   constructor(
     readonly storage: HostStorage,
     private readonly uuid: () => string,
@@ -358,7 +366,7 @@ export class RelayClient {
   private async ready(generation: number): Promise<void> {
     try {
       try {
-        const response = await this.request('capabilities.get');
+        const response = await this.request('capabilities.get', this.device ? { device: this.device } : {});
         if (response.protocol !== 2 || !Array.isArray(response.actions))
           throw new Error('unsupported_protocol');
         if (generation !== this.generation) return;
@@ -618,6 +626,10 @@ export class RelayClient {
       offset: r.offset as number,
       more: r.more === true,
     };
+  }
+  /** Tell the desktop this phone's name, model and system when it connects. */
+  setDevice(device: DeviceInfo): void {
+    this.device = device;
   }
   /** Give the relay this phone's push token (null: no pushes). */
   setPush(token: string | null, lang: string): void {

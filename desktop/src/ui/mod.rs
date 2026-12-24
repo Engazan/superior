@@ -36,6 +36,7 @@ mod settings;
 mod settings_agents;
 mod settings_kit;
 mod settings_mobile;
+mod settings_phones;
 mod settings_presets;
 mod settings_roles;
 mod settings_shortcuts;
@@ -197,6 +198,8 @@ pub struct Superior {
     shortcut_focus: FocusHandle,
     /// The push text fields in Settings → Mobile while the user edits them.
     push_text_form: Option<settings_mobile::PushTextForm>,
+    /// The name field of a phone in Settings → Mobile while the user renames it.
+    phone_rename: Option<settings_phones::PhoneRename>,
     /// The push kind shown in that editor: 0 waiting, 2 done (its first field).
     push_text_kind: usize,
     /// The filter typed above the shortcut list.
@@ -352,6 +355,7 @@ impl Superior {
             shortcut_recording: None,
             shortcut_focus: cx.focus_handle(),
             push_text_form: None,
+            phone_rename: None,
             push_text_kind: 0,
             shortcut_query: text_field::TextField::default(),
             shortcut_query_focus: cx.focus_handle(),

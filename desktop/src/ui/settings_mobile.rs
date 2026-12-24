@@ -2,10 +2,9 @@
 //! pushes, pairing with a QR code, paired phones, and importing the
 //! Electron app's pairing.
 
-use super::settings_kit::{self, block, empty_state, group, icon_tile, seg, segs, setting, wrap_row};
+use super::settings_kit::{self, block, empty_state, group, seg, segs, setting};
 use super::widgets::{button, outlined, toggle};
 use super::Superior;
-use crate::icons::icon;
 use crate::relay::store;
 use crate::theme;
 use crate::usage::now_ms;
@@ -378,31 +377,7 @@ impl Superior {
             .enumerate()
             // A phone shows once it scanned its code; until then it is only an invite.
             .filter(|(_, d)| d.paired)
-            .map(|(ix, d)| {
-                let id = d.id.clone();
-                let name = d.name.clone().unwrap_or_else(|| format!("Phone {}", ix + 1));
-                let main = div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .min_w_0()
-                    .child(icon_tile(icon("smartphone", 16.0, theme::accent()), true))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().font_weight(FontWeight::MEDIUM).child(name))
-                            .child(div().text_xs().text_color(theme::fg_muted()).child("Paired")),
-                    );
-                let trailing = if r.removing(&d.id) {
-                        div().text_xs().text_color(theme::fg_muted()).child("Removing…").into_any_element()
-                    } else {
-                        button(("relay-revoke", ix), "Remove").on_click(cx.listener(move |this, _, _, cx| this.relay_revoke(&id, cx))).into_any_element()
-                    };
-                div().px_4().py_3().child(wrap_row(main, trailing)).into_any_element()
-            })
+            .map(|(ix, d)| self.render_phone(ix, d, window, cx))
             .collect();
         if phones.is_empty() && invite.is_none() {
             phones.push(empty_state("smartphone", "No phones yet", "Pair a phone to follow and answer your agents away from the desk.", None));

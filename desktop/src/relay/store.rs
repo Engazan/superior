@@ -11,8 +11,16 @@ pub const DEFAULT_RELAY: &str = "wss://superior-relay.engazan.eu";
 #[serde(rename_all = "camelCase")]
 pub struct Device {
     pub id: String,
+    /// The name the user gave the phone in Settings → Mobile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// The phone's own name, model and system, as the phone sends them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<String>,
     pub master: String,
     pub created_at: i64,
     #[serde(default)]
@@ -90,6 +98,47 @@ pub fn fill_push_line(template: &str, workspace: &str, terminal: &str, max: usiz
     let line: String = clean.trim().chars().take(max).collect();
     let line = line.trim_end().to_string();
     (!line.is_empty()).then_some(line)
+}
+
+/// The longest phone name, model or system name that Superior keeps.
+pub const DEVICE_LABEL_MAX: usize = 40;
+
+/// A name from the phone or the user without control characters, trimmed
+/// and cut to `DEVICE_LABEL_MAX` characters. `None` when empty.
+pub fn clean_label(text: &str) -> Option<String> {
+    let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+    let label: String = clean.trim().chars().take(DEVICE_LABEL_MAX).collect();
+    let label = label.trim_end().to_string();
+    (!label.is_empty()).then_some(label)
+}
+
+impl Device {
+    /// The name to show: the user's name, the phone's own name or its model.
+    pub fn label(&self, index: usize) -> String {
+        self.name.clone().or_else(|| self.device_name.clone()).or_else(|| self.model.clone()).unwrap_or_else(|| format!("Phone {}", index + 1))
+    }
+
+    /// Model and system, for example "iPhone 15 Pro · iOS 18.2".
+    pub fn details(&self) -> Option<String> {
+        let model = self.model.as_ref().filter(|m| self.label_is_not(m));
+        let parts: Vec<&str> = [model, self.os.as_ref()].into_iter().flatten().map(String::as_str).collect();
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    }
+
+    fn label_is_not(&self, text: &str) -> bool {
+        self.name.is_some() || self.device_name.as_deref().is_some_and(|n| n != text)
+    }
+
+    /// Keep what the phone says about itself; true when something changed.
+    pub fn set_info(&mut self, info: &serde_json::Value) -> bool {
+        let field = |key: &str| info[key].as_str().and_then(clean_label);
+        let next = (field("name"), field("model"), field("os"));
+        if next == (None, None, None) || next == (self.device_name.clone(), self.model.clone(), self.os.clone()) {
+            return false;
+        }
+        (self.device_name, self.model, self.os) = next;
+        true
+    }
 }
 
 fn yes() -> bool {
@@ -197,6 +246,27 @@ mod tests {
         assert_eq!(fill_push_line("a\nb\tc", "", "", 80).as_deref(), Some("a b c"));
         assert_eq!(fill_push_line(&"é".repeat(90), "", "", 80).map(|l| l.chars().count()), Some(80));
         assert!(PushText::default().is_default());
+    }
+
+    #[test]
+    fn phones_keep_a_clean_name_model_and_system() {
+        let raw = r#"{"id":"d","master":"m","createdAt":1}"#;
+        let mut d: Device = serde_json::from_str(raw).unwrap();
+        assert_eq!((d.label(0), d.details()), ("Phone 1".to_string(), None));
+        let info = serde_json::json!({ "name": " Pat\u{7}'s iPhone ", "model": "iPhone 15 Pro", "os": "iOS 18.2" });
+        assert!(d.set_info(&info));
+        assert!(!d.set_info(&info));
+        assert_eq!(d.label(0), "Pat's iPhone");
+        assert_eq!(d.details().as_deref(), Some("iPhone 15 Pro · iOS 18.2"));
+        d.device_name = None;
+        assert_eq!((d.label(0), d.details().as_deref()), ("iPhone 15 Pro".to_string(), Some("iOS 18.2")));
+        d.name = Some("Work phone".into());
+        assert_eq!(d.details().as_deref(), Some("iPhone 15 Pro · iOS 18.2"));
+        assert!(!d.set_info(&serde_json::json!({ "name": 5 })));
+        assert_eq!(clean_label(&"x".repeat(50)).map(|l| l.len()), Some(DEVICE_LABEL_MAX));
+        assert_eq!(clean_label("  "), None);
+        let back = serde_json::to_string(&d).unwrap();
+        assert!(back.contains("\"model\":\"iPhone 15 Pro\"") && !back.contains("deviceName"));
     }
 
     #[test]

@@ -263,6 +263,9 @@ impl Superior {
         let device = Device {
             id: device_id.clone(),
             name: None,
+            device_name: None,
+            model: None,
+            os: None,
             master,
             created_at: now_ms(),
             paired: false,

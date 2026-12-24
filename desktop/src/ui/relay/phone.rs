@@ -307,10 +307,17 @@ impl Superior {
         }
         let kind = msg["type"].as_str().unwrap_or("");
         let body = match kind {
-            "capabilities.get" => json!({
+            "capabilities.get" => {
+                // The phone says its name, model and system when it connects.
+                if self.relay.config.device_mut(device).is_some_and(|d| d.set_info(&msg["device"])) {
+                    store::save(&self.relay.config);
+                    cx.notify();
+                }
+                json!({
                 "type": "capabilities", "protocol": 2, "desktopVersion": env!("CARGO_PKG_VERSION"), "hostName": host_name(),
                 "actions": ACTIONS, "chatProviders": [], "chatAccounts": [],
-            }),
+                })
+            }
             "catalog.get" => self.catalog_page(device, msg, cx)?,
             "usage.get" => self.usage_page(msg, cx),
             "transcript.get" => self.transcript(msg)?,
