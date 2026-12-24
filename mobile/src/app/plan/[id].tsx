@@ -81,7 +81,7 @@ export default function PlanScreen() {
       {plan && (
         <Card style={{ padding: 14, gap: 8 }}>
           <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
-            <Label style={{ flex: 1, fontSize: 28, fontWeight: '700' }}>{percent(plan)} %</Label>
+            <Label style={{ flex: 1, fontSize: 28, lineHeight: 34, fontWeight: '700' }}>{percent(plan)} %</Label>
             <Label muted>
               {plan.closed}/{plan.total}
             </Label>
