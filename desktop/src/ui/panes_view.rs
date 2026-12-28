@@ -176,6 +176,8 @@ impl Superior {
         let focused = tab.focused == Some(id) && several && tab.maximized.is_none();
         let confirming = self.confirm_close == Some(id);
         let maximized = tab.maximized == Some(id);
+        // Other panes of the tab that the maximized pane hides.
+        let hidden = if maximized { tab.ids().len().saturating_sub(1) } else { 0 };
         let term = session.term.clone();
         let peeked = self.peek.as_deref() == Some(session.uuid.as_str());
         let t = term.read(cx);
@@ -243,7 +245,7 @@ impl Superior {
             .when(!compact, |el| el.gap_2().pl_2().pr_1())
             .when(compact && !icon_only, |el| el.gap_1().pl_1p5().pr_1())
             .h(px(28.0))
-            .bg(if focused { theme::accent_bg() } else { theme::bar() })
+            .bg(if focused || hidden > 0 { theme::accent_bg() } else { theme::bar() })
             .border_b_1()
             .border_color(theme::edge())
             .text_xs()
@@ -306,6 +308,27 @@ impl Superior {
             .children(activity.map(|(color, label)| {
                 div().flex_none().text_color(color).child(label)
             }))
+            .when(hidden > 0, |el| {
+                let restore_target = target.clone();
+                el.child(
+                    div()
+                        .id(("pane-maximized", id))
+                        .flex_none()
+                        .px_1p5()
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .bg(gpui::Hsla { a: 0.18, ..theme::accent() })
+                        .text_color(theme::accent())
+                        .hover(|s| s.bg(gpui::Hsla { a: 0.3, ..theme::accent() }))
+                        .tooltip(Tooltip::text(with_key("Restore layout", &max_key)))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.toggle_maximize(&restore_target, id, window, cx);
+                        }))
+                        .child(format!("Maximized · {hidden} hidden")),
+                )
+            })
             .children(profile.and_then(|p| self.usage_meters(&p, ("pane-usage", id), cx)))
             .child(
                 div()
@@ -391,8 +414,10 @@ impl Superior {
             .size_full()
             .rounded_md()
             .overflow_hidden()
-            .border_1()
-            .border_color(if focused { gpui::Hsla { a: 0.7, ..theme::accent() } } else { theme::edge() })
+            .map(|el| if hidden > 0 { el.border_2().border_color(theme::accent()) } else { el.border_1() })
+            .when(hidden == 0, |el| {
+                el.border_color(if focused { gpui::Hsla { a: 0.7, ..theme::accent() } } else { theme::edge() })
+            })
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| this.mark_focused(id, cx)))
             .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<DraggedPane>, _, cx| {
                 let source = event.drag(cx).id;

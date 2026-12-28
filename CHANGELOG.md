@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An Orchestrator that waits for a role gets the result of the new agent. `superior agent` calls for the old pane go to the new pane.
 - The rule can also ask agents to keep notes of their work. The handoff file adds these notes.
 - A "Wrap lines" option in the diff settings of the Git view (Changes and History). It is off by default.
+- A maximized terminal has an accent border and a "Maximized · N hidden" badge in its header. Click the badge to restore the layout.
 
 ### Fixed
 
