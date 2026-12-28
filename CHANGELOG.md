@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.58.1] - 2026-12-28
+
+### Changed
+
+- Settings → Intelligence shows a profile choice and a list of the profile's projects. Each project shows its path and how many features are on. The choice does not change the sidebar profile.
+
+### Fixed
+
+- The Intelligence item in the settings menu has an icon again.
+
 ## [0.58.0] - 2026-12-28
 
 ### Added
