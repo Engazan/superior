@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The new agent reads a handoff file. Superior writes it from the session log of the old agent: the task, the later messages, the plan, the changed files, the last steps and answers, and the git status.
 - An Orchestrator that waits for a role gets the result of the new agent. `superior agent` calls for the old pane go to the new pane.
 - The rule can also ask agents to keep notes of their work. The handoff file adds these notes.
+- A "Wrap lines" option in the diff settings of the Git view (Changes and History). It is off by default.
+
+### Fixed
+
+- Long lines in the Git view diff scroll sideways. Before, the end of a long line was cut off.
 
 ## [0.57.0] - 2026-12-24
 

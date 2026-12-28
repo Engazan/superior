@@ -17,7 +17,7 @@ use super::Superior;
 use crate::gitdata::{self, Commit, CommitDetail, DiffLine, FileChange, SplitRow};
 use crate::state::Target;
 use crate::theme;
-use gpui::{div, prelude::*, px, AnyElement, Context, FocusHandle, UniformListScrollHandle, Window};
+use gpui::{div, prelude::*, px, AnyElement, Context, FocusHandle, ListAlignment, ListState, UniformListScrollHandle, Window};
 use std::time::SystemTime;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -34,7 +34,8 @@ pub enum HeaderMenu {
 pub enum DiffState {
     Empty,
     Loading,
-    Ready { lines: Vec<DiffLine>, rows: Vec<SplitRow> },
+    /// `widths`: the longest line in characters: unified, left half, right half.
+    Ready { lines: Vec<DiffLine>, rows: Vec<SplitRow>, widths: [usize; 3] },
     Error(String),
 }
 
@@ -68,6 +69,8 @@ pub struct GitView {
     pub committing: bool,
     pub commits_scroll: UniformListScrollHandle,
     pub diff_scroll: UniformListScrollHandle,
+    /// Rows of the diff with wrapped lines (each row has its own height).
+    pub diff_list: ListState,
 }
 
 impl GitView {
@@ -98,6 +101,7 @@ impl GitView {
             committing: false,
             commits_scroll: UniformListScrollHandle::new(),
             diff_scroll: UniformListScrollHandle::new(),
+            diff_list: ListState::new(0, ListAlignment::Top, px(400.0)),
         }
     }
 }
@@ -186,7 +190,8 @@ impl Superior {
             fetch().map(|raw| {
                 let lines = gitdata::parse_diff(&raw);
                 let rows = gitdata::split_rows(&lines);
-                (lines, rows)
+                let widths = diff::widths(&lines, &rows);
+                (lines, rows, widths)
             })
         });
         cx.spawn(async move |this, cx| {
@@ -195,9 +200,10 @@ impl Superior {
                 if this.git_view.diff_request != request {
                     return;
                 }
+                this.git_view.diff_list.reset(0);
                 this.git_view.diff = match result {
-                    Ok((lines, _)) if lines.is_empty() => DiffState::Error("No changes to show.".into()),
-                    Ok((lines, rows)) => DiffState::Ready { lines, rows },
+                    Ok((lines, ..)) if lines.is_empty() => DiffState::Error("No changes to show.".into()),
+                    Ok((lines, rows, widths)) => DiffState::Ready { lines, rows, widths },
                     Err(err) => DiffState::Error(err),
                 };
                 cx.notify();

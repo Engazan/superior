@@ -153,6 +153,8 @@ pub struct Settings {
     pub diff_hide_whitespace: bool,
     /// Git view diff: side by side instead of unified.
     pub diff_split: bool,
+    /// Git view diff: wrap long lines instead of scrolling sideways.
+    pub diff_wrap: bool,
     /// Git view: width of the Changes / History panel.
     pub git_list_width: f32,
     /// Git view: width of the commit files list in History.
@@ -224,6 +226,7 @@ impl Default for Settings {
             usage_refresh_minutes: 5,
             diff_hide_whitespace: true,
             diff_split: true,
+            diff_wrap: false,
             git_list_width: 340.0,
             git_files_width: 300.0,
             git_show_graph: false,
