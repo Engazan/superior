@@ -93,6 +93,63 @@ existing Electron installs offer the Rust app as their next update.
 - Each launched agent gets its own terminal pane; Claude, Codex, Gemini and custom
   presets can run side by side in the same tab.
 
+### Project intelligence
+
+All four features start **off** for each project, including after an upgrade.
+Open **Settings → Intelligence**. Select a local project. Turn on only the
+features you want. Its worktrees and agent accounts share the selected features.
+
+- **Session Search** indexes new user and assistant messages from Claude,
+  Codex and Gemini. Open **Search** or select **Session Search** in the command
+  palette. Select a result to open the message in its chat. If the chat is
+  closed, Superior shows the saved message. Combine words with
+  filters such as `agent:codex account:work tree:main date:2026-12` (UTC).
+  **Import project history** reads older logs for open sessions and logs that
+  identify this project or one of its worktrees in configured accounts.
+  It skips closed logs without a matching project path.
+- **Project Memory** shares approved notes. Use **Manage → Add** to write a
+  note. Save it for review. Select **Approve** to share it.
+- **Smart Handoff** carries the original task and agent updates across account
+  switches. Set up the usage limit rule separately in **Settings → Agents**.
+  The usual handoff still works if project notes are unavailable.
+- **Skill Learning** lets an agent propose a Markdown procedure. Review the
+  conditions, steps, commands and checks before approval. Edits go back to
+  **Pending**. The last approved version stays active until you approve the
+  update. **Versions** shows earlier revisions. Superior never runs these
+  procedures itself.
+
+On the first task sent through chat or by Superior in an agent pane, Superior
+adds approved notes and a list of available skills if enabled. An agent can
+use the CLI to read more details or suggest changes. Direct terminal input
+stays unchanged. Enable agent control in **Settings → Agents** for CLI access.
+Open a new agent pane after first enabling a feature. Each new agent pane gets
+its own project access token. The active agent handles proposals and progress
+updates. This can use extra tokens. No separate model or API key is required.
+
+Run these commands in an agent pane. Write operations read a JSON object
+from standard input. Set `base` to an approved entry ID to propose a revision.
+
+```sh
+superior history search "reconnect agent:codex"
+superior memory list
+superior memory search "build"
+echo '{"title":"Build","category":"Project Conventions","body":"Build from desktop."}' | superior memory propose
+superior skills list
+superior skills get 1
+echo '{"title":"Test","category":"Desktop tests","body":"After a desktop change, run cargo test in desktop. Check the exit code."}' | superior skills propose
+superior context get
+echo '{"goal":"Fix reconnect","done":"Added a test","decisions":"Keep retries bounded","failed":"Fixed delay","tests":"Passed","open":"Check idle timeout","next":"Review the diff"}' | superior context update
+```
+
+Superior stores the index and notes in a local SQLite database per project
+under `superior-rust/intelligence` in the user configuration folder. The
+database is not encrypted. The index excludes tool output and attachment
+files. Secret filtering can miss sensitive text. Review notes before sharing
+them. The selected agent provider can receive shared text in its prompt.
+Disabling a feature stops its use and keeps the data. Use **Clear** to delete
+the feature's local data. This leaves original agent logs, previous prompts
+and handoff files intact.
+
 ### Tabs and split panes
 
 Each workspace and each worktree has its own tabs, and each tab has its own split

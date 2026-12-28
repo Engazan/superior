@@ -77,6 +77,7 @@ struct Work {
     lead: Option<String>,
     notes: Option<PathBuf>,
     new_profile: String,
+    project: Option<String>,
 }
 
 impl Superior {
@@ -181,6 +182,7 @@ impl Superior {
             return false;
         };
         let to = next.label();
+        let project = self.intelligence_options(&target.workspace).handoff.then(|| target.workspace.clone());
         let new = match self.launch_in(target, Launch::Agent(next.clone()), TabPlace::With(pane), cx) {
             Ok((new, _)) => new,
             Err(error) => {
@@ -212,7 +214,7 @@ impl Superior {
         let notes = handoff::notes_for(uuid).filter(|_| self.state.settings.limit_fallback.agent_notes);
         let work = Work {
             old: uuid.to_string(), new: new.clone(), provider: current.provider, log, items, cwd, from: from.clone(),
-            to: to.clone(), role, lead, notes, new_profile: next.id.clone(),
+            to: to.clone(), role, lead, notes, project, new_profile: next.id.clone(),
         };
         self.send_handoff(work, cx);
         self.notice = Some(format!("{from} hit its usage limit. {to} continues the work in the same tab."));
@@ -223,6 +225,12 @@ impl Superior {
     /// Write the handoff file in the background, then give the successor its prompt.
     fn send_handoff(&mut self, mut work: Work, cx: &mut Context<Self>) {
         let items = std::mem::take(&mut work.items);
+        // Link the successor before starting background work. Clearing project
+        // data while Git runs cannot re-create the task later.
+        let context = work.project.as_ref().and_then(|project| {
+            let original = items.iter().find(|i| i.kind == crate::chat::ChatKind::User).map_or("", |i| i.text.as_str());
+            crate::intelligence::Db::open(project).and_then(|db| db.continue_task(&work.old, &work.new, original)).ok()
+        });
         let written = cx.background_executor().spawn({
             let (old, provider, log, cwd) = (work.old.clone(), work.provider, work.log.clone(), work.cwd.clone());
             let (from, to, role, notes) = (work.from.clone(), work.to.clone(), work.role.as_ref().map(|r| r.name.clone()), work.notes.is_some());
@@ -231,10 +239,13 @@ impl Superior {
                 let status = crate::git::run(&cwd, &["status", "--short"]).ok();
                 let branch = crate::git::read_branch(&cwd);
                 let notes = notes.then(|| handoff::read_notes(&old)).flatten();
-                let text = handoff::render(&Handoff {
+                let mut text = handoff::render(&Handoff {
                     role: role.as_deref(), from: &from, to: &to, cwd: &cwd, branch: branch.as_deref(), items: &items,
                     plan: &plan, git_status: status.as_deref(), notes: notes.as_deref(),
                 });
+                if let Some(context) = context {
+                    text = crate::intelligence::clean(&format!("## Ongoing task\n\n{context}\n\n{text}"));
+                }
                 (handoff::write(&old, &text), text)
             }
         });

@@ -27,6 +27,13 @@ Agents (run inside a Superior pane):
   superior agent close <pane>... [--force]
   superior agent roles
 
+Project data (inside an enabled agent pane):
+  superior history search <query>
+  superior memory list | search <query> | propose
+  superior skills list | get <id> | propose
+  superior context get | update
+  propose and update read a JSON object from stdin.
+
 Skill:
   superior skill print
   superior skill install [--codex]
@@ -37,7 +44,7 @@ Keys: enter, esc, tab, backspace, space, up, down, left, right, ctrl+<letter> or
 
 /// The first argument starts a command, not the app.
 pub fn is_command(arg: &str) -> bool {
-    matches!(arg, "agent" | "skill" | "help" | "--help")
+    matches!(arg, "history" | "memory" | "skills" | "context" | "agent" | "skill" | "help" | "--help")
 }
 
 pub(super) enum Error {
@@ -150,6 +157,27 @@ fn dispatch(args: &[String]) -> Result<Option<Value>, Error> {
             Ok(None)
         }
         "skill" => skill(rest),
+        "memory" | "history" | "skills" | "context" => {
+            let action = rest.first().map(String::as_str).unwrap_or("");
+            let data = match (group, action, rest.len()) {
+                ("memory" | "skills", "propose", 1) | ("context", "update", 1) => {
+                    let mut buf = Vec::new();
+                    std::io::stdin().take(65537).read_to_end(&mut buf).map_err(|e| usage(e.to_string()))?;
+                    if buf.len() > 65536 {
+                        return Err(usage("Input exceeds 64 KiB."));
+                    }
+                    serde_json::from_slice(&buf).map_err(|_| usage("Expected a JSON object on stdin."))?
+                }
+                ("memory" | "skills", "list", 1) | ("context", "get", 1) => Value::Null,
+                ("history" | "memory", "search", 2) | ("skills", "get", 2) => json!(rest[1]),
+                _ => return Err(usage("Invalid project command. See superior help.")),
+            };
+            let workspace = std::env::var(ENV_WORKSPACE).map_err(|_| usage("Run inside a Superior pane."))?;
+            let key = std::env::var(super::ENV_PROJECT_KEY)
+                .map_err(|_| usage("Open a new agent pane after enabling Intelligence."))?;
+            let params = json!({ "key": key, "workspace": workspace, "feature": group, "action": action, "data": data });
+            Ok(Some(call("intelligence", params)?))
+        }
         "agent" => {
             let Some(command) = rest.first() else { return Err(usage("Give an agent command.")) };
             agent(command, &Args::parse(&rest[1..])?)

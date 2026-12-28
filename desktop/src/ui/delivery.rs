@@ -75,7 +75,8 @@ impl Superior {
             session.agent_activity.mark_seen();
             let term = session.term.clone();
             let Some(item) = self.deliveries.get_mut(&uuid).and_then(VecDeque::pop_front) else { continue };
-            term.update(cx, |t, cx| t.deliver(&item.text, cx));
+            let text = self.project_prompt(&uuid, item.text);
+            term.update(cx, |t, cx| t.deliver(&text, cx));
         }
         self.deliveries.retain(|_, q| !q.is_empty());
     }

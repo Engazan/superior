@@ -68,6 +68,7 @@ mod workspace_panels;
 mod worktree_dialog;
 mod delivery;
 mod agent_notes;
+mod intelligence;
 mod fallback;
 mod alerts;
 mod agents_module;
@@ -171,6 +172,7 @@ pub struct Superior {
     /// Waits and exits of role agents, for notes to their lead.
     child_news: HashMap<String, agent_notes::ChildNews>,
     /// Agents at their usage limit and the agents that continue their work.
+    intelligence: intelligence::Intelligence,
     fallbacks: fallback::Fallbacks,
     /// The number shown on the Dock icon.
     dock_badge: usize,
@@ -340,6 +342,7 @@ impl Superior {
             agent_team: HashMap::new(),
             deliveries: HashMap::new(),
             child_news: HashMap::new(),
+            intelligence: Default::default(),
             fallbacks: Default::default(),
             dock_badge: 0,
             peek: None,
@@ -628,6 +631,7 @@ impl Superior {
         // Removing from this profile keeps terminals while another profile uses it.
         let image = self.state.workspace(id).and_then(|w| w.image.clone());
         if self.state.remove_workspace(id) {
+            self.forget_intelligence(id);
             self.stop_terminals(|target| target.workspace == id, cx);
             if let Some(image) = image {
                 crate::workspace_image::discard(&image);

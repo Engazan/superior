@@ -116,6 +116,7 @@ impl Superior {
         let image = self.state.workspace(&id).and_then(|w| w.image.clone());
         self.stop_terminals(|target| target.workspace == id, cx);
         self.state.forget_workspace(&id);
+        self.forget_intelligence(&id);
         if let Some(image) = image {
             crate::workspace_image::discard(&image);
         }

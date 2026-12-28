@@ -27,6 +27,7 @@ enum Run {
     Target(Target),
     Terminal(Target, u64),
     Launch(Launch),
+    SearchHistory(String),
     Settings(SettingsSection),
 }
 
@@ -93,6 +94,11 @@ impl Superior {
                 out.push(Item { title: format!("New {}", choice.title), detail: choice.detail, kind: "New terminal", key: String::new(), run: Run::Launch(choice.launch) });
             }
         }
+        for ws in self.state.visible_workspaces() {
+            if self.intelligence_options(&ws.id).since.is_some() {
+                out.push(Item { title: format!("Session Search: {}", ws.name), detail: "Search indexed conversations".into(), kind: "History", key: String::new(), run: Run::SearchHistory(ws.id) });
+            }
+        }
         for section in SettingsSection::ALL {
             out.push(Item { title: format!("Settings: {}", section.label()), detail: section.note().to_string(), kind: "Settings", key: String::new(), run: Run::Settings(section) });
         }
@@ -151,6 +157,10 @@ impl Superior {
             Run::Target(target) => self.select_target(&target, window, cx),
             Run::Terminal(target, id) => self.focus_pane(&target, id, window, cx),
             Run::Launch(launch) => self.launch(launch, window, cx),
+            Run::SearchHistory(id) => {
+                self.open_intelligence(&id, "history", cx);
+                self.show_settings(SettingsSection::Intelligence, window, cx);
+            }
             Run::Settings(section) => self.show_settings(section, window, cx),
         }
         cx.notify();

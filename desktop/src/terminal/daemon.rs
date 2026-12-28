@@ -45,6 +45,9 @@ pub struct Endpoint {
     // Older daemons disconnect when they receive an unknown frame.
     #[serde(default)]
     supports_appearance: bool,
+    /// Separate from the token used to attach to the terminal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) project_key: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -58,6 +61,7 @@ struct Start {
 
 pub fn start(spec: ProcessSpec, cwd: PathBuf, scrollback: usize) -> anyhow::Result<Spawned> {
     let title = spec.title.clone();
+    let project_key = spec.env.get(crate::control::ENV_PROJECT_KEY).cloned();
     let mut token = [0; 32];
     token[..16].copy_from_slice(Uuid::new_v4().as_bytes());
     token[16..].copy_from_slice(Uuid::new_v4().as_bytes());
@@ -106,6 +110,7 @@ pub fn start(spec: ProcessSpec, cwd: PathBuf, scrollback: usize) -> anyhow::Resu
             Endpoint {
                 port,
                 token,
+                project_key,
                 supports_appearance: true,
             },
             title,
@@ -633,7 +638,7 @@ mod tests {
         let saved: Vec<_> = (0..6)
             .map(|i| {
                 let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-                (i.to_string(), Endpoint { port, token: [0; 32], supports_appearance: true }, String::new())
+                (i.to_string(), Endpoint { port, token: [0; 32], supports_appearance: true, project_key: None }, String::new())
             })
             .collect();
         let started = std::time::Instant::now();

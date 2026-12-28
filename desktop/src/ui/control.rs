@@ -55,6 +55,9 @@ impl Superior {
         if !self.state.settings.agent_control {
             return;
         }
+        if self.intelligence_options(&target.workspace) != crate::intelligence::Options::default() {
+            spec.env.insert(control::ENV_PROJECT_KEY.into(), crate::state::new_id());
+        }
         spec.env.insert(control::ENV_FLAG.into(), "1".into());
         spec.env.insert(control::ENV_PANE.into(), uuid.into());
         spec.env.insert(control::ENV_WORKSPACE.into(), target_id(target).into());
@@ -73,6 +76,7 @@ impl Superior {
         }
         let id = || params["id"].as_str().ok_or_else(|| Failure::new("bad_request", "Give a pane id."));
         match method {
+            "intelligence" => self.intelligence_request(params,cx),
             "list" => {
                 let mut agents: Vec<Value> = self
                     .panes

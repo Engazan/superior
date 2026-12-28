@@ -15,6 +15,7 @@ mod git;
 mod git_graph;
 mod gitdata;
 mod handoff;
+mod intelligence;
 mod limit_fallback;
 mod output_links;
 mod panes;
@@ -72,6 +73,8 @@ fn main() {
     if args.first().is_some_and(|arg| control::cli::is_command(arg)) {
         std::process::exit(control::cli::run(args));
     }
+    // A nested app must not pass its parent pane's project access to children.
+    std::env::remove_var(control::ENV_PROJECT_KEY);
     if std::env::args_os().nth(1).is_some_and(|arg| arg == terminal::daemon::ARG) {
         if let Err(error) = terminal::daemon::run() {
             eprintln!("superior terminal daemon: {error:#}");

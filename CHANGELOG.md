@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Settings → Intelligence has four independent options for each local project. Session Search, Project Memory, Smart Handoff and Skill Learning are off by default. All worktrees of a project share its settings.
+- Search indexed conversations in the command palette. Review proposed notes and skill revisions in Settings. Agents can use the new history, memory, skills and context commands in enabled projects.
+
 - A usage limit rule in Settings → Agents. It is off by default. When an agent stops at its usage limit, Superior starts the next account of an ordered list in the same tab. Accounts with no usage left are skipped.
 - The new agent reads a handoff file. Superior writes it from the session log of the old agent: the task, the later messages, the plan, the changed files, the last steps and answers, and the git status.
 - An Orchestrator that waits for a role gets the result of the new agent. `superior agent` calls for the old pane go to the new pane.

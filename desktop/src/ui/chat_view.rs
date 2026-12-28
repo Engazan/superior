@@ -19,6 +19,8 @@ pub struct ChatPane {
     pub composer: TextField,
     pub focus: FocusHandle,
     pub scroll: ScrollHandle,
+    /// Message to reveal on the first frame after a history search.
+    pub reveal: std::rc::Rc<std::cell::Cell<Option<usize>>>,
     /// Tool groups shown in full, by the index of their first item.
     pub expanded: std::collections::HashSet<usize>,
     /// Text selected in the messages.
@@ -27,7 +29,7 @@ pub struct ChatPane {
 
 impl ChatPane {
     pub fn new(log: ChatLog, cx: &mut Context<Superior>) -> Self {
-        Self { log, attachments: Vec::new(), composer: TextField::multiline(), focus: cx.focus_handle(), scroll: ScrollHandle::new(), expanded: Default::default(), selection: Default::default() }
+        Self { log, attachments: Vec::new(), composer: TextField::multiline(), focus: cx.focus_handle(), scroll: ScrollHandle::new(), reveal: Default::default(), expanded: Default::default(), selection: Default::default() }
     }
 
     fn near_bottom(&self) -> bool {
@@ -45,7 +47,9 @@ impl Superior {
             .flat_map(|p| p.sessions.iter().filter_map(|s| s.chat.as_ref().and_then(|c| c.log.path.clone())))
             .collect();
         let mut changed = false;
-        for panes in self.panes.values_mut() {
+        let mut sources = Vec::new();
+        for (target, panes) in &mut self.panes {
+            let since = self.state.settings.intelligence.get(&target.workspace).and_then(|s| s.since);
             for session in &mut panes.sessions {
                 if session.offline {
                     continue;
@@ -54,12 +58,20 @@ impl Superior {
                 let Some(chat) = session.chat.as_mut() else { continue };
                 let follow = chat.near_bottom();
                 if chat.log.poll(&taken) {
+                    if let (Some(since), Some(path), Some(provider)) = (since, &chat.log.path, session.provider) {
+                        let account = session.account.as_ref().map(ToString::to_string).unwrap_or_default();
+                        sources.push((target.clone(), since, path.clone(), provider, account));
+                    }
                     changed |= showing;
                     if showing && follow {
                         chat.scroll.scroll_to_bottom();
                     }
                 }
             }
+        }
+        for (target, since, path, provider, account) in sources {
+            let tree = self.tree_label(&target);
+            self.index_source(&target.workspace, since, crate::intelligence::history::Source { path, provider, account, tree }, cx);
         }
         if changed {
             cx.notify();
@@ -97,7 +109,10 @@ impl Superior {
         chat.composer.text.clear();
         let files = std::mem::take(&mut chat.attachments);
         chat.scroll.scroll_to_bottom();
-        session.term.update(cx, |term, cx| term.submit(&files, &text, cx));
+        let uuid = session.uuid.clone();
+        let term = session.term.clone();
+        let text = self.project_prompt(&uuid, text);
+        term.update(cx, |term, cx| term.submit(&files, &text, cx));
         cx.notify();
     }
 

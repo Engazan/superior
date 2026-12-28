@@ -295,6 +295,20 @@ impl Superior {
                     out.push(self.tool_group(target, id, start, &tools, chat.expanded.contains(&start), cx));
                 }
             }
+            if chat.reveal.get() == Some(ix) {
+                let scroll = chat.scroll.clone();
+                let reveal = chat.reveal.clone();
+                if let Some(message) = out.pop() {
+                    out.push(div().w_full().child(message).on_children_prepainted(move |bounds, window, _| {
+                        if let Some(row) = bounds.first().filter(|_| reveal.take().is_some()) {
+                            let mut offset = scroll.offset();
+                            offset.y += scroll.bounds().origin.y - row.origin.y + px(24.0);
+                            scroll.set_offset(offset);
+                            window.refresh();
+                        }
+                    }).into_any_element());
+                }
+            }
             ix += 1;
         }
         out

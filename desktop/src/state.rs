@@ -190,6 +190,8 @@ pub struct Settings {
     pub dock_badge: bool,
     /// Another account continues the work of an agent at its usage limit.
     pub limit_fallback: crate::limit_fallback::LimitFallback,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub intelligence: std::collections::BTreeMap<String, crate::intelligence::Options>,
 }
 
 /// Default terminal cursor; programs may still change it.
@@ -245,6 +247,7 @@ impl Default for Settings {
             alert_notification: false,
             dock_badge: true,
             limit_fallback: Default::default(),
+            intelligence: Default::default(),
         }
     }
 }

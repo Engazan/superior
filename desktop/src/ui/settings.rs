@@ -128,6 +128,7 @@ impl Superior {
     pub(super) fn render_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let section = self.settings_section;
         let content: Vec<AnyElement> = match section {
+            SettingsSection::Intelligence => self.render_intelligence(window,cx),
             SettingsSection::General => self.render_general_settings(cx),
             SettingsSection::Terminal => self.render_terminal_settings(cx),
             SettingsSection::TerminalPresets => vec![self.render_terminal_presets(cx)],
@@ -301,6 +302,7 @@ pub enum SettingsSection {
     TerminalPresets,
     Agents,
     AgentRoles,
+    Intelligence,
     Integrations,
     Mobile,
     Shortcuts,
@@ -308,7 +310,7 @@ pub enum SettingsSection {
 }
 
 impl SettingsSection {
-    pub const ALL: [SettingsSection; 9] = [
+    pub const ALL: [SettingsSection; 10] = [
         SettingsSection::General,
         SettingsSection::Layout,
         SettingsSection::Shortcuts,
@@ -316,12 +318,14 @@ impl SettingsSection {
         SettingsSection::TerminalPresets,
         SettingsSection::Agents,
         SettingsSection::AgentRoles,
+        SettingsSection::Intelligence,
         SettingsSection::Integrations,
         SettingsSection::Mobile,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
+            SettingsSection::Intelligence => "Intelligence",
             SettingsSection::General => "General",
             SettingsSection::Terminal => "Terminal",
             SettingsSection::TerminalPresets => "Terminal presets",
@@ -338,13 +342,14 @@ impl SettingsSection {
     pub const GROUPS: [(&'static str, &'static [SettingsSection]); 4] = [
         ("App", &[SettingsSection::General, SettingsSection::Layout, SettingsSection::Shortcuts]),
         ("Terminal", &[SettingsSection::Terminal, SettingsSection::TerminalPresets]),
-        ("Agents", &[SettingsSection::Agents, SettingsSection::AgentRoles]),
+        ("Agents", &[SettingsSection::Agents, SettingsSection::AgentRoles, SettingsSection::Intelligence]),
         ("Connections", &[SettingsSection::Integrations, SettingsSection::Mobile]),
     ];
 
     /// The icon file stem (see `crate::icons::icon`).
     pub fn icon(self) -> &'static str {
         match self {
+            SettingsSection::Intelligence => "database",
             SettingsSection::General => "settings",
             SettingsSection::Terminal => "square-terminal",
             SettingsSection::TerminalPresets => "square-play",
@@ -359,6 +364,7 @@ impl SettingsSection {
 
     pub fn note(self) -> &'static str {
         match self {
+            SettingsSection::Intelligence => "Session Search, Project Memory, Smart Handoff and Skill Learning",
             SettingsSection::General => "Theme, welcome tour and account usage",
             SettingsSection::Terminal => "Font, cursor, behavior, shell and terminal keys",
             SettingsSection::TerminalPresets => "Saved launch commands",

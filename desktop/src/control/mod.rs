@@ -18,6 +18,7 @@ use std::path::PathBuf;
 pub const ENV_FLAG: &str = "SUPERIOR_ENV";
 pub const ENV_PANE: &str = "SUPERIOR_PANE_ID";
 pub const ENV_WORKSPACE: &str = "SUPERIOR_WORKSPACE_ID";
+pub const ENV_PROJECT_KEY: &str = "SUPERIOR_PROJECT_TOKEN";
 pub const ENV_CLI: &str = "SUPERIOR_CLI";
 
 /// One line of a request or a response may not be longer than this.

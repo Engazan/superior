@@ -54,6 +54,11 @@ impl ChatItem {
 /// Text the user typed, without the CLI's own wrappers. `None` hides the message.
 fn user_text(text: &str) -> Option<String> {
     let t = text.trim();
+    // Generated project references are not user messages. Do not copy them into
+    // search results or another handoff after the user disables the feature.
+    let t = t.strip_suffix("\n</superior-project>")
+        .and_then(|body| body.rsplit_once("\n<superior-project>"))
+        .map_or(t, |(prompt, _)| prompt);
     if let Some(start) = t.find("<command-name>") {
         let rest = &t[start + "<command-name>".len()..];
         let name = rest.split("</command-name>").next().unwrap_or("").trim();
@@ -396,7 +401,7 @@ impl ChatLog {
 }
 
 /// (year, month, day) for days since the Unix epoch.
-fn civil(days: i64) -> (i64, u32, u32) {
+pub(crate) fn civil(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
