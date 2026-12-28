@@ -1,4 +1,5 @@
 mod panel;
+mod picker;
 use super::{control::Answer, text_field::TextField, Superior};
 use crate::{
     control::{Failure, MAX_PROMPT},
@@ -23,6 +24,8 @@ pub(super) struct Intelligence {
     importing: HashSet<String>,
     errors: HashMap<String, String>,
     generation: u64,
+    /// The profile whose projects Settings → Intelligence lists; `None` is the sidebar's.
+    profile: Option<String>,
 }
 #[derive(Default)]
 struct Panel {

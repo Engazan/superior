@@ -128,7 +128,7 @@ impl Superior {
     pub(super) fn render_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let section = self.settings_section;
         let content: Vec<AnyElement> = match section {
-            SettingsSection::Intelligence => self.render_intelligence(window,cx),
+            SettingsSection::Intelligence => self.render_intelligence(window, cx),
             SettingsSection::General => self.render_general_settings(cx),
             SettingsSection::Terminal => self.render_terminal_settings(cx),
             SettingsSection::TerminalPresets => vec![self.render_terminal_presets(cx)],
@@ -349,7 +349,7 @@ impl SettingsSection {
     /// The icon file stem (see `crate::icons::icon`).
     pub fn icon(self) -> &'static str {
         match self {
-            SettingsSection::Intelligence => "database",
+            SettingsSection::Intelligence => "brain",
             SettingsSection::General => "settings",
             SettingsSection::Terminal => "square-terminal",
             SettingsSection::TerminalPresets => "square-play",
@@ -386,6 +386,15 @@ mod tests {
     fn every_section_is_in_one_menu_group() {
         let grouped: Vec<SettingsSection> = SettingsSection::GROUPS.iter().flat_map(|(_, items)| items.iter().copied()).collect();
         assert_eq!(grouped, SettingsSection::ALL);
+    }
+
+    #[test]
+    fn every_section_icon_loads() {
+        use gpui::AssetSource;
+        for section in SettingsSection::ALL {
+            let path = format!("icons/{}.svg", section.icon());
+            assert!(crate::icons::Assets.load(&path).unwrap().is_some(), "{path} is missing");
+        }
     }
 
     #[test]

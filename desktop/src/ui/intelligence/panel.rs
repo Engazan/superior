@@ -6,7 +6,7 @@ use super::*;
 use crate::theme;
 use gpui::{div, prelude::*, AnyElement, KeyDownEvent, PromptButton, PromptLevel, Window};
 
-const FEATURES: [(&str, &str, &str); 4] = [
+pub(super) const FEATURES: [(&str, &str, &str); 4] = [
     ("history", "Session Search", "Index new messages locally. Import older project sessions manually."),
     ("memory", "Project Memory", "Share approved notes with all agent accounts in this project."),
     (
@@ -112,30 +112,18 @@ impl Superior {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let projects = self.state.visible_workspaces();
-        let Some(first) = projects.first() else {
-            return vec![group("Project", Some("Open a local project first."), vec![])];
-        };
+        let projects = self.intelligence_projects();
         if !projects.iter().any(|w| w.id == self.intelligence.panel.id) {
-            let id = projects
-                .iter()
-                .find(|w| Some(&w.id) == self.state.active_workspace.as_ref())
-                .unwrap_or(first)
-                .id
-                .clone();
-            self.open_intelligence(&id, "", cx);
+            let pick = projects.iter().find(|w| Some(&w.id) == self.state.active_workspace.as_ref()).or(projects.first());
+            if let Some(id) = pick.map(|w| w.id.clone()) {
+                self.open_intelligence(&id, "", cx);
+            }
         }
+        let mut groups = vec![self.render_project_picker(&projects, cx)];
         let p = &self.intelligence.panel;
+        let Some(project) = projects.iter().find(|w| w.id == p.id) else { return groups };
         let opts = self.intelligence_options(&p.id);
-        let pick = segs(projects.iter().enumerate().map(|(i, w)| {
-            let id = w.id.clone();
-            seg(("project-data", i), w.name.clone(), w.id == p.id)
-                .on_click(cx.listener(move |this, _, _, cx| this.open_intelligence(&id, "", cx)))
-        }));
-        let mut rows = vec![block(pick)];
-        if let Some(w) = projects.iter().find(|w| w.id == p.id) {
-            rows.push(block(div().text_xs().text_color(theme::fg_muted()).child(w.path.display().to_string())));
-        }
+        let mut rows = Vec::new();
         let exists = Db::exists(&p.id);
         for (i, (feature, label, hint)) in FEATURES.into_iter().enumerate() {
             let on = opts.enabled(feature);
@@ -177,11 +165,11 @@ impl Superior {
         if let Some(err) = self.intelligence.errors.get(&p.id) {
             rows.push(block(div().text_sm().child(err.clone())));
         }
-        let mut groups = vec![group(
-            "Project",
-            Some("All worktrees share these settings. Open a new agent pane after first enabling a feature for CLI access. Notes and procedures sent to agents can use extra tokens. Turning a feature off keeps its local data."),
-            rows,
-        )];
+        let note = format!(
+            "For {}. Open a new agent pane after you enable a feature. Notes sent to agents use extra tokens. Turning a feature off keeps its data.",
+            project.name
+        );
+        groups.push(group("Features", Some(&note), rows));
         if opts.enabled(p.tab) {
             let focus = p.focus.as_ref().unwrap();
             let focused = focus.is_focused(window);
