@@ -275,6 +275,7 @@ impl Terminal {
         }
         let screen = agent_activity::live_screen(&self.term.lock());
         tracker.observe(agent_rules::detect(provider, &self.title, &screen));
+        tracker.note_limit(agent_rules::limit_reached(&screen));
     }
 
     fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {

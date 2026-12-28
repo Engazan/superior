@@ -150,6 +150,14 @@ A message that a role agent sends you is wrapped as `<superior from="a1b2c3d4 re
 - Never answer another agent's permission prompt yourself. Read its screen and ask the user.
 - When you close your pane, the agents that you started close too.
 
+## Usage limits
+
+The user can turn on a usage limit rule in Settings → Agents. When an agent stops at the usage limit of its account, Superior starts a new agent on the next account of the rule. It opens in the same tab and continues the work from a handoff file.
+
+- The old pane id still works: `get`, `read`, `result`, `wait`, `prompt` and `close` go to the new pane. The new pane has its own `id`.
+- A `wait` on the old pane goes on until the new agent settles. Its `result` is the answer of the new agent.
+- When you are the new agent, the roles of the old agent are yours. See them with `superior agent team`.
+
 ## Safety
 
 - Do not close, stop or interrupt panes that you did not start, unless the user asks.

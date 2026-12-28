@@ -151,3 +151,26 @@ fn codex_rules() {
     let viewer = "› old prompt\n↑/↓ to scroll   pgup/pgdn to page   home/end to jump   q to quit   esc to edit prev";
     assert_eq!(screen(Provider::Codex, "Codex", viewer), Observation::Frozen);
 }
+
+fn limit(text: &str) -> bool {
+    limit_reached(&text.lines().map(str::to_owned).collect::<Vec<_>>())
+}
+
+#[test]
+fn recognizes_usage_limit_messages() {
+    assert!(limit("> Fix the login\n  ⎿  You've hit your limit · resets 3pm (Europe/Bratislava)\n\n❯ "));
+    assert!(limit("  ⎿  Claude AI usage limit reached|1767000000"));
+    assert!(limit("■ You’ve hit your usage limit. Upgrade to Pro or try again in 2 days 3 hours.\n\n› Ask Codex"));
+    assert!(limit("✕ Quota exceeded for quota metric 'Gemini 2.5 Pro Requests'"));
+    assert!(limit("5-hour limit reached ∙ resets 5am\n/upgrade to increase your usage limit."));
+}
+
+#[test]
+fn answers_about_limits_are_no_limit() {
+    assert!(!limit("⏺ The CLI shows \"usage limit reached\" when the account is out of quota.\n❯ "));
+    assert!(!limit("Approaching usage limit · resets at 3pm"));
+    assert!(!limit(""));
+    // Old output far above the bottom does not count.
+    let old = format!("  ⎿  You've hit your limit\n{}", "line\n".repeat(20));
+    assert!(!limit(&old));
+}

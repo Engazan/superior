@@ -37,7 +37,8 @@ fn prompt(
             roles::role_prompt(role, task)
         }
     };
-    let room = MAX_PROMPT.saturating_sub(wrap("").len());
+    // Room for the notes request of the usage limit rule.
+    let room = MAX_PROMPT.saturating_sub(wrap("").len() + 512);
     wrap(&issue_task(repo, item, room))
 }
 
@@ -272,6 +273,7 @@ impl Superior {
                 let result = started.map(|(uuid, _)| {
                     this.notice = None;
                     this.projects.agents.insert((workspace, id), uuid.clone());
+                    let text = text + &this.notes_request(&uuid);
                     this.submit_when_ready(uuid.clone(), text, cx);
                     uuid
                 });

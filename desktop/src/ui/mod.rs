@@ -34,6 +34,7 @@ mod reveal;
 mod sessions;
 mod settings;
 mod settings_agents;
+mod settings_fallback;
 mod settings_kit;
 mod settings_mobile;
 mod settings_phones;
@@ -67,6 +68,7 @@ mod workspace_panels;
 mod worktree_dialog;
 mod delivery;
 mod agent_notes;
+mod fallback;
 mod alerts;
 mod agents_module;
 mod peek;
@@ -168,6 +170,8 @@ pub struct Superior {
     deliveries: HashMap<String, std::collections::VecDeque<delivery::Outgoing>>,
     /// Waits and exits of role agents, for notes to their lead.
     child_news: HashMap<String, agent_notes::ChildNews>,
+    /// Agents at their usage limit and the agents that continue their work.
+    fallbacks: fallback::Fallbacks,
     /// The number shown on the Dock icon.
     dock_badge: usize,
     /// The session shown in peek, by uuid.
@@ -336,6 +340,7 @@ impl Superior {
             agent_team: HashMap::new(),
             deliveries: HashMap::new(),
             child_news: HashMap::new(),
+            fallbacks: Default::default(),
             dock_badge: 0,
             peek: None,
             pane_area: std::rc::Rc::new(std::cell::Cell::new(tabs::DEFAULT_AREA)),
@@ -447,6 +452,10 @@ impl Superior {
                 now.push((session.id, activity));
             }
         }
+        // In the same check as the states: a lead never sees a role at its
+        // limit as done.
+        let moved = self.check_limits(cx);
+        news.retain(|(uuid, ..)| !moved.contains(uuid));
         if self.terminal_layout_dirty {
             self.save_terminals();
         }

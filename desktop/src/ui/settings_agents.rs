@@ -184,7 +184,8 @@ impl Superior {
                 ),
             ],
         );
-        vec![launch, alerts, accounts]
+        let fallback = self.render_fallback_settings(cx);
+        vec![launch, alerts, fallback, accounts]
     }
 
     fn provider_card(&mut self, provider: Provider, cx: &mut Context<Self>) -> AnyElement {

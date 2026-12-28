@@ -138,7 +138,8 @@ impl Superior {
             "kind": kind,
             "account": s.account.as_ref().map(|a| a.to_string()),
             "title": detail.map(|d| d.to_string()).unwrap_or_else(|| t.title.to_string()),
-            "state": state_name(s.activity(cx)),
+            // A successor before its first turn works for the agent it replaces.
+            "state": if self.fallbacks.is_pending(&s.uuid) { "working" } else { state_name(s.activity(cx)) },
             "ready": s.provider.is_none() || s.agent_activity.ready(),
             "user_typing": t.gate.has_draft(),
             "queued": self.has_queued(&s.uuid),
@@ -151,7 +152,10 @@ impl Superior {
     }
 
     /// The session with this id, or with this unique id prefix.
+    /// A pane whose agent hit its usage limit leads to its successor.
     pub(super) fn control_session(&self, id: &str) -> Result<(&Target, &Session), Failure> {
+        let followed = self.fallbacks.follow(id);
+        let id = followed.as_deref().unwrap_or(id);
         let all = || self.panes.iter().flat_map(|(target, panes)| panes.sessions.iter().map(move |s| (target, s)));
         if let Some(found) = all().find(|(_, s)| s.uuid == id) {
             return Ok(found);
@@ -185,6 +189,9 @@ impl Superior {
         if method == "prompt" && !text.trim().is_empty() {
             if let Some(role) = self.control_role(params)? {
                 text = crate::roles::role_prompt(&role, &text);
+                if let Ok((_, target)) = self.control_session(id) {
+                    text.push_str(&self.notes_request(&target.uuid.clone()));
+                }
                 if let Some(lead) = params["caller"].as_str() {
                     text.push_str(&format!(
                         "\n\nIf you are stuck, tell your lead: superior agent prompt {} \"...\"",

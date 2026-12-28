@@ -180,6 +180,7 @@ impl Superior {
         let peeked = self.peek.as_deref() == Some(session.uuid.as_str());
         let t = term.read(cx);
         let (title, detail) = session.titles(&t.title);
+        let detail = self.fallback_label(&session.uuid).or(detail);
         let profile = session.profile.clone();
         let exited = t.exited.is_some();
         let offline = session.offline;

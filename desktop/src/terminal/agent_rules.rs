@@ -228,6 +228,36 @@ fn detect_gemini(title: &str, lines: &[&str]) -> Observation {
     }
 }
 
+/// Phrases of the usage limit messages of Claude Code, Codex and Gemini CLI.
+/// They count at the start of a line or after an error mark.
+const LIMIT_PHRASES: [&str; 7] = [
+    "you've hit your limit",
+    "you've hit your usage limit",
+    "you've reached your usage limit",
+    "usage limit reached",
+    "weekly limit reached",
+    "quota exceeded",
+    "you have exhausted your daily quota",
+];
+
+/// Phrases only the CLIs print: they count anywhere in a line.
+const LIMIT_MARKERS: [&str; 4] = ["limit reached · resets", "limit reached ∙ resets", "usage limit reached|", "usage_limit_reached"];
+
+/// Marks the CLIs put before an error line: Claude `⎿`, Codex `■`, Gemini `✕`.
+const ERROR_MARKS: [char; 5] = ['⎿', '■', '✕', '✗', '⚡'];
+
+/// The bottom of the screen shows a usage limit message. Only error lines
+/// count, so an answer that talks about limits is not taken for one.
+pub(crate) fn limit_reached(screen: &[String]) -> bool {
+    screen.iter().rev().filter(|l| !l.trim().is_empty()).take(12).any(|line| {
+        let line = line.trim().to_lowercase().replace('’', "'");
+        let text = line.trim_start_matches(ERROR_MARKS).trim_start();
+        let marked = text.len() < line.len();
+        LIMIT_MARKERS.iter().any(|p| text.contains(p))
+            || LIMIT_PHRASES.iter().any(|p| text.starts_with(p) || (marked && text.contains(p)))
+    })
+}
+
 pub(super) fn detect(provider: Provider, title: &str, screen: &[String]) -> Observation {
     let lines: Vec<&str> = screen.iter().map(|l| l.trim()).collect();
     let end = lines.iter().rposition(|l| !l.is_empty()).map_or(0, |row| row + 1);

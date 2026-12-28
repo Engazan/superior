@@ -14,6 +14,8 @@ mod forge;
 mod git;
 mod git_graph;
 mod gitdata;
+mod handoff;
+mod limit_fallback;
 mod output_links;
 mod panes;
 mod profiles;

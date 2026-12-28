@@ -186,6 +186,8 @@ pub struct Settings {
     pub alert_notification: bool,
     /// The Dock icon shows how many agents wait for you (macOS).
     pub dock_badge: bool,
+    /// Another account continues the work of an agent at its usage limit.
+    pub limit_fallback: crate::limit_fallback::LimitFallback,
 }
 
 /// Default terminal cursor; programs may still change it.
@@ -239,6 +241,7 @@ impl Default for Settings {
             alert_sound: false,
             alert_notification: false,
             dock_badge: true,
+            limit_fallback: Default::default(),
         }
     }
 }

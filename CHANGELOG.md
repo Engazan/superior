@@ -5,6 +5,15 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- A usage limit rule in Settings → Agents. It is off by default. When an agent stops at its usage limit, Superior starts the next account of an ordered list in the same tab. Accounts with no usage left are skipped.
+- The new agent reads a handoff file. Superior writes it from the session log of the old agent: the task, the later messages, the plan, the changed files, the last steps and answers, and the git status.
+- An Orchestrator that waits for a role gets the result of the new agent. `superior agent` calls for the old pane go to the new pane.
+- The rule can also ask agents to keep notes of their work. The handoff file adds these notes.
+
 ## [0.57.0] - 2026-12-24
 
 ### Added

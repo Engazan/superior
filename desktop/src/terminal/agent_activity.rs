@@ -53,6 +53,9 @@ pub(crate) struct AgentActivity {
     /// Weak prompt signs seen in a row while working.
     #[serde(skip)]
     weak_ready: u8,
+    /// The turn ended with a usage limit message on the screen.
+    #[serde(skip)]
+    limit: bool,
 }
 
 impl AgentActivity {
@@ -62,6 +65,17 @@ impl AgentActivity {
 
     pub fn ready(&self) -> bool {
         self.ready
+    }
+
+    /// The agent stopped at its usage limit: the CLI shows the message.
+    pub fn limit_hit(&self) -> bool {
+        self.limit
+    }
+
+    /// Note whether the screen shows a usage limit message. Only a settled
+    /// agent is at its limit; a new turn clears it.
+    pub(super) fn note_limit(&mut self, shown: bool) {
+        self.limit = shown && matches!(self.state, Activity::Done | Activity::Idle);
     }
 
     /// A new agent: its first turn runs the prompt it was started with.
@@ -273,6 +287,20 @@ mod tests {
         assert!(!tracker.should_inspect(1));
         tracker.weak_ready = 1;
         assert!(tracker.should_inspect(1), "a weak prompt is checked again");
+    }
+
+    #[test]
+    fn only_a_settled_agent_is_at_its_limit() {
+        let mut tracker = AgentActivity::default();
+        tracker.observe(Observation::Working);
+        tracker.note_limit(true);
+        assert!(!tracker.limit_hit(), "the turn still runs");
+        tracker.observe(Observation::Ready);
+        tracker.note_limit(true);
+        assert!(tracker.limit_hit());
+        tracker.observe(Observation::Working);
+        tracker.note_limit(false);
+        assert!(!tracker.limit_hit());
     }
 
     #[test]
