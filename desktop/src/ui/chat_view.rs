@@ -183,6 +183,7 @@ impl Superior {
         let (key_target, send_target, focus_handle) = (target.clone(), target.clone(), chat.focus.clone());
         let (selection, select_focus) = (chat.selection.clone(), chat.focus.clone());
         let tracked = chat.selection.clone();
+        let (scrolled_up, scroll) = (!chat.near_bottom(), chat.scroll.clone());
         let messages = div()
             .id(("chat-messages", id))
             .flex()
@@ -361,9 +362,58 @@ impl Superior {
                 .on_drop(cx.listener(move |this, paths: &gpui::ExternalPaths, window, cx| {
                     this.attach_files(&drop_target, id, paths.paths(), window, cx);
                 }))
-                .child(messages)
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .child(messages)
+                        .when(scrolled_up, |el| el.child(latest_button(id, scroll, cx))),
+                )
                 .child(composer)
                 .into_any_element(),
         )
     }
+}
+
+/// Shown when the chat is scrolled up: scrolls to the newest message.
+fn latest_button(id: u64, scroll: ScrollHandle, cx: &mut Context<Superior>) -> AnyElement {
+    div()
+        .absolute()
+        .bottom_3()
+        .left_0()
+        .right_0()
+        .flex()
+        .justify_center()
+        .child(
+            div()
+                .id(("chat-latest", id))
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .pl_2()
+                .pr_3()
+                .py_1()
+                .rounded_full()
+                .border_1()
+                .border_color(theme::edge())
+                .bg(theme::panel())
+                .shadow_md()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme::fg_dim())
+                .cursor_pointer()
+                .hover(|s| s.text_color(theme::fg()).bg(theme::hover()))
+                .tooltip(super::widgets::Tooltip::text("Scroll to the newest message"))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
+                    scroll.scroll_to_bottom();
+                    cx.notify();
+                }))
+                .child(crate::icons::icon("arrow-down", 14.0, theme::fg_dim()))
+                .child("Latest"),
+        )
+        .into_any_element()
 }
