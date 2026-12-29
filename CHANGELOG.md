@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.58.2] - 2026-12-29
+
+### Fixed
+
+- On Windows, a terminal row no longer moves up or down by a pixel while an agent works. Fallback glyphs, such as the spinner, and bold text no longer change the row position.
+- A terminal selection stays copyable when agent output redraws its lines. Copy uses the selected text even if the highlight is gone.
+- On Windows, copy tries again when another app holds the clipboard.
+
 ## [0.58.1] - 2026-12-28
 
 ### Changed
