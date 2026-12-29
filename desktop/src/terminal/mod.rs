@@ -8,6 +8,7 @@ mod element;
 pub mod input_gate;
 mod keys;
 mod scroll;
+mod selection;
 mod snapshot;
 mod sprites;
 #[cfg(windows)]
@@ -133,6 +134,8 @@ pub struct Terminal {
     layout: Rc<RefCell<Layout>>,
     focus: FocusHandle,
     selecting: bool,
+    /// The last mouse selection, kept when output drops it from the grid.
+    kept: Option<selection::Kept>,
     pressed_link: Option<OutputLink>,
     /// The cell of the last click sent to an app with mouse reporting on.
     reported_press: Option<(usize, usize)>,
@@ -233,6 +236,7 @@ impl Terminal {
             })),
             focus: cx.focus_handle(),
             selecting: false,
+            kept: None,
             pressed_link: None,
             reported_press: None,
             scroll: scroll::ScrollAccumulator::default(),
@@ -364,6 +368,7 @@ impl Terminal {
             term.scroll_display(Scroll::Bottom);
             term.selection = None;
         }
+        self.kept = None;
         self.last_input = Some(Instant::now());
         self.gate.key(&bytes);
         if self.delivering {
@@ -516,7 +521,9 @@ impl Terminal {
     }
 
     fn copy(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let text = self.term.lock().selection_to_string().filter(|t| !t.is_empty());
+        let live = self.term.lock().selection_to_string().filter(|t| !t.is_empty());
+        // Output can drop the selection from the grid; its text stays copyable.
+        let text = live.or_else(|| self.kept.as_ref().and_then(|k| k.text.clone()));
         if let Some(text) = text {
             copy_text(text, window, cx);
         }
@@ -582,6 +589,7 @@ impl Terminal {
             if let Some(cell) = self.report_mouse(event.position, event.modifiers, scroll::LEFT_BUTTON, true) {
                 self.reported_press = Some(cell);
                 self.selecting = false;
+                self.kept = None;
                 self.term.lock().selection = None;
                 cx.notify();
                 return;
@@ -593,7 +601,11 @@ impl Terminal {
             3 => SelectionType::Lines,
             _ => SelectionType::Simple,
         };
-        self.term.lock().selection = Some(Selection::new(kind, point, side));
+        let mut term = self.term.lock();
+        let kept = selection::Kept::new(&term, kind, point, side);
+        term.selection = kept.selection(&term).or(Some(Selection::new(kind, point, side)));
+        drop(term);
+        self.kept = Some(kept);
         self.selecting = true;
         cx.notify();
     }
@@ -656,9 +668,15 @@ impl Terminal {
             return;
         }
         let (point, side) = self.grid_point(event.position);
-        if let Some(selection) = self.term.lock().selection.as_mut() {
+        let mut term = self.term.lock();
+        if let Some(kept) = self.kept.as_mut() {
+            // Built again each move: a redraw may have dropped it.
+            kept.extend(&term, point, side);
+            term.selection = kept.selection(&term);
+        } else if let Some(selection) = term.selection.as_mut() {
             selection.update(point, side);
         }
+        drop(term);
         cx.notify();
     }
 
@@ -673,13 +691,23 @@ impl Terminal {
             self.report_mouse(event.position, event.modifiers, scroll::LEFT_BUTTON, false);
             return;
         }
-        self.selecting = false;
+        let was_selecting = std::mem::take(&mut self.selecting);
         let mut term = self.term.lock();
+        if was_selecting && term.selection.is_none() {
+            term.selection = self.kept.as_ref().and_then(|k| k.selection(&term));
+        }
         if term.selection.as_ref().is_some_and(|s| s.is_empty()) {
             term.selection = None;
         }
-        let copied = self.style.copy_on_select.then(|| term.selection_to_string()).flatten().filter(|t| !t.is_empty());
+        let text = term.selection_to_string().filter(|t| !t.is_empty());
         drop(term);
+        if was_selecting {
+            match (self.kept.as_mut(), &text) {
+                (Some(kept), Some(_)) => kept.text = text.clone(),
+                _ => self.kept = None,
+            }
+        }
+        let copied = text.filter(|_| self.style.copy_on_select);
         if let Some(text) = copied {
             copy_text(text, window, cx);
         }
@@ -742,13 +770,16 @@ fn grid_link_at(grid: &Grid<Cell>, point: GridPoint) -> Option<OutputLink> {
 }
 
 #[cfg(windows)]
-fn copy_text(text: String, window: &Window, _: &mut Context<Terminal>) {
+fn copy_text(text: String, window: &Window, cx: &mut Context<Terminal>) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-    if let Ok(handle) = HasWindowHandle::window_handle(window) {
-        if let RawWindowHandle::Win32(handle) = handle.as_raw() {
-            let _ = windows_clipboard::write_text(handle.hwnd.get() as _, &text);
-        }
+    let written = HasWindowHandle::window_handle(window).ok().is_some_and(|handle| match handle.as_raw() {
+        RawWindowHandle::Win32(handle) => windows_clipboard::write_text(handle.hwnd.get() as _, &text).is_ok(),
+        _ => false,
+    });
+    if !written {
+        // Another app held the clipboard for too long; let GPUI try once more.
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
     }
 }
 

@@ -1,4 +1,4 @@
-use std::{io, mem, ptr, slice};
+use std::{io, mem, ptr, slice, thread, time::Duration};
 use windows_sys::Win32::{
     Foundation::{GlobalFree, HGLOBAL, HWND},
     System::{
@@ -12,12 +12,25 @@ use windows_sys::Win32::{
 
 struct Clipboard;
 
+/// How often to try to open the clipboard, and the wait between tries.
+/// Clipboard history tools, RDP and other apps open the clipboard for a
+/// short time after every change; one try then fails.
+const OPEN_TRIES: u32 = 10;
+const OPEN_WAIT: Duration = Duration::from_millis(15);
+
 impl Clipboard {
     fn open(owner: HWND) -> io::Result<Self> {
-        if unsafe { OpenClipboard(owner) } == 0 {
-            return Err(io::Error::last_os_error());
+        let mut tries = 1;
+        loop {
+            if unsafe { OpenClipboard(owner) } != 0 {
+                return Ok(Self);
+            }
+            if tries == OPEN_TRIES {
+                return Err(io::Error::last_os_error());
+            }
+            tries += 1;
+            thread::sleep(OPEN_WAIT);
         }
-        Ok(Self)
     }
 }
 

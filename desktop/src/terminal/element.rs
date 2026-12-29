@@ -37,6 +37,8 @@ struct Frame {
     line_height: Pixels,
     cell_width: Pixels,
     rows: Vec<(usize, ShapedLine)>,
+    /// Ascent minus descent of the terminal font alone (see `row_shift`).
+    font_extent: Pixels,
     backgrounds: Vec<Bounds<Pixels>>,
     background_colors: Vec<Hsla>,
     /// Box and block characters drawn as shapes (`sprites`).
@@ -143,6 +145,18 @@ fn prepaint(this: &gpui::Entity<Terminal>, bounds: Bounds<Pixels>, window: &mut 
         }
     }
 
+    // A plain line in the terminal font: the reference for every row's baseline.
+    let reference = TextRun {
+        len: 1,
+        font: base.clone(),
+        color: theme::fg(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let reference = window.text_system().shape_line("M".into(), font_size, &[reference], Some(cell_width));
+    let font_extent = reference.ascent - reference.descent;
+
     let mut shaped = Vec::new();
     for (row, (text, runs)) in texts.into_iter().enumerate() {
         if text.trim_end().is_empty() {
@@ -177,7 +191,16 @@ fn prepaint(this: &gpui::Entity<Terminal>, bounds: Bounds<Pixels>, window: &mut 
             (Bounds::new(origin, size(cell_width, line_height)), content.cursor.shape)
         });
 
-    Frame { line_height, cell_width, rows: shaped, backgrounds, background_colors, sprites, cursor }
+    Frame { line_height, cell_width, rows: shaped, font_extent, backgrounds, background_colors, sprites, cursor }
+}
+
+/// The vertical offset that puts a row's baseline where a plain row has it.
+///
+/// A shaped line centers its text by the tallest font in it. On Windows
+/// DirectWrite measures fallback fonts too, so a spinner glyph (✻, ✽) or a
+/// bold run moved its row by a pixel each time it appeared or went away.
+fn row_shift(font_extent: Pixels, line: &ShapedLine) -> Pixels {
+    (font_extent - (line.ascent - line.descent)) / 2.0
 }
 
 fn paint(bounds: Bounds<Pixels>, frame: Frame, focused: bool, window: &mut Window, cx: &mut App) {
@@ -188,7 +211,8 @@ fn paint(bounds: Bounds<Pixels>, frame: Frame, focused: bool, window: &mut Windo
         window.paint_quad(sprite);
     }
     for (row, line) in &frame.rows {
-        let origin = point(bounds.origin.x, bounds.origin.y + frame.line_height * *row as f32);
+        let y = bounds.origin.y + frame.line_height * *row as f32 + row_shift(frame.font_extent, line);
+        let origin = point(bounds.origin.x, y);
         let _ = line.paint(origin, frame.line_height, gpui::TextAlign::Left, None, window, cx);
     }
     if let Some((rect, shape)) = frame.cursor {
