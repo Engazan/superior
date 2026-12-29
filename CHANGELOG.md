@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.59.0] - 2026-12-29
+
+### Added
+
+- A "What's new" dialog shows the changelog. It opens once after a new version is installed. On a fresh install it opens after the welcome tour.
+- The app version is at the bottom of the settings menu. Click it to open the changelog.
+- The sidebar marks a maximized terminal with a maximize icon in its row.
+
 ## [0.58.2] - 2026-12-29
 
 ### Fixed
