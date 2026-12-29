@@ -6,7 +6,7 @@ use super::panes_view::{DragPreview, DraggedPane};
 use super::sidebar::{activity_dot, row_action};
 use super::Superior;
 use crate::agents::Provider;
-use crate::icons::{provider_icon, terminal_icon};
+use crate::icons::{icon, provider_icon, terminal_icon};
 use crate::state::Target;
 use crate::terminal::Activity;
 use crate::theme;
@@ -18,6 +18,8 @@ struct TerminalView {
     title: SharedString,
     detail: Option<SharedString>,
     focused: bool,
+    /// The pane fills its tab and hides the others.
+    maximized: bool,
     activity: Activity,
 }
 
@@ -36,7 +38,16 @@ impl Superior {
         let view = |id: u64, focused: Option<u64>| {
             let s = panes.session(id)?;
             let (title, detail) = s.titles(&s.term.read(cx).title);
-            Some(TerminalView { id, provider: s.provider, title, detail, focused: focused == Some(id), activity: s.activity(cx) })
+            let maximized = panes.tabs.iter().any(|tab| tab.maximized == Some(id));
+            Some(TerminalView {
+                id,
+                provider: s.provider,
+                title,
+                detail,
+                focused: focused == Some(id),
+                maximized,
+                activity: s.activity(cx),
+            })
         };
         let grouped = self.state.settings.tabs_enabled && panes.tabs.len() > 1;
         if !grouped {
@@ -102,7 +113,7 @@ impl Superior {
     }
 
     fn render_sidebar_terminal(&mut self, target: &Target, t: TerminalView, is_active: bool, stripe: Option<Hsla>, cx: &mut Context<Self>) -> AnyElement {
-        let TerminalView { id, provider, title, detail, focused, activity } = t;
+        let TerminalView { id, provider, title, detail, focused, maximized, activity } = t;
         let (focus_target, close_target) = (target.clone(), target.clone());
         let active = is_active && focused;
         div()
@@ -140,6 +151,15 @@ impl Superior {
                     .child(div().truncate().child(title))
                     .children(detail.map(|d| div().truncate().text_color(theme::fg_muted()).child(d))),
             )
+            .when(maximized, |el| {
+                el.child(
+                    div()
+                        .id(("sidebar-terminal-maximized", id))
+                        .flex_none()
+                        .tooltip(super::widgets::Tooltip::text("Maximized"))
+                        .child(icon("maximize", 11.0, theme::accent())),
+                )
+            })
             .child(activity_dot(activity))
             .child(row_action(("sidebar-terminal-close", id), "×", "terminal-row").on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
