@@ -4,6 +4,7 @@
 mod add_project;
 mod appearance;
 mod branch_picker;
+mod changelog;
 mod chat_items;
 mod chat_markdown;
 mod chat_select;
@@ -189,6 +190,8 @@ pub struct Superior {
     pub account_form: Option<settings_agents::AccountForm>,
     /// Welcome tour, shown at first start.
     pub onboarding: Option<onboarding::Onboarding>,
+    /// The "What's new" dialog.
+    changelog: Option<changelog::Changelog>,
     /// Workspace whose name is being edited in the sidebar.
     pub workspace_rename: Option<sidebar_menu::WorkspaceRename>,
     /// Footer menu that shows or hides accounts.
@@ -351,6 +354,7 @@ impl Superior {
             tab_menu: None,
             pane_menu: None,
             onboarding: None,
+            changelog: None,
             footer_menu: false,
             workspace_rename: None,
             account_form: None,
@@ -406,6 +410,7 @@ impl Superior {
         if !this.state.onboarded {
             this.open_onboarding(window, cx);
         }
+        this.show_changelog_once(window, cx);
         let ids: Vec<String> = this.state.workspaces.iter().map(|w| w.id.clone()).collect();
         for id in ids {
             this.sync_worktrees(&id, cx);
@@ -739,5 +744,6 @@ impl Render for Superior {
             .children(self.render_pane_menu(cx))
             .children(self.render_footer_menu(cx))
             .children(self.render_onboarding(cx))
+            .children(self.render_changelog(cx))
     }
 }

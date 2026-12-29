@@ -122,6 +122,9 @@ impl Superior {
             .border_r_1()
             .border_color(theme::edge())
             .children(groups)
+            // The app version stays at the bottom when the menu fits the window.
+            .child(div().flex_1().min_h(px(16.0)))
+            .child(self.render_version_button(rail, cx))
             .into_any_element()
     }
 

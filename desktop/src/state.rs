@@ -307,6 +307,8 @@ pub struct AppState {
     pub agent_roles: Vec<crate::roles::AgentRole>,
     /// The default roles were added once; the user may delete them all.
     pub roles_seeded: bool,
+    /// The app version whose changelog opened by itself.
+    pub changelog_seen: Option<String>,
 }
 
 pub fn home_dir() -> PathBuf {

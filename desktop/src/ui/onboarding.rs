@@ -223,6 +223,7 @@ impl Superior {
         self.state.onboarded = true;
         self.save();
         self.focus_active(window, cx);
+        self.show_changelog_once(window, cx);
         cx.notify();
     }
 
