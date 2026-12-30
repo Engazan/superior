@@ -90,7 +90,24 @@ impl Superior {
             _ => text,
         }
     }
-    pub(super) fn intelligence_request(&mut self, p: &Value, cx: &mut Context<Self>) -> Answer {
+    pub(super) fn capabilities(&self, p: &Value) -> Answer {
+        let control = self.state.settings.agent_control;
+        let opts = if control {
+            self.project_access(p).ok().map(|t| self.intelligence_options(&t.workspace)).unwrap_or_default()
+        } else {
+            Options::default()
+        };
+        Ok(serde_json::json!({
+            "agent_control": control,
+            "session_search": opts.since.is_some(),
+            "project_memory": opts.memory,
+            "smart_handoff": opts.handoff,
+            "skill_learning": opts.skills,
+            "cross_worktree_transfer": opts.handoff && opts.checkpoints.cross,
+        }))
+    }
+
+    fn project_access(&self, p: &Value) -> Result<&Target, Failure> {
         let caller = p["caller"].as_str().unwrap_or_default();
         let (target, s) = self.control_session(caller)?;
         if s.uuid != caller
@@ -108,9 +125,15 @@ impl Superior {
         {
             return Err(Failure::new("forbidden", "Open a new agent pane after enabling Intelligence."));
         }
+        Ok(target)
+    }
+
+    pub(super) fn intelligence_request(&mut self, p: &Value, cx: &mut Context<Self>) -> Answer {
+        let target = self.project_access(p)?;
+        let id = target.workspace.clone();
+        let caller = p["caller"].as_str().unwrap_or_default();
         let feature = p["feature"].as_str().unwrap_or_default();
         let action = p["action"].as_str().unwrap_or_default();
-        let id = target.workspace.clone();
         let opts = self.intelligence_options(&id);
         if !opts.enabled(feature) || self.state.workspace(&id).is_none() {
             return Err(Failure::new("disabled", "Enable this feature in Settings → Intelligence."));

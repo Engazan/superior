@@ -174,6 +174,7 @@ fn build_process_spec(
             ProcessSpec { program, args, env, title: preset.name.clone(), windows_verbatim_args }
         }
         Launch::Agent(profile) => {
+            env.insert("SUPERIOR_AGENT_PROVIDER".into(), profile.provider.key().into());
             // The default profile must not set the env var: a custom
             // CLAUDE_CONFIG_DIR changes where the CLI stores its credentials.
             if !profile.builtin {

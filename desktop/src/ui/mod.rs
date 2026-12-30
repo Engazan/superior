@@ -35,6 +35,7 @@ mod reveal;
 mod sessions;
 mod settings;
 mod settings_agents;
+mod settings_skills;
 mod settings_fallback;
 mod settings_kit;
 mod settings_mobile;
@@ -219,6 +220,7 @@ pub struct Superior {
     /// Result of the last shortcut change.
     shortcut_note: Option<Result<String, String>>,
     /// Result of the last "install command" click in Settings → Agents.
+    skill_panel: settings_skills::SkillPanel,
     cli_note: Option<Result<String, String>>,
     file_explorer: Option<file_explorer::FileExplorer>,
     file_editor: file_editor::FileEditor,
@@ -375,6 +377,7 @@ impl Superior {
             shortcut_query: text_field::TextField::default(),
             shortcut_query_focus: cx.focus_handle(),
             shortcut_note: None,
+            skill_panel: Default::default(),
             cli_note: None,
             file_explorer: None,
             file_editor: file_editor::FileEditor::default(),
@@ -402,6 +405,9 @@ impl Superior {
             _window_activation: window_activation,
             _save_terminals_on_quit: save_terminals_on_quit,
         };
+        if this.state.settings.auto_update_skills {
+            this.update_installed_skills(cx);
+        }
         this.apply_appearance(window, cx);
         this.restore_terminals(cx);
         this.focus_active(window, cx);
@@ -528,6 +534,7 @@ impl Superior {
     }
 
     pub fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.skill_panel.reset();
         self.terminal_preset_form = None;
         self.role_form = None;
         self.stop_recording(cx);

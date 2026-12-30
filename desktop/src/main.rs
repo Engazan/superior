@@ -58,6 +58,8 @@ const INHERITED_AGENT_VARS: &[&str] = &[
     "CLAUDE_CODE_MESSAGING_SOCKET",
     "CLAUDE_CODE_MESSAGING_TOKEN",
     "CLAUDE_CODE_SSE_PORT",
+    "GEMINI_CLI_HOME",
+    "SUPERIOR_AGENT_PROVIDER",
     "CODEX_HOME",
     "CODEX_THREAD_ID",
     "CODEX_SANDBOX",
@@ -65,13 +67,13 @@ const INHERITED_AGENT_VARS: &[&str] = &[
 ];
 
 fn main() {
-    // Before any thread starts: removing variables is not thread safe.
-    for var in INHERITED_AGENT_VARS {
-        std::env::remove_var(var);
-    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|arg| control::cli::is_command(arg)) {
         std::process::exit(control::cli::run(args));
+    }
+    // Before any thread starts: removing variables is not thread safe.
+    for var in INHERITED_AGENT_VARS {
+        std::env::remove_var(var);
     }
     // A nested app must not pass its parent pane's project access to children.
     std::env::remove_var(control::ENV_PROJECT_KEY);

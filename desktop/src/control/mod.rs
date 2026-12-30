@@ -5,6 +5,7 @@
 //! command reads that file, sends one JSON line and reads one JSON line.
 
 pub mod cli;
+pub mod skills;
 pub mod install;
 pub mod keys;
 pub mod server;

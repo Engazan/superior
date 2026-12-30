@@ -9,12 +9,14 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
 use std::time::Duration;
 
-pub const SKILL: &str = include_str!("SKILL.md");
+use super::skills::{install_cli, GUIDES};
+use crate::agents::Provider;
 
 const USAGE: &str = "\
 Usage: superior <command>
 
 Agents (run inside a Superior pane):
+  superior capabilities
   superior agent list
   superior agent get <pane>|--current
   superior agent read <pane> [--lines N] [--visible]
@@ -28,23 +30,38 @@ Agents (run inside a Superior pane):
   superior agent roles
 
 Handoffs (enable Smart Handoff in Settings → Intelligence):
-  superior handoff create [--name NAME] | checkpoint | status | latest | history | complete
+  superior handoff create [--name NAME]
+  superior handoff checkpoint
+  superior handoff status
+  superior handoff latest
+  superior handoff history
+  superior handoff complete
   superior handoff list [--all-worktrees]
-  superior handoff get ID | verify ID | diff ID | archive ID
+  superior handoff get ID
+  superior handoff verify ID
+  superior handoff diff ID
+  superior handoff archive ID
   superior handoff resume ID [--confirm] [--cross-worktree]
-  superior handoff transfer --to claude|codex|gemini | transfer --profile NAME
+  superior handoff transfer --to claude|codex|gemini
+  superior handoff transfer --profile NAME
   superior handoff send PANE [--cross-worktree]
 
 Project data (inside an enabled agent pane):
   superior history search <query>
-  superior memory list | search <query> | propose
-  superior skills list | get <id> | propose
-  superior context get | update
+  superior memory list
+  superior memory search <query>
+  superior memory propose
+  superior skills list
+  superior skills get <id>
+  superior skills propose
+  superior context get
+  superior context update
   propose and update read a JSON object from stdin.
 
 Skill:
-  superior skill print
-  superior skill install [--codex]
+  superior skill print [NAME]
+  superior skill install [--claude|--codex|--gemini]
+  superior help
 
 <pane> is a pane id from `agent list`, or a unique prefix of it.
 `--wait` also returns `result`: the agent's last answer as text.
@@ -52,7 +69,7 @@ Keys: enter, esc, tab, backspace, space, up, down, left, right, ctrl+<letter> or
 
 /// The first argument starts a command, not the app.
 pub fn is_command(arg: &str) -> bool {
-    matches!(arg, "handoff" | "history" | "memory" | "skills" | "context" | "agent" | "skill" | "help" | "--help")
+    matches!(arg, "capabilities" | "handoff" | "history" | "memory" | "skills" | "context" | "agent" | "skill" | "help" | "--help")
 }
 
 pub(super) enum Error {
@@ -163,6 +180,10 @@ fn dispatch(args: &[String]) -> Result<Option<Value>, Error> {
         "help" | "--help" => {
             println!("{USAGE}");
             Ok(None)
+        }
+        "capabilities" if rest.is_empty() => {
+            let workspace = std::env::var(ENV_WORKSPACE).map_err(|_| usage("Run inside a Superior pane."))?;
+            Ok(Some(call("capabilities", json!({"workspace":workspace,"key":std::env::var(super::ENV_PROJECT_KEY).ok()}))?))
         }
         "skill" => skill(rest),
         "handoff" => {
@@ -396,23 +417,26 @@ fn call_at(endpoint: &Endpoint, method: &str, params: Value) -> Result<Value, Fa
 fn skill(rest: &[String]) -> Result<Option<Value>, Error> {
     let a = Args::parse(rest.get(1..).unwrap_or_default())?;
     match rest.first().map(String::as_str) {
-        Some("print") => {
+        Some("print") if a.positional.len() <= 1 => {
             a.only(&[])?;
-            print!("{SKILL}");
+            let name = a.positional.first().map_or("superior", String::as_str);
+            let (_, body) = GUIDES.iter().find(|(n, _)| *n == name).ok_or_else(|| usage("Unknown skill."))?;
+            print!("{body}");
             Ok(None)
         }
-        Some("install") => {
-            a.only(&["--codex"])?;
-            let (var, default) = if a.has("--codex") { ("CODEX_HOME", ".codex") } else { ("CLAUDE_CONFIG_DIR", ".claude") };
-            let base = std::env::var_os(var)
-                .filter(|v| !v.is_empty())
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| crate::state::home_dir().join(default));
-            let dir = base.join("skills").join("superior");
-            std::fs::create_dir_all(&dir).map_err(|e| Failure::new("io", e.to_string()))?;
-            let path = dir.join("SKILL.md");
-            std::fs::write(&path, SKILL).map_err(|e| Failure::new("io", e.to_string()))?;
-            Ok(Some(json!({ "installed": path })))
+        Some("install") if a.positional.is_empty() => {
+            a.only(&["--claude", "--codex", "--gemini"])?;
+            if a.flags.len() > 1 {
+                return Err(usage("Choose one provider."));
+            }
+            let key = a.flags.first().map(|(flag, _)| flag[2..].to_string())
+                .or_else(|| std::env::var("SUPERIOR_AGENT_PROVIDER").ok()).unwrap_or_else(|| "claude".into());
+            let provider = Provider::ALL.into_iter().find(|p| p.key() == key).ok_or_else(|| usage("Unknown provider."))?;
+            let base = std::env::var_os(provider.env_var()).filter(|v| !v.is_empty())
+                .map(std::path::PathBuf::from).map(|p| if provider == Provider::Gemini { p.join(".gemini") } else { p })
+                .unwrap_or_else(|| provider.default_dir());
+            let path = install_cli(&base).map_err(|e| Failure::new("install", e.to_string()))?;
+            Ok(Some(json!({ "installed": path, "skills": GUIDES.len() })))
         }
         _ => Err(usage("Give print or install.")),
     }
@@ -490,13 +514,20 @@ mod tests {
     }
 
     #[test]
-    fn the_skill_names_the_commands() {
-        assert!(SKILL.starts_with("---\nname: superior"));
-        for command in [
-            "agent list", "agent read", "agent prompt", "agent wait", "agent keys", "agent start", "agent roles", "--role",
-            "agent result", "agent team", "agent close",
-        ] {
-            assert!(SKILL.contains(command), "{command}");
+    fn guides_cover_cli_usage() {
+        let mut docs = String::new();
+        for &(name, body) in GUIDES {
+            assert!(body.starts_with(&format!("---\nname: {name}\ndescription: ")));
+            docs.push_str(body);
+        }
+        for args in USAGE.lines().filter_map(|line| line.strip_prefix("  superior ")) {
+            let words: Vec<_> = args.split_whitespace().take(2).collect();
+            assert!(is_command(words[0]));
+            let command = format!("superior {}", words.join(" "));
+            assert!(docs.contains(&command), "{command}");
+            for flag in args.split([' ', '[', ']', '|', '(', ')']).filter(|s| s.starts_with("--")) {
+                assert!(docs.contains(flag), "{flag}");
+            }
         }
     }
 }

@@ -93,6 +93,37 @@ existing Electron installs offer the Rust app as their next update.
 - Each launched agent gets its own terminal pane; Claude, Codex, Gemini and custom
   presets can run side by side in the same tab.
 
+### Superior Skills
+
+Open **Settings → Agents → Superior Skills**. Use **Preview** to read the
+eight command guides. Check the account and destination before you select
+**Install**. Accounts with the same destination share one row. To add a
+custom location, add its account under **Accounts** first.
+
+| Agent | Default destination | Custom destination |
+|---|---|---|
+| Claude Code | `~/.claude/skills` | `$CLAUDE_CONFIG_DIR/skills` |
+| Codex | `~/.codex/skills` | `$CODEX_HOME/skills` |
+| Gemini CLI | `~/.gemini/skills` | `$GEMINI_CLI_HOME/.gemini/skills` |
+
+**Install all** includes default accounts and can create their folders.
+**Update all** upgrades existing outdated bundles. Startup updates are off
+by default. **Uninstall** removes only recognized, unchanged guides.
+Superior preserves local edits and unrelated files. Use **Refresh** after
+external changes. Open a new agent pane to load the guides.
+
+Use `superior skill print superior-handoff` to preview one guide in a terminal.
+Use `superior skill install` in a new agent pane for its account. Outside an
+agent pane the default is Claude Code. Select a provider with `--claude`,
+`--codex` or `--gemini` and set its account variable for a custom location.
+The CLI stops if it finds a conflicting guide. Settings can install the
+remaining guides separately.
+
+The guides cover pane control, teams, handoffs, history, memory, task context,
+project procedures and general commands. Installation leaves permissions and
+project settings unchanged. In a pane with agent control, run
+`superior capabilities` to check which features are available.
+
 ### Project intelligence
 
 All four features start **off** for each project, including after an upgrade.

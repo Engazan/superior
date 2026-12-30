@@ -72,6 +72,9 @@ impl Superior {
     }
 
     fn answer_control(&mut self, method: &str, params: &Value, cx: &mut Context<Self>) -> Answer {
+        if method == "capabilities" {
+            return self.capabilities(params);
+        }
         if !self.state.settings.agent_control {
             return Err(Failure::new("disabled", "Agent control is off in Settings → Agents."));
         }

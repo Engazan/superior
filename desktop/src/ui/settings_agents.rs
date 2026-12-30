@@ -122,7 +122,7 @@ impl Superior {
                 ),
                 setting(
                     "Agents can control other panes",
-                    "An agent can list the panes, read their output, prompt other agents and start new ones with superior agent. Install the skill for agents with superior skill install. New panes only.",
+                    "An agent can list the panes, read their output, prompt other agents and start new ones with superior agent. See Superior Skills below. Applies to new panes.",
                     toggle("agent-control", s.agent_control).on_click(cx.listener(|this, _, _, cx| {
                         this.state.settings.agent_control ^= true;
                         this.apply_settings(cx);
@@ -185,7 +185,7 @@ impl Superior {
             ],
         );
         let fallback = self.render_fallback_settings(cx);
-        vec![launch, alerts, fallback, accounts]
+        vec![launch, alerts, fallback, accounts, self.render_superior_skills(cx)]
     }
 
     fn provider_card(&mut self, provider: Provider, cx: &mut Context<Self>) -> AnyElement {
