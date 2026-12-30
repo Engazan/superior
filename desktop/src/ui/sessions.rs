@@ -393,6 +393,7 @@ impl Superior {
     }
 
     pub(super) fn remove_session_only(&mut self, target: &Target, id: u64, cx: &mut Context<Self>) {
+        self.before_pane_close(target, id, cx);
         if let Some(panes) = self.panes.get_mut(target) {
             if let Some(session) = panes.session(id) {
                 session.term.read(cx).stop();

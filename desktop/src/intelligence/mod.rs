@@ -1,4 +1,5 @@
 //! Local, opt-in project data. Never use a workspace path supplied by the CLI.
+pub mod checkpoints;
 mod context;
 pub mod history;
 mod library;
@@ -14,6 +15,7 @@ pub struct Options {
     pub since: Option<i64>,
     pub memory: bool,
     pub handoff: bool,
+    pub checkpoints: checkpoints::Policy,
     pub skills: bool,
 }
 impl Options {
@@ -21,7 +23,7 @@ impl Options {
         match feature {
             "history" => self.since.is_some(),
             "memory" => self.memory,
-            "context" => self.handoff,
+            "context" | "handoff" => self.handoff,
             "skills" => self.skills,
             _ => false,
         }
@@ -59,15 +61,22 @@ impl Db {
         c.busy_timeout(std::time::Duration::from_millis(150))?;
         c.execute_batch("PRAGMA secure_delete=ON; PRAGMA foreign_keys=ON;")?;
         let version = c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?;
-        ensure!(version <= 1, "This project database needs a newer Superior version");
+        ensure!(version <= 2, "This project database needs a newer Superior version");
         if version == 0 {
-            c.execute_batch("BEGIN IMMEDIATE;
-            CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY, source TEXT UNIQUE, provider TEXT, account TEXT, tree TEXT,cursor INTEGER DEFAULT 0,tail TEXT DEFAULT '');
+            c.execute_batch("BEGIN IMMEDIATE")?;
+            // Another indexer can finish initialisation while this connection waits.
+            if c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? == 0 {
+                c.execute_batch("CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY, source TEXT UNIQUE, provider TEXT, account TEXT, tree TEXT,cursor INTEGER DEFAULT 0,tail TEXT DEFAULT '');
             CREATE VIRTUAL TABLE IF NOT EXISTS messages USING fts5(body,sid UNINDEXED,idx UNINDEXED,stamp UNINDEXED,speaker UNINDEXED);
             CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY,kind TEXT,title TEXT,category TEXT,body TEXT,source TEXT,stamp INTEGER,status TEXT,revision INTEGER,base INTEGER);
             CREATE TABLE IF NOT EXISTS tasks(pane TEXT PRIMARY KEY,task TEXT);
             CREATE TABLE IF NOT EXISTS context(task TEXT PRIMARY KEY,data TEXT);
-            PRAGMA user_version=1; COMMIT;")?;
+            PRAGMA user_version=1;")?;
+            }
+            c.execute_batch("COMMIT")?;
+        }
+        if version < 2 {
+            checkpoints::migrate(&c)?;
         }
         Ok(Self(c))
     }
@@ -77,7 +86,7 @@ impl Db {
                 "BEGIN; DELETE FROM messages; INSERT INTO messages(messages) VALUES('optimize');
                  DELETE FROM sessions; COMMIT;",
             )?,
-            "context" => self.0.execute_batch("BEGIN; DELETE FROM tasks; DELETE FROM context; COMMIT;")?,
+            "context" => self.0.execute_batch("BEGIN; DELETE FROM tasks; DELETE FROM context; DELETE FROM checkpoints; DELETE FROM handoff_tasks; DELETE FROM offers; COMMIT;")?,
             "memory" | "skills" => {
                 self.0.execute("DELETE FROM entries WHERE kind=?", [feature])?;
             }

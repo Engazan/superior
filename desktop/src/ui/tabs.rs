@@ -311,6 +311,8 @@ impl Superior {
         let Some(panes) = self.panes.get_mut(target) else { return };
         let Some(ix) = panes.tab_index(tab) else { return };
         let ids = panes.tabs[ix].ids();
+        for id in &ids { self.before_pane_close(target, *id, cx); }
+        let Some(panes) = self.panes.get_mut(target) else { return };
         let mut closed = Vec::new();
         for session in panes.sessions.iter().filter(|s| ids.contains(&s.id)) {
             session.term.read(cx).stop();

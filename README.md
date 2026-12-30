@@ -150,6 +150,71 @@ Disabling a feature stops its use and keeps the data. Use **Clear** to delete
 the feature's local data. This leaves original agent logs, previous prompts
 and handoff files intact.
 
+### Handoff between agents
+
+1. Open **Settings → Intelligence**.
+2. Select your project.
+3. Enable **Smart Handoff**.
+4. Enable **Agent control** in **Settings → Agents** for CLI commands and transfers.
+5. Open a new agent pane in the required worktree.
+
+Use **Handoff** in the pane header or the compact pane menu. Create a
+checkpoint, review the history or select another account to continue.
+For example, ask the agent to run these commands while it works.
+
+```sh
+superior handoff create --name "Login API"
+superior handoff checkpoint
+superior handoff transfer --to codex
+superior handoff status
+```
+
+The new agent receives a prompt with the exact checkpoint ID. It runs
+`superior handoff resume <id>` to read the task and accept ownership.
+Check **Status** for acceptance before you close the source pane. A pending
+transfer does not confirm delivery. If a launch fails, use **Resume task**
+in a fresh pane. Archive a pending checkpoint to cancel the offer.
+An explicit new checkpoint from the sender also replaces a pending offer.
+
+| Command after `superior handoff` | Result |
+|---|---|
+| `create [--name NAME]` | Save the current task. A name labels the task. Use a separate pane for each independent task. |
+| `checkpoint` | Save another version of this task. |
+| `latest` | Read the latest checkpoint of the assigned task. A fresh pane gets a choice if several tasks are active. |
+| `list` | Show the latest unarchived checkpoint of each task in this worktree. |
+| `list --all-worktrees` | Show checkpoint metadata across this project. |
+| `status` | Show task ownership, worktree ID and pending or accepted transfers. |
+| `history` | Show all retained checkpoints of the current task, including archived entries. |
+| `get ID` | Read a checkpoint without taking ownership. |
+| `verify ID` | Compare the branch, HEAD and working changes. |
+| `diff ID` | Show changed tracked files, Git status and diff statistics since the checkpoint. |
+| `resume ID` | Take over the latest active checkpoint. Review Git changes before using `--confirm`. |
+| `transfer --to claude`, `--to codex` or `--to gemini` | Start the default account in the same worktree. |
+| `transfer --profile NAME` | Start a specific account. Use its ID if the name is ambiguous. |
+| `send PANE` | Send a checkpoint to an empty, idle agent pane. |
+| `complete` | Save a final checkpoint and mark the task complete. |
+| `archive ID` | Hide one checkpoint from the active list. |
+
+Each checkpoint belongs to a project, worktree ID and task ID. A branch
+rename keeps the same worktree ID. A worktree removed and added in Superior
+gets a new ID. Session Search also starts in the current worktree. Select
+**All worktrees** in the search panel to include older entries without IDs.
+
+To copy work across worktrees, enable **Allow cross-worktree transfer**.
+Use `send PANE --cross-worktree` or `resume ID --cross-worktree` in the
+destination for a direct import. The copy gets a new task ID. The source
+keeps its task. Superior never copies working files, switches branches or
+changes the Git index to restore a checkpoint.
+
+Automatic saves start off. You can enable an interval (15 minutes by default),
+a save after an agent turn, a save before closing a pane or tab, or a save
+when a reported usage window reaches 95% or the agent hits its limit.
+Unchanged snapshots are skipped. The default retention is 14 days. Superior
+prunes checkpoints on access. **Clear** under Smart Handoff removes the
+project's checkpoints, transfer records and task notes.
+The Git comparison stores status, statistics and tracked change fingerprints.
+It does not store patch contents or detect edits inside untracked files.
+
 ### Tabs and split panes
 
 Each workspace and each worktree has its own tabs, and each tab has its own split

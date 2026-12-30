@@ -55,7 +55,8 @@ impl Superior {
         if !self.state.settings.agent_control {
             return;
         }
-        if self.intelligence_options(&target.workspace) != crate::intelligence::Options::default() {
+        let options = self.intelligence_options(&target.workspace);
+        if options.handoff || options.memory || options.skills || options.since.is_some() {
             spec.env.insert(control::ENV_PROJECT_KEY.into(), crate::state::new_id());
         }
         spec.env.insert(control::ENV_FLAG.into(), "1".into());

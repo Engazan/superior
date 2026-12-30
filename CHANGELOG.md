@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Smart Handoff can save checkpoints, show Git changes and transfer a task to another agent from the pane menu or `superior handoff`. Each worktree has its own tasks. Automatic saves and cross-worktree transfers are off by default.
+
+### Changed
+
+- Session Search starts in the current worktree. Select All worktrees to search the entire project.
+
 ## [0.59.0] - 2026-12-29
 
 ### Added

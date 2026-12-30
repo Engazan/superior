@@ -27,6 +27,14 @@ Agents (run inside a Superior pane):
   superior agent close <pane>... [--force]
   superior agent roles
 
+Handoffs (enable Smart Handoff in Settings → Intelligence):
+  superior handoff create [--name NAME] | checkpoint | status | latest | history | complete
+  superior handoff list [--all-worktrees]
+  superior handoff get ID | verify ID | diff ID | archive ID
+  superior handoff resume ID [--confirm] [--cross-worktree]
+  superior handoff transfer --to claude|codex|gemini | transfer --profile NAME
+  superior handoff send PANE [--cross-worktree]
+
 Project data (inside an enabled agent pane):
   superior history search <query>
   superior memory list | search <query> | propose
@@ -44,7 +52,7 @@ Keys: enter, esc, tab, backspace, space, up, down, left, right, ctrl+<letter> or
 
 /// The first argument starts a command, not the app.
 pub fn is_command(arg: &str) -> bool {
-    matches!(arg, "history" | "memory" | "skills" | "context" | "agent" | "skill" | "help" | "--help")
+    matches!(arg, "handoff" | "history" | "memory" | "skills" | "context" | "agent" | "skill" | "help" | "--help")
 }
 
 pub(super) enum Error {
@@ -157,6 +165,10 @@ fn dispatch(args: &[String]) -> Result<Option<Value>, Error> {
             Ok(None)
         }
         "skill" => skill(rest),
+        "handoff" => {
+            let (action, data) = handoff_args(rest)?;
+            project_call("handoff",action,data)
+        }
         "memory" | "history" | "skills" | "context" => {
             let action = rest.first().map(String::as_str).unwrap_or("");
             let data = match (group, action, rest.len()) {
@@ -172,11 +184,7 @@ fn dispatch(args: &[String]) -> Result<Option<Value>, Error> {
                 ("history" | "memory", "search", 2) | ("skills", "get", 2) => json!(rest[1]),
                 _ => return Err(usage("Invalid project command. See superior help.")),
             };
-            let workspace = std::env::var(ENV_WORKSPACE).map_err(|_| usage("Run inside a Superior pane."))?;
-            let key = std::env::var(super::ENV_PROJECT_KEY)
-                .map_err(|_| usage("Open a new agent pane after enabling Intelligence."))?;
-            let params = json!({ "key": key, "workspace": workspace, "feature": group, "action": action, "data": data });
-            Ok(Some(call("intelligence", params)?))
+            project_call(group,action,data)
         }
         "agent" => {
             let Some(command) = rest.first() else { return Err(usage("Give an agent command.")) };
@@ -184,6 +192,34 @@ fn dispatch(args: &[String]) -> Result<Option<Value>, Error> {
         }
         other => Err(usage(format!("Unknown command {other}."))),
     }
+}
+
+fn project_call(group: &str, action: &str, data: Value) -> Result<Option<Value>, Error> {
+    let workspace = std::env::var(ENV_WORKSPACE).map_err(|_| usage("Run inside a Superior pane."))?;
+    let key = std::env::var(super::ENV_PROJECT_KEY)
+        .map_err(|_| usage("Open a new agent pane after enabling Intelligence."))?;
+    let params = json!({ "key": key, "workspace": workspace, "feature": group, "action": action, "data": data });
+    Ok(Some(call("intelligence", params)?))
+}
+
+fn handoff_args(args: &[String]) -> Result<(&str, Value), Error> {
+    let Some((action, rest)) = args.split_first() else { return Err(usage("Give a handoff command.")) };
+    let a: Vec<_> = rest.iter().map(String::as_str).collect();
+    let data = match (action.as_str(), a.as_slice()) {
+        ("create" | "checkpoint" | "status" | "latest" | "history" | "complete" | "list", []) => json!({}),
+        ("create", ["--name", name]) if !name.trim().is_empty() => json!({"name":name}),
+        ("list", ["--all-worktrees"]) => json!({"all":true}),
+        ("get" | "verify" | "diff" | "archive" | "resume" | "send", [id]) if !id.starts_with('-') => json!({"id":id}),
+        ("resume" | "send", [id, "--cross-worktree"]) => json!({"id":id,"cross":true}),
+        ("resume", [id, "--confirm"]) => json!({"id":id,"confirm":true}),
+        ("resume", [id, "--cross-worktree", "--confirm"] | [id, "--confirm", "--cross-worktree"]) => {
+            json!({"id":id,"cross":true,"confirm":true})
+        }
+        ("transfer", ["--to", kind @ ("claude" | "codex" | "gemini")]) => json!({"kind":kind}),
+        ("transfer", ["--profile", profile]) if !profile.is_empty() => json!({"profile":profile}),
+        _ => return Err(usage("Invalid handoff command. See superior help.")),
+    };
+    Ok((action, data))
 }
 
 fn agent(command: &str, a: &Args) -> Result<Option<Value>, Error> {
@@ -388,6 +424,18 @@ mod tests {
 
     fn args(raw: &[&str]) -> Args {
         Args::parse(&raw.iter().map(|s| s.to_string()).collect::<Vec<_>>()).ok().unwrap()
+    }
+
+    #[test]
+    fn worktree_transfer_flags_are_explicit() {
+        let parse = |s: &str| handoff_args(&s.split_whitespace().map(String::from).collect::<Vec<_>>()).map(|(_,d)|d);
+        assert!(parse("send pane --cross-worktree").unwrap_or_default()["cross"]==true);
+        assert!(parse("list --all-worktrees").unwrap_or_default()["all"]==true);
+        assert!(parse("resume hf_123 --confirm").unwrap_or_default()["confirm"]==true);
+        assert!(parse("resume hf_123 --all-worktrees").is_err());
+        assert!(parse("latest --all-worktrees").is_err());
+        assert!(parse("transfer --profile x --to codex").is_err());
+        assert!(parse("transfer --to codex").is_ok());
     }
 
     #[test]

@@ -35,6 +35,7 @@ struct Panel {
     entries: Vec<Entry>,
     hits: Vec<Hit>,
     expanded: Option<usize>,
+    all_trees: bool,
     page: usize,
     focus: Option<FocusHandle>,
     fields: [TextField; 4],
@@ -114,6 +115,28 @@ impl Superior {
         if !opts.enabled(feature) || self.state.workspace(&id).is_none() {
             return Err(Failure::new("disabled", "Enable this feature in Settings → Intelligence."));
         }
+        if feature == "handoff" {
+            return self
+                .handoff_action(caller, action, &p["data"], cx)
+                .map_err(|e| Failure::new("handoff", e.to_string()));
+        }
+        if feature == "history" && action == "search" {
+            return Db::open(&id)
+                .and_then(|db| {
+                    db.search_tree(
+                        p["data"].as_str().unwrap_or_default(),
+                        0,
+                        Some(crate::intelligence::checkpoints::tree(target)),
+                    )
+                })
+                .map(|mut hits| {
+                    for h in &mut hits {
+                        h.body = crate::intelligence::clip(&h.body, 8192).into();
+                    }
+                    serde_json::json!(hits)
+                })
+                .map_err(|e| Failure::new("project_data", e.to_string()));
+        }
         let value = Db::open(&id)
             .and_then(|mut db| db.request(opts, caller, feature, action, &p["data"]))
             .map_err(|e| Failure::new("project_data", e.to_string()))?;
@@ -149,6 +172,7 @@ impl Superior {
                         provider,
                         account: session.account.as_ref().map(ToString::to_string).unwrap_or_default(),
                         tree: self.tree_label(t),
+                        tree_id: t.worktree.clone().unwrap_or_default(),
                     });
                 }
             }
@@ -250,10 +274,13 @@ impl Superior {
         if !self.intelligence_options(&id).enabled(tab) {
             return;
         }
+        let tree_id = (!p.all_trees).then(|| {
+            self.state.active_target().filter(|t| t.workspace == id).and_then(|t| t.worktree).unwrap_or_default()
+        });
         let load = cx.background_executor().spawn(async move {
             let db = Db::open(&id)?;
             if tab == "history" {
-                anyhow::Ok((db.search(&q, page)?, vec![]))
+                anyhow::Ok((db.search_tree(&q, page, tree_id.as_deref())?, vec![]))
             } else {
                 Ok((vec![], db.list(tab, status)?))
             }

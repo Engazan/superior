@@ -87,17 +87,29 @@ fn changed_files(items: &[ChatItem]) -> Vec<String> {
 }
 
 pub fn render(h: &Handoff) -> String {
+    render_document(h,true)
+}
+
+pub fn checkpoint(h: &Handoff) -> String {
+    render_document(h,false)
+}
+
+fn render_document(h: &Handoff, at_limit: bool) -> String {
     let mut out = String::new();
     let push = |out: &mut String, title: &str, body: String| {
         if !body.trim().is_empty() {
             out.push_str(&format!("\n## {title}\n\n{}\n", body.trim_end()));
         }
     };
-    out.push_str("# Handoff\n\n");
-    out.push_str(&format!(
-        "The agent on {} stopped at its usage limit. You continue its work on {}.\n",
-        h.from, h.to
-    ));
+    if at_limit {
+        out.push_str("# Handoff\n\n");
+        out.push_str(&format!(
+            "The agent on {} stopped at its usage limit. You continue its work on {}.\n",
+            h.from, h.to
+        ));
+    } else {
+        out.push_str("# Checkpoint\n\n");
+    }
     out.push_str("Superior wrote this file from the agent's session log. Check the facts against the files.\n\n");
     if let Some(role) = h.role {
         out.push_str(&format!("- Role: {role}\n"));

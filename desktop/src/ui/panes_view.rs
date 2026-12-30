@@ -194,6 +194,7 @@ impl Superior {
         let (otel_color, otel_tooltip) = otel_status(session);
         let compact = width < COMPACT_HEADER_WIDTH;
         let icon_only = width < ICON_ONLY_HEADER_WIDTH;
+        let handoff_pane = session.uuid.clone();
         let menu_target = target.clone();
         let hint = self.drop_hint.filter(|(pane, _)| *pane == id).map(|(_, side)| side);
         let close_target = target.clone();
@@ -329,6 +330,14 @@ impl Superior {
                         .child(format!("Maximized · {hidden} hidden")),
                 )
             })
+            .when(has_chat && self.intelligence_options(&target.workspace).handoff, |el| el.child(
+                div().id(("pane-handoff",id)).p_1().cursor_pointer().tooltip(Tooltip::text("Handoff"))
+                    .on_mouse_down(MouseButton::Left, |_,_,cx|cx.stop_propagation())
+                    .on_click(cx.listener(move |this,_,window,cx| {
+                        cx.stop_propagation();
+                        this.open_handoffs(&handoff_pane, window, cx);
+                    })).child(icon("arrow-right-left",14.0,theme::fg_dim()))
+            ))
             .children(profile.and_then(|p| self.usage_meters(&p, ("pane-usage", id), cx)))
             .child(
                 div()
@@ -466,7 +475,7 @@ impl Superior {
     fn open_pane_menu(&mut self, target: &Target, pane: u64, mut position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let size = window.viewport_size();
         position.x = (position.x - px(MENU_WIDTH - 16.0)).clamp(px(4.0), (size.width - px(MENU_WIDTH + 4.0)).max(px(4.0)));
-        position.y = (position.y + px(12.0)).clamp(px(4.0), (size.height - px(238.0)).max(px(4.0)));
+        position.y = (position.y + px(12.0)).clamp(px(4.0), (size.height - px(270.0)).max(px(4.0)));
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         self.pane_menu = Some(PaneMenu { target: target.clone(), pane, position, focus });
@@ -499,6 +508,7 @@ impl Superior {
         let maximized = tab.maximized == Some(id);
         let has_chat = !session.offline && session.chat.is_some();
         let show_chat = has_chat && session.show_chat;
+        let handoff_pane = session.uuid.clone();
         let max_target = menu.target.clone();
         let chat_target = menu.target.clone();
         let close_target = menu.target.clone();
@@ -560,6 +570,12 @@ impl Superior {
                 row("compact-pane-arrange", "Arrange as grid", "layout").on_click(cx.listener(move |this, _, window, cx| {
                     this.dismiss_pane_menu(window, cx);
                     this.arrange_panes(&arrange_target, cx);
+                })),
+            ))
+            .when(has_chat && self.intelligence_options(&menu.target.workspace).handoff, |el| el.child(
+                row("compact-handoff", "Handoff…", "arrow-right-left").on_click(cx.listener(move |this, _, window, cx| {
+                    this.dismiss_pane_menu(window, cx);
+                    this.open_handoffs(&handoff_pane, window, cx);
                 })),
             ))
             .when(has_chat, |el| el.child(

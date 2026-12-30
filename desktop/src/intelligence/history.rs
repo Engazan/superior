@@ -23,6 +23,7 @@ pub struct Source {
     pub provider: Provider,
     pub account: String,
     pub tree: String,
+    pub tree_id: String,
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct Hit {
@@ -54,9 +55,9 @@ fn files(path: &Path, depth: u8, cancel: &Cancel, visit: &mut impl FnMut(PathBuf
 }
 /// Use explicit project metadata for closed logs. Never infer ownership by basename.
 pub fn discover(workspace: &Workspace, profiles: &[AgentProfile], cancel: &Cancel) -> Vec<Source> {
-    let roots: Vec<_> = std::iter::once((&workspace.path, "main"))
-        .chain(workspace.worktrees.iter().map(|t| (&t.path, t.branch.as_str())))
-        .filter_map(|(p, n)| Some((p.canonicalize().ok()?, n)))
+    let roots: Vec<_> = std::iter::once((&workspace.path, "main", ""))
+        .chain(workspace.worktrees.iter().map(|t| (&t.path, t.branch.as_str(), t.id.as_str())))
+        .filter_map(|(p, n, id)| Some((p.canonicalize().ok()?, n, id)))
         .collect();
     let mut found = Vec::new();
     for p in profiles {
@@ -82,8 +83,14 @@ pub fn discover(workspace: &Workspace, profiles: &[AgentProfile], cancel: &Cance
                 })
             };
             let Some(root) = cwd.filter(|p| p.is_absolute()).and_then(|p| p.canonicalize().ok()) else { return };
-            if let Some((_, tree)) = roots.iter().find(|(r, _)| r == &root) {
-                found.push(Source { path, provider: p.provider, account: p.label(), tree: tree.to_string() });
+            if let Some((_, tree, tree_id)) = roots.iter().find(|(r, _, _)| r == &root) {
+                found.push(Source {
+                    path,
+                    provider: p.provider,
+                    account: p.label(),
+                    tree: tree.to_string(),
+                    tree_id: tree_id.to_string(),
+                });
             }
         });
     }
@@ -102,13 +109,15 @@ impl Db {
             let tx = self.0.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let len = f.metadata()?.len();
             tx.execute(
-                "INSERT OR IGNORE INTO sessions(source,provider,account,tree) VALUES(?,?,?,?)",
-                params![source, src.provider.key(), src.account, src.tree],
+                "INSERT INTO sessions(source,provider,account,tree,tree_id) VALUES(?,?,?,?,?)
+                 ON CONFLICT(source) DO UPDATE SET tree_id=excluded.tree_id,tree=excluded.tree WHERE sessions.tree_id IS NULL OR sessions.tree_id=excluded.tree_id",
+                params![source, src.provider.key(), src.account, src.tree,src.tree_id],
             )?;
-            let (sid, mut offset, last): (i64, u64, String) =
-                tx.query_row("SELECT id,cursor,tail FROM sessions WHERE source=?", [&source], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-                })?;
+            let (sid, mut offset, last): (i64, u64, String) = tx.query_row(
+                "SELECT id,cursor,tail FROM sessions WHERE source=? AND tree_id=?",
+                params![source, src.tree_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
             if reset || len < offset || fingerprint(&mut f, offset)? != last {
                 tx.execute("DELETE FROM messages WHERE sid=?", [sid])?;
                 offset = 0;
@@ -170,6 +179,9 @@ impl Db {
         Ok(())
     }
     pub fn search(&self, query: &str, page: usize) -> Result<Vec<Hit>> {
+        self.search_tree(query, page, None)
+    }
+    pub fn search_tree(&self, query: &str, page: usize, tree_id: Option<&str>) -> Result<Vec<Hit>> {
         let mut words = vec![];
         let mut filters = [("agent", ""), ("account", ""), ("tree", ""), ("date", "")];
         for word in query.split_whitespace() {
@@ -185,7 +197,7 @@ impl Db {
             "SELECT m.body,s.provider,s.account,s.tree,coalesce(date(m.stamp/1000,'unixepoch'),''),
                     m.speaker,s.id,s.source,m.stamp
              FROM messages m JOIN sessions s ON m.sid=s.id
-             WHERE s.provider LIKE ?1 AND s.account LIKE ?2 AND s.tree LIKE ?3
+             WHERE (?7 IS NULL OR s.tree_id=?7) AND s.provider LIKE ?1 AND s.account LIKE ?2 AND s.tree LIKE ?3
              AND coalesce(date(m.stamp/1000,'unixepoch'),'') LIKE ?4",
         );
         if !words.is_empty() {
@@ -194,7 +206,7 @@ impl Db {
         sql.push_str(" ORDER BY m.stamp DESC,m.rowid DESC LIMIT 25 OFFSET ?6");
         let mut stmt = self.0.prepare(&sql)?;
         let [a, b, c, d] = filters.map(|(_, v)| format!("%{v}%"));
-        let hits = stmt.query_map(params![a, b, c, d, words.join(" AND "), page * 25], |r| {
+        let hits = stmt.query_map(params![a, b, c, d, words.join(" AND "), page * 25, tree_id], |r| {
             Ok(Hit {
                 body: r.get(0)?,
                 provider: r.get(1)?,

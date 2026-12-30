@@ -137,7 +137,7 @@ impl Db {
             }
         }
         if opts.handoff && control {
-            out.push_str("\nUpdate superior context update via JSON stdin after each milestone. Fields are strings: goal, done, decisions, failed, tests, open, next. Keep cumulative notes. Use superior context get to read them.");
+            out.push_str("\nUpdate superior context update via JSON stdin after each milestone. Fields are strings: goal, done, decisions, failed, tests, open, next. Keep cumulative notes. Use superior context get to read them. Use superior handoff status to check the task, superior handoff latest to read its checkpoint, and superior handoff list to disambiguate. Never guess between tasks. Only transfer or complete on request.");
         }
         Ok(out)
     }

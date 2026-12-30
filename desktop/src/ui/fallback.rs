@@ -182,7 +182,11 @@ impl Superior {
             return false;
         };
         let to = next.label();
-        let project = self.intelligence_options(&target.workspace).handoff.then(|| target.workspace.clone());
+        let intelligence = self.intelligence_options(&target.workspace);
+        let project = intelligence.handoff.then(|| target.workspace.clone());
+        if intelligence.handoff && intelligence.checkpoints.before_limit {
+            self.limit_checkpoint(&target, uuid);
+        }
         let new = match self.launch_in(target, Launch::Agent(next.clone()), TabPlace::With(pane), cx) {
             Ok((new, _)) => new,
             Err(error) => {
@@ -197,20 +201,8 @@ impl Superior {
         self.fallbacks.used.insert(new.clone(), used);
         self.fallbacks.next.insert(uuid.to_string(), new.clone());
         self.fallbacks.pending.insert(new.clone(), Instant::now());
-        let team = self.agent_team.remove(uuid);
-        self.child_news.remove(uuid);
-        for (lead, _) in self.agent_team.values_mut().filter(|(lead, _)| lead == uuid) {
-            *lead = new.clone();
-        }
-        let (lead, role) = team.clone().unzip();
-        if let Some(team) = team {
-            self.agent_team.insert(new.clone(), team);
-        }
-        for agent in self.projects.agents.values_mut().filter(|a| *a == uuid) {
-            *agent = new.clone();
-        }
-        self.save_terminals();
-        let role = role.flatten().and_then(|id| self.state.agent_roles.iter().find(|r| r.id == id).cloned());
+        let (lead, role) = self.move_agent_assignment(uuid, &new);
+        let role = role.and_then(|id| self.state.agent_roles.iter().find(|r| r.id == id).cloned());
         let notes = handoff::notes_for(uuid).filter(|_| self.state.settings.limit_fallback.agent_notes);
         let work = Work {
             old: uuid.to_string(), new: new.clone(), provider: current.provider, log, items, cwd, from: from.clone(),
@@ -220,6 +212,24 @@ impl Superior {
         self.notice = Some(format!("{from} hit its usage limit. {to} continues the work in the same tab."));
         cx.notify();
         true
+    }
+
+    /// Move the role and its children only once the successor takes the task.
+    pub(super) fn move_agent_assignment(&mut self, uuid: &str, new: &str) -> (Option<String>, Option<String>) {
+        let team = self.agent_team.remove(uuid);
+        self.child_news.remove(uuid);
+        for (lead, _) in self.agent_team.values_mut().filter(|(lead, _)| lead == uuid) {
+            *lead = new.to_owned();
+        }
+        let (lead, role) = team.clone().unzip();
+        if let Some(team) = team {
+            self.agent_team.insert(new.to_owned(), team);
+        }
+        for agent in self.projects.agents.values_mut().filter(|a| *a == uuid) {
+            *agent = new.to_owned();
+        }
+        self.save_terminals();
+        (lead, role.flatten())
     }
 
     /// Write the handoff file in the background, then give the successor its prompt.

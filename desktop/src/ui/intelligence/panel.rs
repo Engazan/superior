@@ -54,7 +54,10 @@ impl Superior {
                 opts.since = opts.since.is_none().then(crate::usage::now_ms);
             }
             "memory" => opts.memory ^= true,
-            "context" => opts.handoff ^= true,
+            "context" => {
+                self.reset_handoff_jobs(&id);
+                opts.handoff ^= true;
+            }
             "skills" => opts.skills ^= true,
             _ => return,
         }
@@ -88,6 +91,9 @@ impl Superior {
                 return;
             }
             let _ = this.update(cx, |this, cx| {
+                if feature == "context" {
+                    this.reset_handoff_jobs(&id);
+                }
                 if feature == "history" {
                     this.stop_index(&id);
                     if let Some(opt) = this.state.settings.intelligence.get_mut(&id).filter(|o| o.since.is_some()) {
@@ -114,7 +120,8 @@ impl Superior {
     ) -> Vec<AnyElement> {
         let projects = self.intelligence_projects();
         if !projects.iter().any(|w| w.id == self.intelligence.panel.id) {
-            let pick = projects.iter().find(|w| Some(&w.id) == self.state.active_workspace.as_ref()).or(projects.first());
+            let pick =
+                projects.iter().find(|w| Some(&w.id) == self.state.active_workspace.as_ref()).or(projects.first());
             if let Some(id) = pick.map(|w| w.id.clone()) {
                 self.open_intelligence(&id, "", cx);
             }
@@ -151,6 +158,78 @@ impl Superior {
                         .on_click(cx.listener(move |this, _, _, cx| this.switch_feature(feature, cx))),
                 ),
             ));
+        }
+        if opts.handoff {
+            let policy = opts.checkpoints;
+            for (i, (label, hint, on)) in [
+                ("Automatic checkpoints", "Save changed tasks at the interval below.", policy.periodic),
+                (
+                    "Before the usage limit",
+                    "Save changed tasks when a reported usage window reaches 95%.",
+                    policy.before_limit,
+                ),
+                ("Before closing a terminal", "Save changed tasks when closing a pane or tab.", policy.before_close),
+                ("After each step", "Save changed tasks when an agent finishes a turn.", policy.after_step),
+                ("Verify Git before resume", "Require confirmation if the branch or HEAD changed.", policy.verify),
+                (
+                    "Allow cross-worktree transfer",
+                    "Tasks stay isolated. An explicit --cross-worktree copies a task to a new ID.",
+                    policy.cross,
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let id = p.id.clone();
+                rows.push(setting(
+                    label,
+                    hint,
+                    toggle(("checkpoint-policy", i), on).on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(o) = this.state.settings.intelligence.get_mut(&id) {
+                            let c = &mut o.checkpoints;
+                            let flag = match i {
+                                0 => &mut c.periodic,
+                                1 => &mut c.before_limit,
+                                2 => &mut c.before_close,
+                                3 => &mut c.after_step,
+                                4 => &mut c.verify,
+                                _ => &mut c.cross,
+                            };
+                            *flag ^= true;
+                            this.save();
+                            cx.notify();
+                        }
+                    })),
+                ));
+            }
+            for (i, (label, unit, values, current)) in [
+                ("Checkpoint interval", "min", [5, 15, 30, 60], policy.interval),
+                ("Checkpoint history", "days", [7, 14, 30, 90], policy.days),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                rows.push(setting(
+                    label,
+                    "",
+                    segs(values.into_iter().enumerate().map(|(j, n)| {
+                        let id = p.id.clone();
+                        seg(("checkpoint-choice", i * 4 + j), format!("{n} {unit}"), current == n).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                if let Some(o) = this.state.settings.intelligence.get_mut(&id) {
+                                    if i == 0 {
+                                        o.checkpoints.interval = n;
+                                    } else {
+                                        o.checkpoints.days = n;
+                                    }
+                                    this.save();
+                                    cx.notify();
+                                }
+                            }),
+                        )
+                    })),
+                ));
+            }
         }
         if !self.state.settings.agent_control {
             rows.push(block(
@@ -216,6 +295,16 @@ impl Superior {
                             .text_xs()
                             .text_color(theme::fg_dim())
                             .child("Filter by agent:codex, account:work, tree:main or date:2026-12-28 (UTC)."),
+                    )
+                    .child(
+                        outlined("search-scope", if p.all_trees { "All worktrees" } else { "Current worktree" })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let p = &mut this.intelligence.panel;
+                                p.all_trees ^= true;
+                                p.page = 0;
+                                p.hits.clear();
+                                this.refresh_intelligence(cx);
+                            })),
                     )
                     .child(field(0, "Search messages", cx))
                     .child(

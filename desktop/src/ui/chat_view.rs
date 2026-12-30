@@ -71,7 +71,9 @@ impl Superior {
         }
         for (target, since, path, provider, account) in sources {
             let tree = self.tree_label(&target);
-            self.index_source(&target.workspace, since, crate::intelligence::history::Source { path, provider, account, tree }, cx);
+            let tree_id = target.worktree.unwrap_or_default();
+            let source = crate::intelligence::history::Source { path, provider, account, tree, tree_id };
+            self.index_source(&target.workspace, since, source, cx);
         }
         if changed {
             cx.notify();

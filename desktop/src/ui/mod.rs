@@ -71,6 +71,7 @@ mod delivery;
 mod agent_notes;
 mod intelligence;
 mod fallback;
+mod handoffs;
 mod alerts;
 mod agents_module;
 mod peek;
@@ -175,6 +176,7 @@ pub struct Superior {
     /// Agents at their usage limit and the agents that continue their work.
     intelligence: intelligence::Intelligence,
     fallbacks: fallback::Fallbacks,
+    handoffs: handoffs::Handoffs,
     /// The number shown on the Dock icon.
     dock_badge: usize,
     /// The session shown in peek, by uuid.
@@ -347,6 +349,7 @@ impl Superior {
             child_news: HashMap::new(),
             intelligence: Default::default(),
             fallbacks: Default::default(),
+            handoffs: Default::default(),
             dock_badge: 0,
             peek: None,
             pane_area: std::rc::Rc::new(std::cell::Cell::new(tabs::DEFAULT_AREA)),
@@ -469,6 +472,7 @@ impl Superior {
         }
         now.sort_by_key(|(id, _)| *id);
         self.poll_chats(cx);
+        self.poll_checkpoints(&news, cx);
         for (uuid, activity, self_started, looking) in news {
             self.record_child_news(&uuid, activity);
             if !looking {
@@ -742,6 +746,7 @@ impl Render for Superior {
             .children(self.render_file_overlays(cx))
             .children(self.render_tab_menu(cx))
             .children(self.render_pane_menu(cx))
+            .children(self.render_handoff_dialog(cx))
             .children(self.render_footer_menu(cx))
             .children(self.render_onboarding(cx))
             .children(self.render_changelog(cx))
