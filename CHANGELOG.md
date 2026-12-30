@@ -7,11 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.60.0] - 2026-12-30
+
 ### Added
 
 - Settings → Agents → Superior Skills lets you preview, install, update and remove command guides for each Claude Code, Codex and Gemini CLI account. Use `superior capabilities` to check available features in a pane.
-
 - Smart Handoff can save checkpoints, show Git changes and transfer a task to another agent from the pane menu or `superior handoff`. Each worktree has its own tasks. Automatic saves and cross-worktree transfers are off by default.
+- A chat that is scrolled up shows a Latest button. Click it to go to the newest message.
 
 ### Changed
 
