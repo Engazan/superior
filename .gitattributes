@@ -1,2 +1,2 @@
-# The CLI embeds this file and installs it as an agent skill: keep LF on Windows too.
-desktop/src/control/SKILL.md text eol=lf
+# The CLI embeds these files and installs them as agent skills: keep LF on Windows too.
+desktop/src/control/skills/**/SKILL.md text eol=lf
